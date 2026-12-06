@@ -1497,17 +1497,19 @@ mod tests {
 
     #[test]
     fn untested_features_show_only_with_the_preference() {
-        // QC Ultra Headphones: self voice tested, party mode untested,
-        // the pause key refused.
-        let of = |feature, on| Availability::of(0x4066, feature, on);
+        // QC45: self voice tested, party mode untested, the pause key
+        // refused.
+        let of = |feature, on| Availability::of(0x4039, feature, on);
         assert_eq!(of(Feature::SelfVoice, false), Availability::Shown);
         assert_eq!(of(Feature::SelfVoice, true), Availability::Shown);
         assert_eq!(of(Feature::PartyMode, false), Availability::Hidden);
         assert_eq!(of(Feature::PartyMode, true), Availability::Experimental);
         assert_eq!(of(Feature::PauseKey, true), Availability::Hidden);
         // Its untested noise cancelling fills the "Experimental" group.
-        assert!(!capability_for(0x4066, false).has_experimental_group());
-        assert!(capability_for(0x4066, true).has_experimental_group());
+        assert!(!capability_for(0x4039, false).has_experimental_group());
+        assert!(capability_for(0x4039, true).has_experimental_group());
+        // QC Ultra Headphones: everything is tested, nothing is added.
+        assert_eq!(capability_for(0x4066, true), capability_for(0x4066, false));
         // An unknown product: everything is untested.
         assert_eq!(
             Availability::of(0xffff, Feature::NoiseCancelling, true),
@@ -1517,7 +1519,8 @@ mod tests {
 
     #[test]
     fn the_preference_shows_and_reads_the_untested_features() {
-        // The simulated QC 35 II has no tested party or audio modes.
+        // The simulated QC 35 II has no tested party mode, and no audio
+        // modes at all (block `1f` is answered with ERROR `03`).
         let svc = mock_service();
         let before = svc.refresh().expect("refresh");
         assert_eq!(before.capabilities.party_mode, Availability::Hidden);
@@ -1528,13 +1531,13 @@ mod tests {
         svc.set_experimental(true);
         let after = svc.refresh().expect("refresh");
         assert_eq!(after.capabilities.party_mode, Availability::Experimental);
-        assert_eq!(after.capabilities.audio_modes, Availability::Experimental);
+        assert_eq!(after.capabilities.audio_modes, Availability::Hidden);
         assert_eq!(after.capabilities.self_voice, Availability::Shown);
-        // Party and audio modes keep their own groups: no empty
-        // "Experimental" group.
+        // Party mode keeps its own group: no empty "Experimental"
+        // group.
         assert!(!after.capabilities.has_experimental_group());
         assert!(after.party_mode.is_some());
-        assert!(after.audio_modes.is_some());
+        assert!(after.audio_modes.is_none());
     }
 
     #[test]

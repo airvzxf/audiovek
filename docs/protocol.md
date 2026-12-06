@@ -58,9 +58,10 @@ Error codes seen (first payload byte of an ERROR packet):
 
 | Code | Meaning (inferred)               | Where                                                                                    |
 | ---- | -------------------------------- | ---------------------------------------------------------------------------------------- |
+| `01` | unknown                          | GET `04 0b` (party mode) on a QC35 II                                                    |
 | `03` | block does not exist             | GET `xx 00` of an unknown block (QC Ultra)                                               |
 | `04` | function does not exist          | unknown functions (QC Ultra)                                                             |
-| `05` | function cannot be read this way | e.g. `00 04`, `1f 01` (QC Ultra)                                                         |
+| `05` | function cannot be read this way | e.g. `00 04`, `1f 01`; SET `01 05` (QC Ultra)                                            |
 | `06` | value out of range               | volume, equalizer; audio-mode slot ≥ 4 (QC45)                                            |
 | `08` | invalid slot / not available now | audio-mode slot ≥ 10; `01 05` while the mode is modified (QC Ultra)                      |
 | `0b` | not a paired source              | connect to the device's own or an unknown address (all three)                            |
@@ -305,6 +306,24 @@ prompt off (the second byte must repeat its current value):
 The headphones set the bits `0x80` and `0x40` themselves. Other languages
 have not been tried.
 
+The QC35 II (4.8.1) and the SoundLink Color II (4.0.1) send 5 bytes,
+`a6 00 04 cf de`, with no battery-prompt byte; the Bose Connect app
+(28.0) offers neither a battery prompt nor more than the 1-byte write.
+Verified on a SoundLink Color II, firmware 4.0.1, with the app's
+switch and language list (13 languages), each change then shown again
+by the app:
+
+```text
+> 01 03 02 01 06                  # voice prompts off
+< 01 03 03 05 86 00 04 cf de
+> 01 03 02 01 21                  # on, English
+< 01 03 03 05 a1 00 04 cf de
+> 01 03 02 01 26                  # on, Spanish
+< 01 03 03 05 a6 00 04 cf de
+```
+
+The app sends the same bytes to a QC35 II, firmware 4.8.1.
+
 ### `01 04` auto-off — `set_auto_off(minutes)`
 
 ```text
@@ -330,6 +349,17 @@ minutes was then set from a laptop:
 
 `set_auto_off` reads the layout first and writes the matching form.
 
+Verified on a SoundLink Color II, firmware 4.0.1, and a QC35 II,
+firmware 4.8.1, from the Bose Connect app (28.0), which lists 5, 20 and
+40 minutes, 1 hour, 3 hours and never:
+
+```text
+> 01 04 02 01 14            # 20 minutes (SoundLink Color II)
+< 01 04 03 01 14
+> 01 04 02 01 28            # 40 minutes (QC35 II)
+< 01 04 03 01 28
+```
+
 ### `01 05` stepped noise cancelling (NC 700)
 
 Library: `noise_cancelling_steps()`, `set_noise_cancelling_level(level)`.
@@ -348,6 +378,21 @@ no reply to the write (firmware 1.8.2), so the value is read back with
 `01 05 01 00`. The enabled flag is `1` in every capture and is left at
 `1`. Only the NC 700 (`4024`) answers; on the QC35 this function does
 not exist, and the NC 700 answers `01 06` with ERROR `04`.
+
+The QC Ultra (1.6.7) answers the read with the level of the current
+audio mode, but refuses the write; the level stayed the same and
+nothing could be heard. The Bose app never writes `01 05`: it changes
+the level inside a mode (`1f 06`, see block 1f).
+
+```text
+> 01 05 01 00
+< 01 05 03 03 0b 00 03
+> 01 05 02 02 05 01
+< 01 05 04 01 05            # ERROR 05
+```
+
+The QC35 II (4.8.1) and the SoundLink Color II (4.0.1) answer
+`01 05 01 00` with ERROR `04`.
 
 ### `01 0e` remember the last noise-cancelling step (NC 700)
 
@@ -389,6 +434,18 @@ auto-off timer says (the app's "Motion Detection").
 ```
 
 Only on product ids `4014`, `4020`, `400c` (`has_noise_cancelling`).
+The Bose Connect app (28.0) sends the same bytes; verified on a QC35 II,
+firmware 4.8.1, with its "Low" and "High":
+
+```text
+> 01 06 02 01 03
+< 01 06 03 02 03 0b
+> 01 06 02 01 01
+< 01 06 03 02 01 0b
+```
+
+The QC Ultra (1.6.7) and the SoundLink Color II (4.0.1) answer
+`01 06 01 00` with ERROR `04`.
 
 ### `01 07` equalizer (QC Ultra, QC45) — `equalizer()`, `set_equalizer_band()`
 
@@ -625,8 +682,8 @@ success, and the caller has to check the paired list.
 # xx: 00 off, 01 on
 ```
 
-Allowed on the QC35 series and the SoundLink Color II
-(`has_pairing_toggle`). SoundLink Color II, firmware 4.0.1
+Allowed on the QC35 series, the SoundLink Color II, the QC Ultra and
+the NC 700 (`has_pairing_toggle`). SoundLink Color II, firmware 4.0.1
 (2026-11-02):
 
 ```text
@@ -649,12 +706,28 @@ new connection.
 QC35 II, firmware 4.8.1 (2026-12-03): pairing mode disconnected the
 phone, and the laptop stayed connected.
 
-QC Ultra, firmware 1.6.7 (2026-12-03): `04 08 05 01 01` is answered with
-`04 08 07 00`, and a Bluetooth scan then found the headphones (it did not
-while they were only disconnected from the laptop). In one of two tries
-the link to the laptop dropped; after the other the phone was
-disconnected. Every later read, over a new connection, returned `00`. The
-device is not in `has_pairing_toggle`, and the GUI hides the switch.
+QC Ultra, firmware 1.6.7 (2026-12-06): the Bose app sends the same
+bytes as this library. Captured from the app, with the phone staying
+connected:
+
+```text
+> 04 08 05 01 01
+< 04 08 07 00                       # PROCESSING
+< 04 08 03 01 01
+< 04 08 06 02 01 01                 # RESULT
+> 04 08 05 01 00                    # "Cancel"
+< 04 08 07 00
+< 04 08 03 01 00
+< 04 08 06 02 00 07
+```
+
+From a laptop, `04 08 01 00` read `01` right after the on write. Scans
+from the laptop found the headphones twice while they were in pairing
+mode, and none of three scans after the off write did. After the off
+write the light kept blinking blue for a while, but the headphones were
+no longer visible. In an earlier test (2026-12-03) a read over a new
+connection returned `00`, and in one of two tries the laptop's link
+dropped.
 
 ### Party and stereo mode — `join_party()`, `set_party_mode()`
 
@@ -719,6 +792,19 @@ The QC Ultra Headphones (firmware 1.6.7) do not have this function:
 > 04 0b 01 00
 < 04 0b 04 01 04          # ERROR 04
 ```
+
+The QC35 II (4.8.1) answers ERROR `01` (`04 0b 04 01 01`); its app has
+no party mode, only "Music sharing" with a second pair of headphones,
+which was not tested.
+
+The Bose Connect app (28.0, 2026-12-06) sends the same join, the same
+mode switches and the same leave, verified on the same two speakers
+with a phone as the music source: `04 0b 02 01 02` from its "STEREO
+(L/R)" switch, `01` when it is switched off, and `04 02 05 06 <Black>`
+from "Stop sharing". The app has no left/right swap: the speaker it
+talks to plays the left channel. Of three joins from the app, one
+worked; in another the Black dropped 4 s after the join was accepted,
+and in the first the White lost power.
 
 **Leave** — a Disconnect of the other speaker:
 
@@ -1211,6 +1297,15 @@ answer ERROR `08`.
 Product `4020`, firmware 4.8.1. Channel 8. Status dump with extra
 packets (above). Volume scale 25. Media keys work.
 
+Checked against the Bose Connect app 28.0 (2026-12-06), with its
+traffic captured: the app offers noise cancelling (`01 06`), the
+action button (`01 09`, not implemented here), self voice (`01 0b`),
+auto-off (`01 04`), voice prompts and their language (`01 03`), the
+connections (block `04`) and "Music sharing". It has no equalizer, no
+audio modes and no party mode. `01 05`, `01 0e`, `01 0f`, `01 14`,
+`01 18`, `01 1b` and `05 0f` answer ERROR `04`, block `1f` ERROR `03`,
+and `01 07` gets no answer.
+
 ### QC Ultra Headphones
 
 Product `4066`, firmware 1.6.7, codename "Lonestarr", Qualcomm
@@ -1222,6 +1317,15 @@ one source at a time, so the laptop needs multipoint on to connect
 next to the phone. Refuses a new connection for about a second after
 the previous one. Sends notifications to a second client only after a
 subscription (see `09 02`).
+
+Checked against the Bose app 13.4.2 (2026-12-06), with its traffic
+captured: the app offers the audio modes and their noise-cancelling
+level (block `1f`), multipoint (`01 0a`), immersive audio (`05 0f`),
+the equalizer (`01 07`), the shortcut (`01 09`), self voice (`01 0b`),
+auto-off (`01 04`), on-head detection (`01 18`, `01 1b`), voice prompts
+(`01 03`) and pairing mode (`04 08`). It has no party mode and no
+noise-cancelling level outside the modes. `01 06`, `01 0e`, `01 0f`,
+`01 14` and `04 0b` answer ERROR `04`.
 
 ### QC45
 
@@ -1271,6 +1375,14 @@ Media keys work; volume scale 100 with 99 the highest accepted level;
 the volume reply comes twice; the paired-device replies differ from
 the C acknowledgements (see block 04). Keeps at most two connections.
 Pairing mode works (see block 04).
+
+Checked against the Bose Connect app 28.0 (2026-12-06), with its
+traffic captured: the app offers the name (`01 02`), the connections
+(block `04`), party mode (`04 01`, `04 0b`), auto-off (`01 04`) and
+voice prompts with 13 languages (`01 03`). It has no equalizer, self
+voice or noise cancelling. `01 05`, `01 06`, `01 09`, `01 0e`, `01 0f`,
+`01 14`, `01 18`, `01 1b` and `05 0f` answer ERROR `04`, block `1f`
+ERROR `03`, and `01 07` gets no answer.
 
 ### NC 700 Headphones
 
