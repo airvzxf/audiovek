@@ -209,11 +209,26 @@ const QC35_FEATURES: &[(Feature, Support)] = &[
     (F::PairingToggle, YES),
 ];
 
+// Firmware 4.8.1. The shortcut (`01 09` with a `10 02` write) and the
+// party mode (`04 0b` is answered with ERROR `01`) stay untested.
 const QC35_II_FEATURES: &[(Feature, Support)] = &[
     (F::NoiseCancelling, YES),
+    // ERROR `04`.
+    (F::NoiseCancellingSteps, NO),
+    (F::NcSettings, NO),
     (F::SelfVoice, YES),
+    // Block `1f` is answered with ERROR `03`.
+    (F::AudioModes, NO),
+    (F::CustomAudioModes, NO),
+    // `01 07` gets no answer.
+    (F::Equalizer, NO),
+    // The 5-byte `01 03` payload has no battery-prompt byte.
+    (F::BatteryPrompt, NO),
+    // ERROR `04`.
+    (F::ImmersiveAudio, NO),
+    (F::AutoPlayPause, NO),
+    (F::AutoAnswer, NO),
     (F::PairingToggle, YES),
-    // Firmware 4.8.1.
     (F::PauseKey, YES),
 ];
 
@@ -246,7 +261,23 @@ pub static PROFILES: &[Profile] = &[
         product_id: SOUNDLINK_COLOR_II,
         name: "SoundLink Color II",
         features: &[
+            // ERROR `04`.
+            (F::NoiseCancelling, NO),
+            (F::NoiseCancellingSteps, NO),
+            (F::NcSettings, NO),
             (F::SelfVoice, NO),
+            // Block `1f` is answered with ERROR `03`.
+            (F::AudioModes, NO),
+            (F::CustomAudioModes, NO),
+            // `01 07` gets no answer.
+            (F::Equalizer, NO),
+            // The 5-byte `01 03` payload has no battery-prompt byte.
+            (F::BatteryPrompt, NO),
+            // ERROR `04`.
+            (F::ImmersiveAudio, NO),
+            (F::AutoPlayPause, NO),
+            (F::AutoAnswer, NO),
+            (F::Shortcut, NO),
             (F::PairingToggle, YES),
             (F::PartyMode, YES),
             (F::PauseKey, YES),
@@ -261,6 +292,13 @@ pub static PROFILES: &[Profile] = &[
         product_id: QC_ULTRA_HEADPHONES,
         name: "QuietComfort Ultra Headphones",
         features: &[
+            // ERROR `04`.
+            (F::NoiseCancelling, NO),
+            // `01 05` reads the level of the current mode, but a write
+            // is answered with ERROR `05`.
+            (F::NoiseCancellingSteps, NO),
+            // ERROR `04`.
+            (F::NcSettings, NO),
             (F::SelfVoice, YES),
             (F::AudioModes, YES),
             (F::CustomAudioModes, YES),
@@ -270,6 +308,9 @@ pub static PROFILES: &[Profile] = &[
             (F::AutoPlayPause, YES),
             (F::AutoAnswer, YES),
             (F::Shortcut, YES),
+            (F::PairingToggle, YES),
+            // ERROR `04`.
+            (F::PartyMode, NO),
             // Never completes; locks media control (2026-10-07).
             (F::PauseKey, NO),
         ],
@@ -429,6 +470,25 @@ mod tests {
     }
 
     #[test]
+    fn products_checked_against_their_app_have_every_feature_known() {
+        for id in [SOUNDLINK_COLOR_II, QC_ULTRA_HEADPHONES] {
+            for f in Feature::ALL {
+                assert_ne!(
+                    support(id, f),
+                    Support::Unknown,
+                    "{}: {f:?}",
+                    product_name(id)
+                );
+            }
+        }
+        let unknown: Vec<Feature> = Feature::ALL
+            .into_iter()
+            .filter(|f| support(NOISE_CANCELLING_20, *f) == Support::Unknown)
+            .collect();
+        assert_eq!(unknown, [Feature::Shortcut, Feature::PartyMode]);
+    }
+
+    #[test]
     fn features_have_names() {
         assert_eq!(Feature::SelfVoice.name(), "self voice");
         assert_eq!(Feature::PauseKey.name(), "pause key");
@@ -446,7 +506,7 @@ mod tests {
     #[test]
     fn an_unlisted_feature_is_unknown() {
         assert_eq!(
-            support(QC_ULTRA_HEADPHONES, Feature::PartyMode),
+            support(QC45_HEADPHONES, Feature::PartyMode),
             Support::Unknown
         );
         assert_eq!(

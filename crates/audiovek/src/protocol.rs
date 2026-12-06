@@ -380,8 +380,10 @@ pub fn shortcut_event(device_id: u16) -> u8 {
 /// `has_pairing_toggle` is a new predicate that does not exist
 /// in the original C code. It mirrors [`has_self_voice`] but
 /// for the `--pairing` flag (which controls RFCOMM
-/// discoverability). Allow-list: the QC35 series and the
-/// SoundLink Color II (`0x400d`). On a SoundLink Color II,
+/// discoverability). Allow-list: the QC35 series, the
+/// SoundLink Color II (`0x400d`), the QC Ultra Headphones (`0x4066`,
+/// firmware 1.6.7, the same bytes as the Bose app) and the NC 700
+/// (`0x4024`). On a SoundLink Color II,
 /// firmware 4.0.1 (2026-11-02), `04 08 05 01 01` is answered
 /// with PROCESSING `04 08 07 00` and RESULT `04 08 06 01 01`,
 /// and entering pairing mode disconnects every connected audio

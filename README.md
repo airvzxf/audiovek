@@ -391,7 +391,7 @@ Supported: `--info`, `--device-status` (including the audio mode
 and the settings below), `--firmware-version`, `--serial-number`,
 `--battery-level`, `--paired-devices`, `--device-id`,
 `--audio-mode`, `--self-voice`, `--auto-off` (also `1440`, 24 hours),
-`--voice-prompts`, `--set-volume` (0 to 31) and
+`--voice-prompts`, `--pairing`, `--set-volume` (0 to 31) and
 `--send-media-key next|prev`. Settings only the QC Ultra has:
 
 ```bash

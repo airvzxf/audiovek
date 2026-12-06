@@ -6,6 +6,18 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Changed
+
+* Device profiles, compared with the official Bose apps and their
+  captured traffic: pairing mode (`--pairing`, the GUI switch) is now
+  verified on the QuietComfort Ultra Headphones, which send the same
+  bytes as the Bose app. Every feature of the SoundLink Color II and
+  the QC Ultra, and all but the shortcut and party mode of the QC35 II,
+  is now known to be there or missing, so `--experimental` no longer
+  offers the missing ones (noise cancelling, audio modes, equalizer
+  and the like) on these products. On the QC Ultra the stepped noise
+  cancelling of `01 05` is read-only and is no longer offered.
+
 ## [0.11.1][] - 2026-12-06
 
 ### Added
