@@ -11,10 +11,9 @@
 //! block the GTK main loop with a `BoseDevice` call.
 
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use audiovek::{AutoOff as AutoOffWire, NoiseCancelling, PromptLanguage, SelfVoice};
-use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::services::bluetooth::PairedBose;
@@ -27,7 +26,7 @@ use crate::services::tray::TrayCommand;
 /// A single entry in the activity log.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LogEntry {
-    pub timestamp: DateTime<Utc>,
+    pub timestamp: SystemTime,
     pub level: LogLevel,
     pub message: String,
 }
@@ -228,7 +227,7 @@ impl AppModel {
             music: None,
             music_read_at: None,
             log: vec![LogEntry {
-                timestamp: Utc::now(),
+                timestamp: SystemTime::now(),
                 level: LogLevel::Info,
                 message: "Welcome to AudioVek".into(),
             }],
@@ -244,7 +243,7 @@ impl AppModel {
     /// formatting strings by hand so the log is consistent.
     pub fn log_info<S: Into<String>>(&mut self, s: S) {
         self.log.push(LogEntry {
-            timestamp: Utc::now(),
+            timestamp: SystemTime::now(),
             level: LogLevel::Info,
             message: s.into(),
         });
@@ -255,7 +254,7 @@ impl AppModel {
 
     pub fn log_success<S: Into<String>>(&mut self, s: S) {
         self.log.push(LogEntry {
-            timestamp: Utc::now(),
+            timestamp: SystemTime::now(),
             level: LogLevel::Success,
             message: s.into(),
         });
@@ -268,7 +267,7 @@ impl AppModel {
         let message = s.into();
         tracing::warn!(target: "app", "{message}");
         self.log.push(LogEntry {
-            timestamp: Utc::now(),
+            timestamp: SystemTime::now(),
             level: LogLevel::Error,
             message,
         });

@@ -6,6 +6,14 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Security
+
+* Desktop app: no longer uses chrono, which is unmaintained
+  (RUSTSEC-2026-0543); the activity log takes its time stamps from the
+  standard library.
+* Dependencies refreshed to their latest compatible versions, which
+  replaces pin-project-lite 0.2.18, yanked from crates.io.
+
 ## [0.12.1][] - 2026-12-07
 
 ### Security
