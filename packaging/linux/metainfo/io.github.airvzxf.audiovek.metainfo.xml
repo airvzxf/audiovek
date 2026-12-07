@@ -71,6 +71,11 @@
     <binary>audiovek-gui</binary>
   </provides>
   <releases>
+    <release version="0.12.0" date="2026-12-07" urgency="medium">
+      <description>
+        <p>Two SoundLink Color II in stereo can swap left and right from the window. Before it joins another speaker, the window asks you to put that speaker in pairing mode and disconnect it from this computer and any phone. Settings a device is known not to have are no longer offered as experimental.</p>
+      </description>
+    </release>
     <release version="0.11.1" date="2026-12-06" urgency="low">
       <description>
         <p>Software centres read the application details correctly again, including the old application ids it replaces. Fedora 45 gets packages too.</p>
