@@ -6,6 +6,8 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+## [0.12.2][] - 2026-12-07
+
 ### Security
 
 * Desktop app: no longer uses chrono, which is unmaintained
@@ -651,7 +653,8 @@ First Rust release: a port of the original C implementation, with the
 `bose-connect` library, the `bose-connect-app-linux` CLI and a C FFI
 (`bose_connect.h`).
 
-[Unreleased]: https://github.com/airvzxf/audiovek/compare/v0.12.1...HEAD
+[Unreleased]: https://github.com/airvzxf/audiovek/compare/v0.12.2...HEAD
+[0.12.2]: https://github.com/airvzxf/audiovek/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/airvzxf/audiovek/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/airvzxf/audiovek/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/airvzxf/audiovek/compare/v0.11.0...v0.11.1
