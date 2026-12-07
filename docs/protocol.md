@@ -467,7 +467,10 @@ got ERROR `0c`, and the Bose app showed "there was an error" for the
 equalizer, until the headphones were switched off and on. The library
 refuses values outside the reported range before sending.
 
-### `01 09` buttons: shortcut (QC Ultra, QC45, QC35 II) — `shortcut()`, `set_shortcut(action)`, `set_device_shortcut(id, action)`
+### `01 09` buttons: shortcut (QC Ultra, QC45, QC35 II)
+
+Functions: `shortcut()`, `set_shortcut(action)` and
+`set_device_shortcut(id, action)`.
 
 ```text
 > 01 09 01 00
