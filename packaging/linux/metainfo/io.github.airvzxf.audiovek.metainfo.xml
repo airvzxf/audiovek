@@ -71,6 +71,11 @@
     <binary>audiovek-gui</binary>
   </provides>
   <releases>
+    <release version="0.12.2" date="2026-12-07" urgency="low">
+      <description>
+        <p>The desktop app no longer uses an unmaintained date library, and its dependencies are updated, including one whose version had been withdrawn.</p>
+      </description>
+    </release>
     <release version="0.12.1" date="2026-12-07" urgency="low">
       <description>
         <p>The desktop app is built with a newer version of a library it uses to save settings, which fixes a security advisory that did not affect AudioVek.</p>
