@@ -685,12 +685,15 @@ impl PartyMode {
 }
 
 /// Action of the shortcut (`01 09`): touch and hold the volume strip of
-/// the QC Ultra's right earcup, or press and hold the QC45's button.
+/// the QC Ultra's right earcup, press and hold the QC45's button, or
+/// press the QC35 II's Action button.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum ShortcutAction {
     /// Start the phone's voice assistant.
     VoiceAssistant = 0x01,
+    /// Cycle the noise cancelling: high, low, off (QC35 II).
+    NoiseCancelling = 0x02,
     /// Announce the battery level.
     BatteryLevel = 0x03,
     /// Spotify Tap.
@@ -709,6 +712,7 @@ impl ShortcutAction {
     pub fn from_u8(b: u8) -> Option<Self> {
         Some(match b {
             0x01 => Self::VoiceAssistant,
+            0x02 => Self::NoiseCancelling,
             0x03 => Self::BatteryLevel,
             0x10 => Self::Spotify,
             0x07 => Self::ToggleWakeWord,

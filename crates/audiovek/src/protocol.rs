@@ -87,6 +87,16 @@ const SET_SHORTCUT_SEND_PREFIX: [u8; 4] = [0x01, 0x09, 0x02, 0x03];
 const SHORTCUT_BUTTON_EVENT: [u8; 2] = [0x80, 0x09];
 /// Event byte of the NC 700's `01 09` shortcut (`80 05 <action>`).
 pub(crate) const SHORTCUT_EVENT_NC700: u8 = 0x05;
+/// Button and event bytes of the QC35 II's `01 09` shortcut
+/// (`10 04 <action>`): the Action button of the left earcup.
+pub(crate) const SHORTCUT_BUTTON_EVENT_QC35_II: [u8; 2] = [0x10, 0x04];
+
+/// `10 02`: the voice assistant the QC35 II's Action button starts.
+const VOICE_ASSISTANT: (u8, u8) = (0x10, 0x02);
+/// `10 02` value for no voice assistant.
+const VOICE_ASSISTANT_NONE: u8 = 0x7f;
+/// `10 02` value for the Google Assistant.
+const VOICE_ASSISTANT_GOOGLE: u8 = 0x00;
 
 const IMMERSIVE_AUDIO: (u8, u8) = (0x05, 0x0f);
 const AUTO_PLAY_PAUSE: (u8, u8) = (0x01, 0x18);
@@ -362,19 +372,30 @@ pub fn has_auto_answer(device_id: u16) -> bool {
     profile::is_supported(device_id, Feature::AutoAnswer)
 }
 
-/// `has_shortcut` is true for devices with the `01 09` earcup
-/// shortcut: the QC Ultra Headphones (`0x4066`) and the QC45
-/// (`0x4039`), both verified on hardware.
+/// `has_shortcut` is true for devices with the `01 09` earcup or
+/// button shortcut: the QC Ultra Headphones (`0x4066`), the QC45
+/// (`0x4039`), the NC 700 (`0x4024`) and the QC35 II (`0x4020`), all
+/// verified on hardware.
 pub fn has_shortcut(device_id: u16) -> bool {
     profile::is_supported(device_id, Feature::Shortcut)
 }
 
 /// The event byte of the `01 09` shortcut for a device: `05` on the NC 700
-/// (`80 05 <action>`), `09` on the QC Ultra and the QC45.
+/// (`80 05 <action>`), `04` on the QC35 II (`10 04 <action>`), `09` on
+/// the QC Ultra and the QC45.
 pub fn shortcut_event(device_id: u16) -> u8 {
     profile::lookup(device_id)
         .and_then(|p| p.shortcut_event)
         .unwrap_or(SHORTCUT_BUTTON_EVENT[1])
+}
+
+/// The button byte of the `01 09` shortcut for a device: `10` on the
+/// QC35 II (its Action button), `80` on the QC Ultra, the QC45 and the
+/// NC 700.
+pub fn shortcut_button(device_id: u16) -> u8 {
+    profile::lookup(device_id)
+        .and_then(|p| p.shortcut_button)
+        .unwrap_or(SHORTCUT_BUTTON_EVENT[0])
 }
 
 /// `has_pairing_toggle` is a new predicate that does not exist
@@ -1803,10 +1824,11 @@ pub fn set_remember_audio_mode<I: BoseIo>(io: &mut I, on: bool) -> BoseResult<()
     set_byte(io, REMEMBER_AUDIO_MODE, u8::from(on))
 }
 
-/// Shortcut action (QC Ultra, QC45, `01 09`): reply
-/// `01 09 03 07 80 09 <action> 00 09 40 0a` on the QC Ultra and
-/// `01 09 03 0b 80 09 <action> 00 01 40 08 00 00 00 80` on the QC45;
-/// the bytes after the action are unknown and constant.
+/// Shortcut action (`01 09`): reply
+/// `01 09 03 07 80 09 <action> 00 09 40 0a` on the QC Ultra,
+/// `01 09 03 0b 80 09 <action> 00 01 40 08 00 00 00 80` on the QC45 and
+/// `01 09 03 04 10 04 <action> 07` on the QC35 II; the bytes after the
+/// action are unknown and constant.
 pub fn get_shortcut<I: BoseIo>(io: &mut I) -> BoseResult<ShortcutAction> {
     io.bose_send(&GET_SHORTCUT_SEND)?;
     parse_shortcut(&read_response(io, 0x01, 0x09)?)
@@ -1828,9 +1850,21 @@ pub fn set_shortcut_event<I: BoseIo>(
     event: u8,
     action: ShortcutAction,
 ) -> BoseResult<()> {
+    set_shortcut_button(io, SHORTCUT_BUTTON_EVENT[0], event, action)
+}
+
+/// Like [`set_shortcut`] with the button and event bytes of the device,
+/// see [`shortcut_button`] and [`shortcut_event`]:
+/// `01 09 02 03 <button> <event> <action>`.
+pub fn set_shortcut_button<I: BoseIo>(
+    io: &mut I,
+    button: u8,
+    event: u8,
+    action: ShortcutAction,
+) -> BoseResult<()> {
     let mut send = [0u8; 7];
     send[..4].copy_from_slice(&SET_SHORTCUT_SEND_PREFIX);
-    send[4] = SHORTCUT_BUTTON_EVENT[0];
+    send[4] = button;
     send[5] = event;
     send[6] = action as u8;
     io.bose_send(&send)?;
@@ -1841,9 +1875,39 @@ pub fn set_shortcut_event<I: BoseIo>(
     Ok(())
 }
 
+/// Set the shortcut action of a device with its own button and event
+/// bytes ([`shortcut_button`], [`shortcut_event`]).
+///
+/// On the QC35 II the Action button starts the voice assistant chosen
+/// in `10 02`, and does nothing when none is chosen (`7f`, which the
+/// Bose Connect app writes when it gives the button to noise
+/// cancelling). So for [`ShortcutAction::VoiceAssistant`] this also
+/// reads `10 02` and, when no assistant is chosen, chooses the Google
+/// Assistant: `10 02 02 01 00`. Noise cancelling leaves `10 02` alone.
+/// Verified on a QC35 II, firmware 4.8.1.
+pub fn set_device_shortcut<I: BoseIo>(
+    io: &mut I,
+    device_id: u16,
+    action: ShortcutAction,
+) -> BoseResult<()> {
+    let button = shortcut_button(device_id);
+    let event = shortcut_event(device_id);
+    set_shortcut_button(io, button, event, action)?;
+    let picks_assistant = profile::lookup(device_id).is_some_and(|p| p.voice_assistant_select);
+    if action == ShortcutAction::VoiceAssistant
+        && picks_assistant
+        && get_byte(io, VOICE_ASSISTANT)? == VOICE_ASSISTANT_NONE
+    {
+        set_byte(io, VOICE_ASSISTANT, VOICE_ASSISTANT_GOOGLE)?;
+    }
+    Ok(())
+}
+
 fn parse_shortcut(payload: &[u8]) -> BoseResult<ShortcutAction> {
     match *payload {
-        [0x80, _event, action, ..] => ShortcutAction::from_u8(action).ok_or(BoseError::AckMismatch),
+        [_button, _event, action, ..] => {
+            ShortcutAction::from_u8(action).ok_or(BoseError::AckMismatch)
+        }
         _ => Err(BoseError::AckMismatch),
     }
 }

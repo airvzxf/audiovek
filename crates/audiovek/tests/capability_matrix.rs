@@ -5,7 +5,7 @@ use audiovek::protocol::{
     has_audio_modes, has_auto_answer, has_auto_play_pause, has_battery_prompt,
     has_custom_audio_modes, has_equalizer, has_immersive_audio, has_nc_settings,
     has_noise_cancelling, has_noise_cancelling_steps, has_pairing_toggle, has_party_mode,
-    has_self_voice, has_shortcut, shortcut_event,
+    has_self_voice, has_shortcut, shortcut_button, shortcut_event,
 };
 
 const QC35: u16 = 0x4014;
@@ -47,7 +47,7 @@ const MATRIX: [(&str, Predicate, &[u16]); 14] = [
     ("immersive_audio", has_immersive_audio, &[QC_ULTRA]),
     ("auto_play_pause", has_auto_play_pause, &[QC_ULTRA]),
     ("auto_answer", has_auto_answer, &[QC_ULTRA]),
-    ("shortcut", has_shortcut, &[QC_ULTRA, QC45, NC700]),
+    ("shortcut", has_shortcut, &[QC35_II, QC_ULTRA, QC45, NC700]),
     (
         "pairing_toggle",
         has_pairing_toggle,
@@ -70,9 +70,21 @@ fn every_predicate_accepts_exactly_its_products() {
 }
 
 #[test]
-fn shortcut_event_is_05_on_the_nc700_and_09_elsewhere() {
+fn shortcut_event_is_05_on_the_nc700_04_on_the_qc35_ii_and_09_elsewhere() {
     for id in IDS {
-        let expected = if id == NC700 { 0x05 } else { 0x09 };
+        let expected = match id {
+            NC700 => 0x05,
+            QC35_II => 0x04,
+            _ => 0x09,
+        };
         assert_eq!(shortcut_event(id), expected, "0x{id:04x}");
+    }
+}
+
+#[test]
+fn shortcut_button_is_10_on_the_qc35_ii_and_80_elsewhere() {
+    for id in IDS {
+        let expected = if id == QC35_II { 0x10 } else { 0x80 };
+        assert_eq!(shortcut_button(id), expected, "0x{id:04x}");
     }
 }

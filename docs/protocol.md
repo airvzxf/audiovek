@@ -467,7 +467,10 @@ got ERROR `0c`, and the Bose app showed "there was an error" for the
 equalizer, until the headphones were switched off and on. The library
 refuses values outside the reported range before sending.
 
-### `01 09` buttons: shortcut (QC Ultra, QC45) — `shortcut()`, `set_shortcut(action)`
+### `01 09` buttons: shortcut (QC Ultra, QC45, QC35 II)
+
+Functions: `shortcut()`, `set_shortcut(action)` and
+`set_device_shortcut(id, action)`.
 
 ```text
 > 01 09 01 00
@@ -492,6 +495,30 @@ from a laptop was verified in the app and with the button.
 > 01 09 02 03 80 09 03                              # battery level
 < 01 09 03 0b 80 09 03 00 01 40 08 00 00 00 80
 ```
+
+QC35 II (4.8.1): the Action button of the left earcup, button `10`,
+event `04`. Its app (Bose Connect 28.0) offers the voice assistant
+(`01`) and noise cancelling (`02`, a new action number: each press
+cycles high, low and off). Verified on 2026-12-07 with the button:
+
+```text
+> 01 09 01 00
+< 01 09 03 04 10 04 01 07                 # voice assistant; 07 unknown, constant
+> 01 09 02 03 10 04 02                    # noise cancelling
+< 01 09 03 04 10 04 02 07
+< 01 06 03 02 03 0b                       # a press: noise cancelling low, sent unasked
+```
+
+The app writes `10 02` (see block 10) along with it: `10 02 02 01 7f`
+(no assistant) with noise cancelling, `10 02 02 01 00` (Google) with the
+voice assistant. Noise cancelling does not need it: with `10 02` left
+at `00` the button cycled high, low, off and high. The voice assistant
+does: with `10 02` at `7f` a short or a long press did nothing, and
+with `00` the headphones said "open the Google Assistant on your phone
+and try again" and made the phone the active device (`05 01`).
+`set_device_shortcut` writes `01 09` with the device's button and event
+bytes, and for the voice assistant also writes `10 02 02 01 00` when
+`10 02` reads `7f`.
 
 ### `01 0a` multipoint, `01 0c` (QC Ultra)
 
@@ -1188,6 +1215,27 @@ It sent nothing when the active source changed between the phone and the
 laptop (`05 01`), or when another client changed the equalizer (`01 07`)
 or "Remember my mode" (`1f 05`).
 
+## Block 10: voice assistant (QC35 II)
+
+### `10 02` assistant of the Action button — through `set_device_shortcut`
+
+```text
+> 10 01 05 00                             # status of the block
+< 10 01 07 00
+< 10 02 03 02 00 03
+< 10 01 06 00
+> 10 02 01 00
+< 10 02 03 02 xx 03
+# xx: 00 Google Assistant, 7f none; 03 unknown, constant
+> 10 02 02 01 00
+< 10 02 03 02 00 03                       # answered twice
+< 10 02 03 02 00 03
+```
+
+QC35 II, firmware 4.8.1 (2026-12-07). The Bose Connect app also lists
+Alexa; its value was not captured. The Action button starts the
+assistant only when one is chosen, see `01 09`.
+
 ## Block 1f: audio modes (QC Ultra, QC45)
 
 Captured on a QC Ultra, firmware 1.6.7. The QC45 differences are below.
@@ -1369,7 +1417,7 @@ packets (above). Volume scale 25. Media keys work.
 
 Checked against the Bose Connect app 28.0 (2026-12-06), with its
 traffic captured: the app offers noise cancelling (`01 06`), the
-action button (`01 09`, not implemented here), self voice (`01 0b`),
+Action button (`01 09` and `10 02`), self voice (`01 0b`),
 auto-off (`01 04`), voice prompts and their language (`01 03`), the
 connections (block `04`) and "Music sharing". It has no equalizer, no
 audio modes and no party mode. `01 05`, `01 0e`, `01 0f`, `01 14`,
