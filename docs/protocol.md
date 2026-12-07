@@ -777,14 +777,58 @@ stays `02` and nothing audible changes.
 A speaker that is not joined echoes `02` once and keeps mode `00`, so
 the library reads the mode back after a switch.
 
-To swap left and right, leave and join again from the other speaker: the
-speaker the client talks to plays the left channel. Verified on
-2026-12-04 with the client talking to the Black, this computer as the source:
-the Black announced "left" and the White "right", and a tone in each
-channel came from that speaker. The first join, with the White
-connected to this computer, ended in ERROR `0d`. With the White
-disconnected from it, two joins of two were accepted, but the Black locked
-up within 25 s of the first one. The cause of either failure is unknown.
+**Swapping left and right.** The speaker the client talks to plays the
+left channel, so a swap leaves and joins again from the other speaker.
+Verified on 2026-12-04 and 2026-12-06 (same speakers and firmware,
+BlueZ 5.88) with a tone in each channel and a microphone next to each
+speaker: in the five joins checked on 2026-12-06, the speaker the
+client talked to played the left channel, in both directions and with
+both sources.
+
+With this computer as the source (one `audiovek` invocation per
+command): leave from the White, disconnect this computer from the
+White, connect its audio to the Black, send no audio for 60 s (SBC at
+44.1 kHz), join from the Black and switch to stereo at least 20 s
+later. It worked in both directions. These failed:
+
+* Joining from the Black while the White was still connected to this
+  computer ended in ERROR `0d`.
+* Disconnecting this computer from the White 5 s after the leave: the
+  White stopped answering and switched itself off. The moves that
+  worked came 22 s or more after the leave.
+* A stereo switch over a second connection opened 4 s after the join
+  failed to connect (`EBUSY`), and the Black dropped 20 s later; every
+  switch that worked came 21 to 33 s after the join.
+
+With a phone as the source (paired with both speakers, one control
+connection per speaker from the leave to stereo mode), the phone moves
+with the paired-device requests. On the old White, after the leave:
+
+```text
+> 04 02 05 06 <phone>
+# the Disconnect's replies, then about 1 s later:
+< 04 08 06 01 01                          # pairing mode
+```
+
+The speaker enters pairing mode on its own once it has no source left.
+On the Black, after this computer dropped its own audio profiles:
+
+```text
+> 04 01 05 06 <phone>
+< 04 08 06 01 00                          # leaves pairing mode
+< 04 01 06 07 <computer> 03               # sometimes: this computer
+< 04 01 06 07 <computer> 07               #   back, audio included
+< 04 01 06 07 <phone> 05
+< 04 01 06 07 <phone> 07
+```
+
+When the speaker brings this computer back, drop its audio profiles
+again. The join 60 s later, with nothing playing, answered RESULT `01`,
+mode `01` and RESULT `05` within 2 s; stereo worked each time. Three
+joins of three held with the joined speaker in pairing mode and no
+link of its own. One more, with the joined speaker just switched on and
+not in pairing mode, was accepted, and 4 s later the speaker the client
+talked to dropped every link; the cause is unknown.
 
 The QC Ultra Headphones (firmware 1.6.7) do not have this function:
 

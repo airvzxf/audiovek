@@ -10,6 +10,7 @@ pub mod mpris;
 pub mod notifications;
 pub mod sandbox;
 pub mod state;
+pub mod swap;
 pub mod tray;
 
 pub use bluetooth::{BluetoothDiscovery, DiscoveryEvent, BOSE_UUID};

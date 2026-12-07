@@ -416,7 +416,9 @@ struct Cli {
     )]
     party_leave: Option<String>,
 
-    /// Print or switch the party mode. mode: status, party, stereo.
+    /// Print or switch the party mode. mode: status, party, stereo. In
+    /// stereo the speaker given plays the left channel; see the README
+    /// to swap them.
     #[arg(
         help_heading = "Party mode (SoundLink Color II)",
         long = "party-mode",

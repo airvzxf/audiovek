@@ -228,6 +228,21 @@ party-wait-no-link = This computer has no audio link to the speaker. Connect it 
 party-wait-paused = Paused on this computer: { $music }.
 party-wait-join-now = Join now
 party-wait-hint = The speakers locked up when they were joined while this computer sent audio, or less than a minute after it stopped. "Join now" skips the wait at that risk.
+party-swap = Swap left/right
+party-swap-unknown = Join the speakers from this app, with this computer or one phone as the source, to swap them here
+party-swap-title = Swap left and right?
+party-swap-body = { $peer } will play the left channel and { $this } the right one. AudioVek separates the speakers, gives { $peer } the music from { $source } and this app's control, waits a minute without audio and joins them again in stereo. It takes about three minutes, without music.
+party-swap-phone = The phone must be paired with both speakers.
+party-swap-confirm = Swap
+party-swap-progress-title = Swapping left and right
+party-swap-leaving = Separating the speakers…
+party-swap-moving = Moving the music from { $source } and the control to { $peer }…
+party-swap-quiet = Waiting for a minute without audio: { $seconds } s left. Do not play music.
+party-swap-joining = Joining { $this } to { $peer }…
+party-swap-settling = Stereo in { $seconds } s.
+party-swap-stereo = Switching to stereo…
+party-swap-hint = Why the minute without audio: joined while music plays, or less than a minute after it stops, the speakers lock up.
+party-swap-hide = Hide
 
 # Audio modes (QC Ultra)
 group-modes = Audio modes

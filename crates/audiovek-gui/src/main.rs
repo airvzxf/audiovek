@@ -563,7 +563,11 @@ fn activate(
                     guard.device_busy = false;
                     guard.asked = None;
                 }
-                (reconnect_lost(&mut guard), guard.command_error.take())
+                let reconnect = guard
+                    .connect_next
+                    .take()
+                    .or_else(|| reconnect_lost(&mut guard));
+                (reconnect, guard.command_error.take())
             };
             if let Some(address) = reconnect {
                 let _ = pump_tx.send(AppMsg::Connect(address));
@@ -1084,7 +1088,10 @@ fn before_call(model: &mut AppModel, msg: &AppMsg) -> bool {
             model.connection = ConnectionState::Connecting(address.clone());
             true
         }
-        AppMsg::JoinParty { .. } | AppMsg::LeaveParty(_) | AppMsg::SetPartyMode(_) => {
+        AppMsg::JoinParty { .. }
+        | AppMsg::LeaveParty(_)
+        | AppMsg::SetPartyMode(_)
+        | AppMsg::SwapStereo { .. } => {
             model.party_busy = true;
             model.party_error = None;
             true
@@ -1379,6 +1386,11 @@ fn call_service(service: &Arc<dyn DeviceService>, msg: &AppMsg, quiet_mode: bool
         M::JoinParty { peer, source } => party(service, service.join_party(*peer, *source)),
         M::LeaveParty(peer) => party(service, service.leave_party(*peer)),
         M::SetPartyMode(mode) => party(service, service.set_party_mode(*mode)),
+        M::SwapStereo { peer, source } => {
+            let result = service.swap_stereo(*peer, *source);
+            audiovek_gui::services::swap::finish();
+            party(service, result)
+        }
         M::SetAudioMode(slot) => snap(service.set_audio_mode(*slot)),
         M::SaveAudioMode { slot, mode } => snap(service.save_audio_mode(*slot, mode)),
         M::DeleteAudioMode(slot) => snap(service.delete_audio_mode(*slot)),
@@ -1704,6 +1716,40 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                 Err(e) => {
                     model.party_error = Some(e.to_string());
                     model.log_error(format!("separate {formatted}: {e}"));
+                }
+            }
+        }
+        M::SwapStereo { peer, .. } => {
+            model.party_busy = false;
+            log_restart(model, &outcome);
+            let new = audiovek_gui::i18n::format_address(peer);
+            let old = model.active_address();
+            match outcome.snapshot() {
+                Ok(snap) => {
+                    model.log_success(format!(
+                        "swapped left and right: {new} plays the left channel"
+                    ));
+                    model.snapshot = Some(snap);
+                    model.connection = ConnectionState::Connected;
+                    if !model.simulator {
+                        model.persisted.last_address = Some(new);
+                        // The speaker joined to it now.
+                        model.persisted.party_peer = old;
+                        model.persisted.save();
+                    }
+                }
+                Err(e) => {
+                    model.party_error = Some(format!("{e:#}"));
+                    model.log_error(format!("swap left and right: {e:#}"));
+                    // It stopped on the other speaker: show that one.
+                    let moved = e
+                        .downcast_ref::<audiovek_gui::services::swap::MovedTo>()
+                        .map(|m| m.0.clone());
+                    if let Some(moved) = moved {
+                        model.snapshot = None;
+                        model.connection = ConnectionState::Connecting(moved.clone());
+                        model.connect_next = Some(moved);
+                    }
                 }
             }
         }
