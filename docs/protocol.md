@@ -835,6 +835,12 @@ link of its own. One more, with the joined speaker just switched on and
 not in pairing mode, was accepted, and 4 s later the speaker the client
 talked to dropped every link; the cause is unknown.
 
+On 2026-12-07 the desktop app's swap (the steps above, with the 30 s
+wait) worked once with each source, from the Black to the White,
+checked with the tones: 160 s with this computer as the source and
+134 s with a phone. In both, the joined speaker was in pairing mode
+with no link of its own before the first join.
+
 The QC Ultra Headphones (firmware 1.6.7) do not have this function:
 
 ```text
