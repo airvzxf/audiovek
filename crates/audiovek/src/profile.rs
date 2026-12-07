@@ -24,7 +24,7 @@
 //! for the media keys, the audio-mode slots and the quirks.
 
 use crate::types::{
-    MAX_AUDIO_MODES, NC700_HEADPHONES, NOISE_CANCELLING_0C, NOISE_CANCELLING_14,
+    ShortcutAction, MAX_AUDIO_MODES, NC700_HEADPHONES, NOISE_CANCELLING_0C, NOISE_CANCELLING_14,
     NOISE_CANCELLING_20, QC45_HEADPHONES, QC_ULTRA_HEADPHONES, SOUNDLINK_COLOR_II,
 };
 
@@ -168,6 +168,11 @@ pub struct Profile {
     /// Button byte of the `01 09` shortcut, when it is not the common
     /// `80`.
     pub shortcut_button: Option<u8>,
+    /// Actions of the `01 09` shortcut to offer, in this order: the
+    /// ones the product's app offers or that were written on hardware.
+    /// Empty when not known, see
+    /// [`crate::protocol::shortcut_actions`].
+    pub shortcut_actions: &'static [ShortcutAction],
     /// The voice-assistant shortcut needs an assistant chosen in
     /// `10 02` (QC35 II), see
     /// [`crate::protocol::set_device_shortcut`].
@@ -192,6 +197,7 @@ const BASE: Profile = Profile {
     features: &[],
     shortcut_event: None,
     shortcut_button: None,
+    shortcut_actions: &[],
     voice_assistant_select: false,
     audio_mode_slots: None,
     volume_subscription: false,
@@ -259,6 +265,11 @@ pub static PROFILES: &[Profile] = &[
         features: QC35_II_FEATURES,
         shortcut_button: Some(crate::protocol::SHORTCUT_BUTTON_EVENT_QC35_II[0]),
         shortcut_event: Some(crate::protocol::SHORTCUT_BUTTON_EVENT_QC35_II[1]),
+        // What Bose Connect 28.0 offers.
+        shortcut_actions: &[
+            ShortcutAction::VoiceAssistant,
+            ShortcutAction::NoiseCancelling,
+        ],
         voice_assistant_select: true,
         ..BASE
     },
@@ -328,6 +339,13 @@ pub static PROFILES: &[Profile] = &[
             // Never completes; locks media control (2026-10-07).
             (F::PauseKey, NO),
         ],
+        shortcut_actions: &[
+            ShortcutAction::ImmersiveAudio,
+            ShortcutAction::BatteryLevel,
+            ShortcutAction::Spotify,
+            ShortcutAction::VoiceAssistant,
+            ShortcutAction::Off,
+        ],
         // Slot 10 is answered with ERROR `08`.
         audio_mode_slots: Some(10),
         // It sends no volume change without the subscription.
@@ -347,6 +365,8 @@ pub static PROFILES: &[Profile] = &[
             // Never completes; reaches some sources and not others.
             (F::PauseKey, NO),
         ],
+        // What its app offers.
+        shortcut_actions: &[ShortcutAction::BatteryLevel, ShortcutAction::Spotify],
         // Slot 4 is answered with ERROR `06`.
         audio_mode_slots: Some(4),
         ..BASE
@@ -365,6 +385,12 @@ pub static PROFILES: &[Profile] = &[
             (F::PairingToggle, YES),
         ],
         shortcut_event: Some(crate::protocol::SHORTCUT_EVENT_NC700),
+        // The actions written on hardware.
+        shortcut_actions: &[
+            ShortcutAction::ToggleWakeWord,
+            ShortcutAction::BatteryLevel,
+            ShortcutAction::Spotify,
+        ],
         volume_subscription: true,
         ..BASE
     },
@@ -420,6 +446,16 @@ pub fn quirk(product_id: u16, quirk: fn(&Profile) -> bool) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_products_with_the_shortcut_list_its_actions() {
+        for p in PROFILES {
+            let has = p
+                .features
+                .contains(&(Feature::Shortcut, Support::Supported));
+            assert_eq!(has, !p.shortcut_actions.is_empty(), "{}", p.name);
+        }
+    }
 
     #[test]
     fn product_ids_are_unique() {

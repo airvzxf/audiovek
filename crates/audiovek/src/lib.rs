@@ -86,8 +86,8 @@ pub use crate::protocol::{
     set_noise_cancelling_favorites, set_noise_cancelling_level, set_pairing, set_party_mode,
     set_prompt_language, set_remember_audio_mode, set_remember_noise_cancelling, set_self_voice,
     set_shortcut, set_shortcut_button, set_shortcut_event, set_voice_prompts, set_volume,
-    shortcut_button, shortcut_event, take_volume_change, write_audio_mode, DeviceStatusReport,
-    PairedDevice, PairedDevices,
+    shortcut_actions, shortcut_button, shortcut_event, take_volume_change, write_audio_mode,
+    DeviceStatusReport, PairedDevice, PairedDevices,
 };
 pub use crate::types::{
     AudioModeSettings, AudioModeSlot, AutoOff, BdAddr, Device as DeviceInfo, DeviceStatus,

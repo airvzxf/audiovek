@@ -108,6 +108,16 @@ level-medium = Medium
 level-high = High
 self-voice-title = Self voice
 self-voice-subtitle = Hear your own voice naturally during calls
+shortcut-title = Shortcut
+shortcut-subtitle = What a long press on the right earcup does
+shortcut-subtitle-action-button = What the Action button on the left earcup does
+shortcut-assistant = Voice assistant
+shortcut-noise-cancelling = Noise cancelling
+shortcut-battery = Battery level
+shortcut-spotify = Spotify Tap
+shortcut-wake-word = Wake word
+shortcut-immersive = Immersive audio
+shortcut-off = Off
 
 ## Voice prompts
 

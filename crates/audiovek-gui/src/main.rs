@@ -1132,6 +1132,7 @@ fn before_call(model: &mut AppModel, msg: &AppMsg) -> bool {
         | AppMsg::SetPairing(_)
         | AppMsg::SetName(_)
         | AppMsg::SetSelfVoice(_)
+        | AppMsg::SetShortcut(_)
         | AppMsg::PairedConnect(_)
         | AppMsg::PairedDisconnect(_)
         | AppMsg::PairedRemove(_)
@@ -1445,6 +1446,7 @@ fn call_service(service: &Arc<dyn DeviceService>, msg: &AppMsg, quiet_mode: bool
         M::RefreshMusic => Outcome::Music(std::time::Instant::now(), service.now_playing()),
         M::Playback { source, key } => Outcome::Unit(service.playback(source, *key)),
         M::SetSelfVoice(level) => snap(service.set_self_voice(*level)),
+        M::SetShortcut(action) => snap(service.set_shortcut(*action)),
         M::PairedConnect(addr) => snap(service.connect_device(*addr)),
         M::PairedDisconnect(addr) => snap(service.disconnect_device(*addr)),
         M::PairedRemove(addr) => snap(service.remove_device(*addr)),
@@ -1718,6 +1720,14 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                 model.connection = ConnectionState::Connected;
             }
             Err(e) => model.command_failed("set self-voice", &t!("self-voice-title"), &e),
+        },
+        M::SetShortcut(action) => match outcome.snapshot() {
+            Ok(snap) => {
+                model.log_success(format!("set shortcut: {action:?}"));
+                model.snapshot = Some(snap);
+                model.connection = ConnectionState::Connected;
+            }
+            Err(e) => model.command_failed("set shortcut", &t!("shortcut-title"), &e),
         },
         M::PairedConnect(addr) => match outcome.snapshot() {
             Ok(snap) => {
@@ -2163,7 +2173,7 @@ mod tests {
 
     #[test]
     fn the_picked_value_shows_until_the_device_answers() {
-        use audiovek::{NoiseCancelling, SelfVoice};
+        use audiovek::{NoiseCancelling, SelfVoice, ShortcutAction};
         let (handle, _ticker) =
             runtime().block_on(async { audiovek_gui::transport::spawn(None, None) });
         let mut m = model();
@@ -2183,6 +2193,13 @@ mod tests {
         before_call(&mut m, &AppMsg::SetSelfVoice(SelfVoice::High));
         before_call(&mut m, &AppMsg::SetPairing(true));
         assert_eq!(shown(&m), Some((Some(SelfVoice::High), Some(true))));
+        let shortcut = |m: &AppModel| m.shown_snapshot().and_then(|s| s.shortcut);
+        assert_eq!(shortcut(&m), Some(ShortcutAction::VoiceAssistant));
+        before_call(
+            &mut m,
+            &AppMsg::SetShortcut(ShortcutAction::NoiseCancelling),
+        );
+        assert_eq!(shortcut(&m), Some(ShortcutAction::NoiseCancelling));
 
         // It failed: back to what the device reported, and say so.
         let failed = Outcome::Snapshot(Err(anyhow::anyhow!("no answer")));
@@ -2190,6 +2207,7 @@ mod tests {
         m.device_busy = false;
         assert_eq!(level(&m), Some(NoiseCancelling::High));
         assert_eq!(shown(&m), Some((Some(SelfVoice::Off), Some(false))));
+        assert_eq!(shortcut(&m), Some(ShortcutAction::VoiceAssistant));
         assert!(m.command_error.is_some_and(|e| e.contains("no answer")));
     }
 

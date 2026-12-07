@@ -168,6 +168,7 @@ pub struct MockState {
     pub auto_off: audiovek::AutoOff,
     pub noise_cancelling: NoiseCancelling,
     pub self_voice: SelfVoice,
+    pub shortcut: audiovek::ShortcutAction,
     pub pairing_on: bool,
     pub connected: bool,
     pub paired: Vec<(BdAddr, String, DeviceStatus)>,
@@ -206,6 +207,10 @@ impl From<MockSeed> for MockState {
             auto_off: audiovek::AutoOff::Never,
             noise_cancelling: NoiseCancelling::High,
             self_voice: SelfVoice::Off,
+            shortcut: audiovek::shortcut_actions(seed.device_id)
+                .first()
+                .copied()
+                .unwrap_or(audiovek::ShortcutAction::BatteryLevel),
             pairing_on: false,
             connected: true,
             paired,

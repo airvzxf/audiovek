@@ -107,6 +107,16 @@ level-medium = Medio
 level-high = Alto
 self-voice-title = Voz propia
 self-voice-subtitle = Escucha tu propia voz con naturalidad durante llamadas
+shortcut-title = Atajo
+shortcut-subtitle = Qué hace una pulsación larga en el auricular derecho
+shortcut-subtitle-action-button = Qué hace el botón de acción del auricular izquierdo
+shortcut-assistant = Asistente de voz
+shortcut-noise-cancelling = Cancelación de ruido
+shortcut-battery = Nivel de batería
+shortcut-spotify = Spotify Tap
+shortcut-wake-word = Palabra de activación
+shortcut-immersive = Audio inmersivo
+shortcut-off = Desactivado
 
 ## Indicaciones de voz
 

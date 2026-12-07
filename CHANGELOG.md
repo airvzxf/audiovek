@@ -16,12 +16,15 @@ the project uses [Semantic Versioning](https://semver.org/).
   device's own button and event bytes and, on the QC35 II, chooses the
   Google Assistant when no assistant is chosen (otherwise the button
   does nothing). `has_shortcut` is true for the QC35 II.
+* GUI: a "Shortcut" row in the headset controls of the QC35 II, the QC
+  Ultra, the QC45 and the NC 700, with the actions each one offers.
+  Library: `shortcut_actions` and the `Profile::shortcut_actions` field.
 
 ### Changed
 
 * `ShortcutAction` has a new variant; exhaustive matches need an arm.
-  `Profile` has two new fields, `shortcut_button` and
-  `voice_assistant_select`.
+  `Profile` has three new fields, `shortcut_button`,
+  `shortcut_actions` and `voice_assistant_select`.
 * The `01 09` reply is read whatever its button byte, so the QC35 II's
   is no longer rejected.
 
