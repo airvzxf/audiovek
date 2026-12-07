@@ -567,28 +567,14 @@ const AUDIO_PROFILE_UUIDS: [&str; 4] = [
 /// Bluetooth link the open control connection uses. Returns how many
 /// profiles BlueZ disconnected. Blocking.
 pub fn disconnect_audio_profiles(address: &str) -> Result<usize> {
-    let entries = managed_objects().ok_or_else(|| anyhow::anyhow!("BlueZ is not reachable"))?;
-    let path = entries
-        .iter()
-        .find_map(|(path, ifaces)| {
-            let props = VariantDict::new(Some(&interface_props(ifaces, BLUEZ_DEVICE_INTERFACE)?));
-            let addr: String = props.lookup("Address").ok().flatten()?;
-            addr.eq_ignore_ascii_case(address).then(|| path.clone())
-        })
-        .ok_or_else(|| anyhow::anyhow!("BlueZ does not know {address}"))?;
-    let conn = gtk::gio::bus_get_sync(gtk::gio::BusType::System, None::<&gtk::gio::Cancellable>)?;
+    let path = device_object_path(address)?;
     let mut disconnected = 0;
     for uuid in AUDIO_PROFILE_UUIDS {
-        let result = conn.call_sync(
-            Some(BLUEZ_BUS_NAME),
+        let result = call_device(
             &path,
-            BLUEZ_DEVICE_INTERFACE,
             "DisconnectProfile",
             Some(&(uuid,).to_variant()),
-            None,
-            gtk::gio::DBusCallFlags::NONE,
             5_000,
-            None::<&gtk::gio::Cancellable>,
         );
         match result {
             Ok(_) => disconnected += 1,
@@ -597,6 +583,58 @@ pub fn disconnect_audio_profiles(address: &str) -> Result<usize> {
         }
     }
     Ok(disconnected)
+}
+
+/// Connect this computer to the device at `address` with every
+/// profile BlueZ connects by default (`org.bluez.Device1.Connect`):
+/// for a speaker, the audio link. Blocking; BlueZ gives up after its
+/// own page timeout. A device already connected is a success.
+pub fn connect_device(address: &str) -> Result<()> {
+    match call_device(&device_object_path(address)?, "Connect", None, 30_000) {
+        Err(e) if e.to_string().contains("AlreadyConnected") => Ok(()),
+        result => result,
+    }
+}
+
+/// Disconnect this computer from the device at `address`, every
+/// profile and the link (`org.bluez.Device1.Disconnect`). Blocking.
+pub fn disconnect_device(address: &str) -> Result<()> {
+    call_device(&device_object_path(address)?, "Disconnect", None, 10_000)
+}
+
+/// The BlueZ object path of the device at `address`.
+fn device_object_path(address: &str) -> Result<String> {
+    let entries = managed_objects().ok_or_else(|| anyhow::anyhow!("BlueZ is not reachable"))?;
+    entries
+        .iter()
+        .find_map(|(path, ifaces)| {
+            let props = VariantDict::new(Some(&interface_props(ifaces, BLUEZ_DEVICE_INTERFACE)?));
+            let addr: String = props.lookup("Address").ok().flatten()?;
+            addr.eq_ignore_ascii_case(address).then(|| path.clone())
+        })
+        .ok_or_else(|| anyhow::anyhow!("BlueZ does not know {address}"))
+}
+
+/// Call `method` of `org.bluez.Device1` on the device at `path`.
+fn call_device(
+    path: &str,
+    method: &str,
+    parameters: Option<&gtk::glib::Variant>,
+    timeout_ms: i32,
+) -> Result<()> {
+    let conn = gtk::gio::bus_get_sync(gtk::gio::BusType::System, None::<&gtk::gio::Cancellable>)?;
+    conn.call_sync(
+        Some(BLUEZ_BUS_NAME),
+        path,
+        BLUEZ_DEVICE_INTERFACE,
+        method,
+        parameters,
+        None,
+        gtk::gio::DBusCallFlags::NONE,
+        timeout_ms,
+        None::<&gtk::gio::Cancellable>,
+    )?;
+    Ok(())
 }
 
 /// Address of this computer's Bluetooth adapter (the first

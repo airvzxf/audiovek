@@ -170,6 +170,9 @@ pub struct AppModel {
     pub party_busy: bool,
     /// Why the last party-mode command failed, until the next one.
     pub party_error: Option<String>,
+    /// The device to connect to once the current message is done: the
+    /// one a stereo swap that failed halfway moved to.
+    pub connect_next: Option<String>,
     /// Why the last audio-mode command failed, until the next one.
     pub modes_error: Option<String>,
     /// A command the user gave is waiting for the device's answer:
@@ -215,6 +218,7 @@ impl AppModel {
             in_flight: Vec::new(),
             party_busy: false,
             party_error: None,
+            connect_next: None,
             modes_error: None,
             device_busy: false,
             asked: None,
@@ -434,6 +438,13 @@ pub enum AppMsg {
     LeaveParty(audiovek::BdAddr),
     /// Switch two joined speakers between party and stereo mode.
     SetPartyMode(audiovek::PartyMode),
+    /// Swap left and right of two speakers in stereo mode: join this
+    /// speaker to `peer` instead, with the same music `source`
+    /// (`None`: this computer).
+    SwapStereo {
+        peer: audiovek::BdAddr,
+        source: Option<audiovek::BdAddr>,
+    },
     /// Audio modes (QC Ultra): switch to the one in this slot.
     SetAudioMode(u8),
     /// Change the mode in `slot`, or create it (`None`).

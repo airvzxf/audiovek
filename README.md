@@ -184,7 +184,7 @@ Party mode (SoundLink Color II):
       --party-join <SPEAKER>    Join the SoundLink Color II at the given address to this one (party mode). The other speaker must be on and paired with this one. Stop the music for a minute before joining when this computer is the source; see the README
       --party-source <ADDRESS>  Music source for `--party-join` (default: this computer's Bluetooth adapter). Give the phone's address when the phone plays the music
       --party-leave <SPEAKER>   Separate the joined speaker at the given address
-      --party-mode <MODE>       Print or switch the party mode. mode: status, party, stereo
+      --party-mode <MODE>       Print or switch the party mode. mode: status, party, stereo. In stereo the speaker given plays the left channel; see the README to swap them
 ```
 
 When a device is connected but this computer has no audio stream to
@@ -446,8 +446,8 @@ auto play/pause and audio modes. See
 
 Two SoundLink Color II speakers can play the same music. The speaker
 you talk to receives it and forwards it to the other one; in stereo
-mode it plays the left channel and the other speaker the right one.
-To swap them, separate the speakers and join again from the other one.
+mode it plays the left channel and the other speaker the right one
+(see "Swapping left and right" below).
 
 ```bash
 audiovek SPEAKER_1 --party-join SPEAKER_2   # "Party mode"
@@ -503,6 +503,31 @@ tests (details in [`docs/protocol.md`](docs/protocol.md)):
 Each command opens one connection, and the speaker switches itself off
 after its 9th connection since power-on; see the speaker's notes in
 `docs/protocol.md`.
+
+### Swapping left and right
+
+The speaker you talk to always plays the left channel, so a swap
+separates the speakers and joins them again from the other one. The
+desktop app does it with "Swap left/right", next to "Separate" in
+stereo mode, with this computer or a phone as the source; it takes
+about three minutes without music. With this computer as the source,
+the same from the command line:
+
+```bash
+audiovek SPEAKER_1 --party-leave SPEAKER_2
+# wait about 25 s, then move this computer's audio link
+bluetoothctl disconnect SPEAKER_1
+bluetoothctl connect SPEAKER_2   # retry until it connects
+# play nothing for a minute (steps above), then
+audiovek SPEAKER_2 --party-join SPEAKER_1
+# wait at least 20 s
+audiovek SPEAKER_2 --party-mode stereo
+```
+
+With a phone as the source, use the desktop app: it moves the phone
+from one speaker to the other (the phone must be paired with both) and
+joins and switches to stereo over one connection, and a speaker joined
+with a phone as the source accepts no new connection.
 
 ## Disclaimer
 

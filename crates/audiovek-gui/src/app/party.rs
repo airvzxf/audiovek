@@ -18,6 +18,7 @@ use gtk::{glib, Box as GtkBox, Button, Image, Label, Orientation, StringList};
 use crate::app::model::{AppModel, AppMsg};
 use crate::app::widgets::{format_address, group_title, segmented_control, SenderExt};
 use crate::services::audio::{audio_quiet, watch_audio, PARTY_SAMPLE_RATE, QUIET_BEFORE_JOIN};
+use crate::services::swap::{self, SwapStage};
 use crate::t;
 
 /// A speaker that can be joined to the one in use.
@@ -166,6 +167,34 @@ pub fn joined_away(model: &AppModel, address: &str, connected: bool) -> bool {
             .is_some_and(|p| p.eq_ignore_ascii_case(address))
 }
 
+/// The music source of the party this speaker leads, for a swap of
+/// left and right: this computer when it has an audio link to the
+/// speaker, else the only connected device that is not a speaker (a
+/// phone). `None` when it is not clear.
+pub fn swap_source(model: &AppModel, peer: BdAddr) -> Option<SourceChoice> {
+    let snapshot = model.snapshot.as_ref()?;
+    if matches!(snapshot.audio, Some(AudioState::Idle | AudioState::Playing)) {
+        return Some(SourceChoice {
+            address: None,
+            name: t!("party-source-this"),
+        });
+    }
+    let mut phones = snapshot.devices.iter().filter(|d| {
+        let speaker = snapshot
+            .products
+            .get(&d.address)
+            .is_some_and(|&id| audiovek::has_party_mode(id));
+        d.status == DeviceStatus::Connected && d.address != peer && !speaker
+    });
+    match (phones.next(), phones.next()) {
+        (Some(phone), None) => Some(SourceChoice {
+            address: Some(phone.address),
+            name: device_name(phone),
+        }),
+        _ => None,
+    }
+}
+
 /// Control the device at `address` from here. When `joined_away`
 /// holds for it, ask first: the user confirms or cancels.
 pub fn use_device(
@@ -210,8 +239,9 @@ pub fn party_group(model: &AppModel, sender: &flume::Sender<AppMsg>) -> Option<g
     if !availability.is_shown() {
         return None;
     }
-    if !model.simulator {
-        // The join needs to know how long the audio has been quiet.
+    // The join needs to know how long the audio has been quiet. A
+    // swap watches the other speaker's link: leave it alone.
+    if !model.simulator && swap::stage().is_none() {
         watch_audio(&format_address(snapshot.address));
     }
     let group = adw::PreferencesGroup::new();
@@ -278,6 +308,34 @@ pub fn party_group(model: &AppModel, sender: &flume::Sender<AppMsg>) -> Option<g
                 leave.set_sensitive(false);
             }
             mode_row.add_suffix(&leave);
+
+            if snapshot.party_mode == Some(PartyMode::Stereo) {
+                let swap = Button::with_label(&t!("party-swap"));
+                swap.set_valign(gtk::Align::Center);
+                let plan = peer.and_then(|peer| {
+                    let source = swap_source(model, peer)?;
+                    Some(SwapPlan {
+                        peer,
+                        peer_name: peer_name.clone()?,
+                        this_name: snapshot.name.clone(),
+                        source,
+                    })
+                });
+                match plan {
+                    Some(plan) => {
+                        let s = sender.clone();
+                        swap.connect_clicked(move |b| open_swap_dialog(b, &plan, &s));
+                    }
+                    None => {
+                        swap.set_sensitive(false);
+                        swap.set_tooltip_text(Some(&t!("party-swap-unknown")));
+                    }
+                }
+                if busy {
+                    swap.set_sensitive(false);
+                }
+                mode_row.add_suffix(&swap);
+            }
         }
         _ => {
             let join = Button::with_label(&t!("party-join"));
@@ -578,6 +636,106 @@ fn open_countdown_dialog(
     });
 }
 
+/// What a swap of left and right needs, read when the page is drawn.
+#[derive(Debug, Clone)]
+struct SwapPlan {
+    peer: BdAddr,
+    peer_name: String,
+    this_name: String,
+    source: SourceChoice,
+}
+
+/// "Swap left/right": say what happens, then run the swap and show
+/// its progress.
+fn open_swap_dialog(parent: &Button, plan: &SwapPlan, sender: &flume::Sender<AppMsg>) {
+    let root = parent.root().and_then(|r| r.downcast::<gtk::Window>().ok());
+    let mut body = t!(
+        "party-swap-body",
+        peer = plan.peer_name.as_str(),
+        this = plan.this_name.as_str(),
+        source = source_in_sentence(&plan.source).as_str()
+    );
+    if plan.source.address.is_some() {
+        body.push_str("\n\n");
+        body.push_str(&t!("party-swap-phone"));
+    }
+    let dialog = adw::AlertDialog::new(Some(&t!("party-swap-title")), Some(&body));
+    dialog.add_response("cancel", &t!("dialog-cancel"));
+    dialog.add_response("swap", &t!("party-swap-confirm"));
+    dialog.set_response_appearance("swap", adw::ResponseAppearance::Suggested);
+    dialog.set_default_response(Some("swap"));
+    dialog.set_close_response("cancel");
+    let plan = plan.clone();
+    let sender = sender.clone();
+    let parent = parent.clone();
+    dialog.choose(root.as_ref(), None::<&gtk::gio::Cancellable>, move |r| {
+        if r != "swap" {
+            return;
+        }
+        tracing::info!(target: "party", "swapping left and right, as asked");
+        let finished = swap::finished();
+        sender.send_app(AppMsg::SwapStereo {
+            peer: plan.peer,
+            source: plan.source.address,
+        });
+        open_swap_progress(&parent, &plan, finished);
+    });
+}
+
+/// The step the swap is in, until it ends (`swap::finished` moves
+/// past `finished`). Hiding it does not stop the swap.
+fn open_swap_progress(parent: &Button, plan: &SwapPlan, finished: u64) {
+    let root = parent.root().and_then(|r| r.downcast::<gtk::Window>().ok());
+    let dialog = adw::AlertDialog::new(
+        Some(&t!("party-swap-progress-title")),
+        Some(&t!("party-busy")),
+    );
+    dialog.add_response("hide", &t!("party-swap-hide"));
+    dialog.set_close_response("hide");
+    let hint = Label::new(Some(&t!("party-swap-hint")));
+    hint.set_wrap(true);
+    hint.add_css_class("dim-label");
+    dialog.set_extra_child(Some(&hint));
+    dialog.present(root.as_ref());
+    let plan = plan.clone();
+    glib::timeout_add_seconds_local(1, move || {
+        if swap::finished() != finished {
+            dialog.force_close();
+            return glib::ControlFlow::Break;
+        }
+        if let Some(stage) = swap::stage() {
+            dialog.set_body(&stage_text(stage, &plan));
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
+/// The source's name inside a sentence: "this computer", not "This
+/// computer".
+fn source_in_sentence(source: &SourceChoice) -> String {
+    match source.address {
+        None => t!("party-source-this-inline"),
+        Some(_) => source.name.clone(),
+    }
+}
+
+fn stage_text(stage: SwapStage, plan: &SwapPlan) -> String {
+    let peer = plan.peer_name.as_str();
+    let this = plan.this_name.as_str();
+    match stage {
+        SwapStage::Leaving => t!("party-swap-leaving"),
+        SwapStage::Moving => t!(
+            "party-swap-moving",
+            peer = peer,
+            source = source_in_sentence(&plan.source).as_str()
+        ),
+        SwapStage::Quiet(seconds) => t!("party-swap-quiet", seconds = seconds),
+        SwapStage::Joining => t!("party-swap-joining", peer = peer, this = this),
+        SwapStage::Settling(seconds) => t!("party-swap-settling", seconds = seconds),
+        SwapStage::Stereo => t!("party-swap-stereo"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -666,6 +824,39 @@ mod tests {
         assert!(!joined_away(&model, peer, true));
         // Other devices never ask.
         assert!(!joined_away(&model, demo::DEVICE, false));
+    }
+
+    #[test]
+    fn the_swap_keeps_the_source_of_the_party() {
+        let mut model = speaker_model();
+        let peer = BdAddr::from_canonical(demo::SPEAKER).unwrap();
+        // No audio link from this computer: the connected phone.
+        let source = swap_source(&model, peer).expect("the phone");
+        assert_eq!(source.address, BdAddr::from_canonical(demo::PHONE));
+        // The other speaker in this speaker's list is never the source.
+        let snapshot = model.snapshot.as_mut().unwrap();
+        snapshot.devices.push(transport::make_device_info(
+            peer,
+            "Speaker",
+            DeviceStatus::Connected,
+        ));
+        snapshot.products.insert(peer, 0x400d);
+        assert_eq!(
+            swap_source(&model, peer).and_then(|s| s.address),
+            BdAddr::from_canonical(demo::PHONE)
+        );
+        // Two phones: not clear which one plays.
+        let other = BdAddr::from_canonical("02:00:00:00:00:08").unwrap();
+        let snapshot = model.snapshot.as_mut().unwrap();
+        snapshot.devices.push(transport::make_device_info(
+            other,
+            "Tablet",
+            DeviceStatus::Connected,
+        ));
+        assert_eq!(swap_source(&model, peer), None);
+        // An audio link from this computer: this computer.
+        model.snapshot.as_mut().unwrap().audio = Some(AudioState::Idle);
+        assert_eq!(swap_source(&model, peer).map(|s| s.address), Some(None));
     }
 
     #[test]

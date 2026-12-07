@@ -25,7 +25,9 @@ use audiovek::{
     PairedDevices, PartyMode, PromptLanguage, SelfVoice, Support,
 };
 
+use crate::services::audio::QUIET_BEFORE_JOIN;
 use crate::services::bluetooth::PairedBose;
+use crate::services::swap::{self, MovedTo, SwapStage};
 use crate::transport::{self, MockHandle};
 
 /// Whether the window shows a feature of the device, from its
@@ -289,6 +291,15 @@ pub trait DeviceService: Send + Sync + 'static {
     fn leave_party(&self, peer: BdAddr) -> Result<DeviceSnapshot>;
     /// Switch two joined speakers between party and stereo mode.
     fn set_party_mode(&self, mode: PartyMode) -> Result<DeviceSnapshot>;
+    /// Swap left and right of two speakers in stereo mode: separate
+    /// `peer`, move the music `source` (`None`: this computer) and the
+    /// control connection to it, wait a minute without audio, join
+    /// this speaker to it and switch to stereo. Returns the snapshot
+    /// of `peer`, which this computer controls from then on. A
+    /// failure after the move carries [`swap::MovedTo`] as context.
+    ///
+    /// [`swap::MovedTo`]: crate::services::swap::MovedTo
+    fn swap_stereo(&self, peer: BdAddr, source: Option<BdAddr>) -> Result<DeviceSnapshot>;
     /// Switch to the audio mode in slot `index`.
     fn set_audio_mode(&self, index: u8) -> Result<DeviceSnapshot>;
     /// Change the audio mode in `slot`, or with `None` create it in the
@@ -631,6 +642,15 @@ impl DeviceService for MockService {
     fn leave_party(&self, _peer: BdAddr) -> Result<DeviceSnapshot> {
         let mut state = self.handle.write();
         state.party_mode = PartyMode::Off;
+        Ok(self.snapshot_from(&state))
+    }
+
+    fn swap_stereo(&self, _peer: BdAddr, _source: Option<BdAddr>) -> Result<DeviceSnapshot> {
+        // The simulator has a single speaker: it stays in stereo.
+        let state = self.handle.read();
+        if state.party_mode != PartyMode::Stereo {
+            bail!("switch to stereo mode first");
+        }
         Ok(self.snapshot_from(&state))
     }
 
@@ -1265,6 +1285,13 @@ impl DeviceService for RealService {
         })
     }
 
+    fn swap_stereo(&self, peer: BdAddr, source: Option<BdAddr>) -> Result<DeviceSnapshot> {
+        swap::set_stage(Some(SwapStage::Leaving));
+        let result = self.run_swap(peer, source);
+        swap::set_stage(None);
+        result
+    }
+
     fn restart_audio_stream(&self) -> Result<bool> {
         let address = self
             .inner
@@ -1282,6 +1309,167 @@ impl DeviceService for RealService {
 
 /// Wait after dropping this computer's audio profiles, before a join.
 const PROFILE_DROP_SETTLE: Duration = Duration::from_secs(2);
+
+impl RealService {
+    /// The steps of [`DeviceService::swap_stereo`], in the order that
+    /// worked on two SoundLink Color II (firmware 4.0.1) with this
+    /// computer and with a phone as the source.
+    fn run_swap(&self, peer: BdAddr, source: Option<BdAddr>) -> Result<DeviceSnapshot> {
+        let experimental = self.experimental.load(Ordering::Relaxed);
+        let old = self
+            .inner
+            .lock()
+            .address
+            .clone()
+            .ok_or_else(|| anyhow!("no device address; connect first"))?;
+        let this_speaker = BdAddr::from_canonical(&old)
+            .ok_or_else(|| anyhow!("invalid Bluetooth address: {old}"))?;
+        let new = crate::i18n::format_address(peer);
+        let computer = crate::services::bluetooth::adapter_address()
+            .as_deref()
+            .and_then(BdAddr::from_canonical)
+            .ok_or_else(|| anyhow!("cannot read this computer's Bluetooth address"))?;
+        tracing::info!(target: "party", "swapping left and right: {old} joins {new}");
+
+        // Over the connection open now: a speaker that plays a phone's
+        // music in party mode accepts no new connection.
+        swap::set_stage(Some(SwapStage::Leaving));
+        self.with_device(|dev| {
+            require_party_mode(dev, experimental)?;
+            dev.leave_party(peer)
+        })
+        .map_err(|e| e.context("separate the speakers"))?;
+        std::thread::sleep(swap::AFTER_LEAVE);
+
+        swap::set_stage(Some(SwapStage::Moving));
+        if let Some(phone) = source {
+            // The speaker enters pairing mode by itself once it has
+            // no source left.
+            self.with_device(|dev| dev.disconnect_device(phone))
+                .map_err(|e| e.context(format!("disconnect the phone from {old}")))?;
+        }
+        // The speaker that joins must have no link to this computer.
+        {
+            let mut inner = self.inner.lock();
+            inner.device = None;
+            inner.address = Some(new.clone());
+        }
+        std::thread::sleep(swap::LINK_SETTLE);
+        if let Err(e) = crate::services::bluetooth::disconnect_device(&old) {
+            tracing::warn!(target: "party", "disconnect {old}: {e}");
+        }
+        let moved = |e: anyhow::Error| e.context(MovedTo(new.clone()));
+        self.move_source(&new, source).map_err(moved)?;
+        self.wait_quiet(&new, source).map_err(moved)?;
+
+        swap::set_stage(Some(SwapStage::Joining));
+        let source_address = source.unwrap_or(computer);
+        self.with_device(|dev| {
+            require_party_mode(dev, experimental)?;
+            dev.join_party(this_speaker, source_address)
+        })
+        .map_err(|e| moved(e.context(format!("join {old} to {new}"))))?;
+
+        let total = swap::SETTLE_BEFORE_STEREO.as_secs() as u32;
+        for left in (1..=total).rev() {
+            swap::set_stage(Some(SwapStage::Settling(left)));
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        swap::set_stage(Some(SwapStage::Stereo));
+        self.with_device(|dev| dev.set_party_mode(PartyMode::Stereo))
+            .map_err(|e| moved(e.context("switch to stereo mode")))?;
+        tracing::info!(target: "party", "swapped: {new} plays the left channel, {old} the right");
+        self.read_snapshot().map_err(moved)
+    }
+
+    /// Give the speaker at `new` the music source and open the control
+    /// connection to it.
+    fn move_source(&self, new: &str, source: Option<BdAddr>) -> Result<()> {
+        use crate::services::bluetooth;
+        if source.is_none() {
+            // This computer's audio link: the speaker that receives
+            // the music needs it before the join.
+            retry_connect(|| bluetooth::connect_device(new))
+                .map_err(|e| e.context(format!("connect this computer's audio to {new}")))?;
+            std::thread::sleep(swap::AUDIO_BEFORE_CONTROL);
+        }
+        retry_connect(|| self.with_device(|dev| dev.device_id()).map(|_| ()))
+            .map_err(|e| e.context(format!("open the control connection to {new}")))?;
+        let Some(phone) = source else {
+            return Ok(());
+        };
+        // Like a join with a phone as the source: this computer keeps
+        // only the control connection. The speaker connects this
+        // computer's audio again along with the phone, so drop it
+        // once more afterwards.
+        let drop_audio = || match bluetooth::disconnect_audio_profiles(new) {
+            Ok(0) => {}
+            Ok(n) => {
+                tracing::info!(target: "party", "dropped {n} audio profiles of {new}");
+                std::thread::sleep(PROFILE_DROP_SETTLE);
+            }
+            Err(e) => tracing::warn!(target: "party", "drop the audio profiles: {e}"),
+        };
+        drop_audio();
+        self.with_device(|dev| dev.connect_device(phone))
+            .map_err(|e| {
+                e.context(format!(
+                    "connect the phone to {new} (it must be paired with both speakers)"
+                ))
+            })?;
+        std::thread::sleep(swap::LINK_SETTLE);
+        drop_audio();
+        Ok(())
+    }
+
+    /// Wait for a minute without audio before the join: on this
+    /// computer's audio link to `new` when it is the source (pausing
+    /// its players first), else a plain minute.
+    fn wait_quiet(&self, new: &str, source: Option<BdAddr>) -> Result<()> {
+        use crate::services::audio::{audio_quiet, pause_media_players, watch_audio};
+        let total = QUIET_BEFORE_JOIN.as_secs() as u32;
+        if source.is_some() {
+            for left in (1..=total).rev() {
+                swap::set_stage(Some(SwapStage::Quiet(left)));
+                std::thread::sleep(Duration::from_secs(1));
+            }
+            return Ok(());
+        }
+        let paused = pause_media_players();
+        tracing::info!(target: "party", "paused {paused} media players before the join");
+        watch_audio(new);
+        let started = std::time::Instant::now();
+        loop {
+            let quiet = audio_quiet(new)
+                .and_then(|(_, quiet)| quiet)
+                .map_or(0, |q| q.as_secs().min(u64::from(total)) as u32);
+            if quiet >= total {
+                return Ok(());
+            }
+            if started.elapsed() >= swap::QUIET_TIMEOUT {
+                bail!("this computer's audio link to {new} was not quiet for a minute");
+            }
+            swap::set_stage(Some(SwapStage::Quiet(total - quiet)));
+            std::thread::sleep(Duration::from_secs(1));
+        }
+    }
+}
+
+/// Run `connect` until it works, [`swap::CONNECT_ATTEMPTS`] times at
+/// most.
+fn retry_connect(mut connect: impl FnMut() -> Result<()>) -> Result<()> {
+    let mut attempt = 1;
+    loop {
+        match connect() {
+            Err(e) if attempt < swap::CONNECT_ATTEMPTS => {
+                tracing::info!(target: "party", "not yet ({attempt}/{}): {e}", swap::CONNECT_ATTEMPTS);
+                attempt += 1;
+                std::thread::sleep(swap::CONNECT_RETRY);
+            }
+            result => return result,
+        }
+    }
+}
 
 /// Same guard as the CLI: party-mode commands only on the speakers
 /// that have them.
