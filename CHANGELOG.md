@@ -6,6 +6,15 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+## [0.12.1][] - 2026-12-07
+
+### Security
+
+* Desktop app: built with serde_json 1.0.157, which fixes
+  RUSTSEC-2026-0649. The advisory concerns `RawValue`, which AudioVek
+  does not use, so 0.12.0 is not known to be affected; this release
+  moves the published binaries and packages to the fixed version.
+
 ## [0.12.0][] - 2026-12-07
 
 ### Added
@@ -634,7 +643,8 @@ First Rust release: a port of the original C implementation, with the
 `bose-connect` library, the `bose-connect-app-linux` CLI and a C FFI
 (`bose_connect.h`).
 
-[Unreleased]: https://github.com/airvzxf/audiovek/compare/v0.12.0...HEAD
+[Unreleased]: https://github.com/airvzxf/audiovek/compare/v0.12.1...HEAD
+[0.12.1]: https://github.com/airvzxf/audiovek/compare/v0.12.0...v0.12.1
 [0.12.0]: https://github.com/airvzxf/audiovek/compare/v0.11.1...v0.12.0
 [0.11.1]: https://github.com/airvzxf/audiovek/compare/v0.11.0...v0.11.1
 [0.11.0]: https://github.com/airvzxf/audiovek/compare/v0.10.0...v0.11.0

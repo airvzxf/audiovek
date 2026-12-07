@@ -10,7 +10,7 @@
 # `rpmbuild -ba audiovek.spec`.
 
 Name:           audiovek
-Version:        0.12.0
+Version:        0.12.1
 Release:        1%{?dist}
 Summary:        Control Bose Bluetooth headphones and speakers
 License:        AGPL-3.0-or-later
@@ -109,6 +109,9 @@ appstream-util validate-relax --nonet \
 %{_bindir}/audiovek
 
 %changelog
+* Mon Dec 07 2026 Israel Roldan <israel.alberto.rv@gmail.com> - 0.12.1-1
+- Version 0.12.1: serde_json 1.0.157 (RUSTSEC-2026-0649).
+
 * Mon Dec 07 2026 Israel Roldan <israel.alberto.rv@gmail.com> - 0.12.0-1
 - Version 0.12.0: swap left and right of two SoundLink Color II in stereo.
 
