@@ -6,6 +6,25 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Added
+
+* QC35 II: the Action button of the left earcup. `--shortcut
+  assistant` or `--shortcut noise-cancelling` (each press cycles high,
+  low and off), and `--device-status` shows it. Library:
+  `ShortcutAction::NoiseCancelling`, `shortcut_button`,
+  `set_shortcut_button` and `set_device_shortcut`, which uses the
+  device's own button and event bytes and, on the QC35 II, chooses the
+  Google Assistant when no assistant is chosen (otherwise the button
+  does nothing). `has_shortcut` is true for the QC35 II.
+
+### Changed
+
+* `ShortcutAction` has a new variant; exhaustive matches need an arm.
+  `Profile` has two new fields, `shortcut_button` and
+  `voice_assistant_select`.
+* The `01 09` reply is read whatever its button byte, so the QC35 II's
+  is no longer rejected.
+
 ## [0.12.2][] - 2026-12-07
 
 ### Security

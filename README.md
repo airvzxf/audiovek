@@ -164,7 +164,7 @@ Settings:
       --auto-answer <SWITCH>      Answer calls by putting the headphones on (QC Ultra). switch: on, off
       --remember-mode <SWITCH>    Start in the last audio mode used (QC Ultra, QC45) or at the last noise-cancelling step (NC 700). switch: on, off
       --motion-auto-off <SWITCH>  Switch off after an hour without motion (NC 700). switch: on, off
-      --shortcut <ACTION>         Touch-and-hold shortcut of the right earcup (QC Ultra, QC45, NC 700). action: battery, immersive, assistant, spotify, wake-word (NC 700), off
+      --shortcut <ACTION>         Touch-and-hold shortcut of the right earcup (QC Ultra, QC45, NC 700) or Action button (QC35 II). action: battery, immersive, assistant, noise-cancelling (QC35 II), spotify, wake-word (NC 700), off
 
 Advanced:
       --watch <SECONDS>    Print what the device sends on its own (button presses, battery, setting changes) for this many seconds

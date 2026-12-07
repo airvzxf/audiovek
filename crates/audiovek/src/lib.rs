@@ -81,12 +81,13 @@ pub use crate::protocol::{
     has_nc_settings, has_noise_cancelling, has_noise_cancelling_steps, has_pairing_toggle,
     has_party_mode, has_self_voice, has_shortcut, join_party, read_notification, reset_audio_mode,
     send_media_key, set_audio_mode, set_auto_answer_calls, set_auto_off, set_auto_play_pause,
-    set_battery_prompt, set_equalizer_band, set_immersive_audio, set_language_keep_prompts,
-    set_motion_auto_off, set_name, set_noise_cancelling, set_noise_cancelling_favorites,
-    set_noise_cancelling_level, set_pairing, set_party_mode, set_prompt_language,
-    set_remember_audio_mode, set_remember_noise_cancelling, set_self_voice, set_shortcut,
-    set_shortcut_event, set_voice_prompts, set_volume, shortcut_event, take_volume_change,
-    write_audio_mode, DeviceStatusReport, PairedDevice, PairedDevices,
+    set_battery_prompt, set_device_shortcut, set_equalizer_band, set_immersive_audio,
+    set_language_keep_prompts, set_motion_auto_off, set_name, set_noise_cancelling,
+    set_noise_cancelling_favorites, set_noise_cancelling_level, set_pairing, set_party_mode,
+    set_prompt_language, set_remember_audio_mode, set_remember_noise_cancelling, set_self_voice,
+    set_shortcut, set_shortcut_button, set_shortcut_event, set_voice_prompts, set_volume,
+    shortcut_button, shortcut_event, take_volume_change, write_audio_mode, DeviceStatusReport,
+    PairedDevice, PairedDevices,
 };
 pub use crate::types::{
     AudioModeSettings, AudioModeSlot, AutoOff, BdAddr, Device as DeviceInfo, DeviceStatus,
@@ -448,7 +449,8 @@ impl BoseDevice {
         set_remember_audio_mode(&mut self.conn, on)
     }
 
-    /// Shortcut action of the right earcup (QC Ultra, QC45).
+    /// Shortcut action of the right earcup (QC Ultra, QC45, NC 700) or
+    /// of the Action button (QC35 II).
     pub fn shortcut(&mut self) -> BoseResult<ShortcutAction> {
         get_shortcut(&mut self.conn)
     }
@@ -462,6 +464,17 @@ impl BoseDevice {
     /// [`shortcut_event`] (the NC 700 uses `05`).
     pub fn set_shortcut_event(&mut self, event: u8, action: ShortcutAction) -> BoseResult<()> {
         set_shortcut_event(&mut self.conn, event, action)
+    }
+
+    /// Change the shortcut action with the button and event bytes of
+    /// the device `device_id` (see [`set_device_shortcut`]); on the
+    /// QC35 II the voice assistant also gets an assistant chosen.
+    pub fn set_device_shortcut(
+        &mut self,
+        device_id: u16,
+        action: ShortcutAction,
+    ) -> BoseResult<()> {
+        set_device_shortcut(&mut self.conn, device_id, action)
     }
 
     /// Whether the NC 700 starts at its last noise-cancelling step.

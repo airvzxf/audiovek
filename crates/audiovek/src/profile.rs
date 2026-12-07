@@ -5,8 +5,8 @@
 //! behaviour:
 //!
 //! * which [`Feature`]s it has, in three states ([`Support`]);
-//! * the few parameters that differ (the shortcut event byte, the
-//!   number of audio-mode slots);
+//! * the few parameters that differ (the shortcut button and event
+//!   bytes, the number of audio-mode slots);
 //! * quirks clients must respect (volume changes sent only after a
 //!   subscription, a local media player needed for the volume).
 //!
@@ -165,6 +165,13 @@ pub struct Profile {
     /// Event byte of the `01 09` shortcut, when it is not the common
     /// `09`.
     pub shortcut_event: Option<u8>,
+    /// Button byte of the `01 09` shortcut, when it is not the common
+    /// `80`.
+    pub shortcut_button: Option<u8>,
+    /// The voice-assistant shortcut needs an assistant chosen in
+    /// `10 02` (QC35 II), see
+    /// [`crate::protocol::set_device_shortcut`].
+    pub voice_assistant_select: bool,
     /// Number of audio-mode slots of block `1f`, when known. Reading a
     /// slot past the last one is answered with an ERROR.
     pub audio_mode_slots: Option<u8>,
@@ -184,6 +191,8 @@ const BASE: Profile = Profile {
     name: "",
     features: &[],
     shortcut_event: None,
+    shortcut_button: None,
+    voice_assistant_select: false,
     audio_mode_slots: None,
     volume_subscription: false,
     avrcp_player: false,
@@ -209,8 +218,8 @@ const QC35_FEATURES: &[(Feature, Support)] = &[
     (F::PairingToggle, YES),
 ];
 
-// Firmware 4.8.1. The shortcut (`01 09` with a `10 02` write) and the
-// party mode (`04 0b` is answered with ERROR `01`) stay untested.
+// Firmware 4.8.1. The party mode (`04 0b` is answered with ERROR `01`)
+// stays untested.
 const QC35_II_FEATURES: &[(Feature, Support)] = &[
     (F::NoiseCancelling, YES),
     // ERROR `04`.
@@ -228,6 +237,8 @@ const QC35_II_FEATURES: &[(Feature, Support)] = &[
     (F::ImmersiveAudio, NO),
     (F::AutoPlayPause, NO),
     (F::AutoAnswer, NO),
+    // The Action button: `10 04 <action>`.
+    (F::Shortcut, YES),
     (F::PairingToggle, YES),
     (F::PauseKey, YES),
 ];
@@ -246,6 +257,9 @@ pub static PROFILES: &[Profile] = &[
         product_id: NOISE_CANCELLING_20,
         name: "QuietComfort 35 II",
         features: QC35_II_FEATURES,
+        shortcut_button: Some(crate::protocol::SHORTCUT_BUTTON_EVENT_QC35_II[0]),
+        shortcut_event: Some(crate::protocol::SHORTCUT_BUTTON_EVENT_QC35_II[1]),
+        voice_assistant_select: true,
         ..BASE
     },
     Profile {
@@ -485,7 +499,7 @@ mod tests {
             .into_iter()
             .filter(|f| support(NOISE_CANCELLING_20, *f) == Support::Unknown)
             .collect();
-        assert_eq!(unknown, [Feature::Shortcut, Feature::PartyMode]);
+        assert_eq!(unknown, [Feature::PartyMode]);
     }
 
     #[test]

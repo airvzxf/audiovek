@@ -25,7 +25,8 @@ use audiovek::protocol::{
     get_audio_mode, get_audio_mode_name, get_audio_modes, get_battery_level, get_device_id,
     get_device_info, get_device_status, get_firmware_version, get_paired_device, get_pairing,
     get_self_voice, get_serial_number, get_shortcut, get_volume, set_audio_mode, set_auto_off,
-    set_name, set_pairing, set_prompt_language, set_self_voice, set_voice_prompts, PairedDevice,
+    set_device_shortcut, set_name, set_pairing, set_prompt_language, set_self_voice,
+    set_voice_prompts, PairedDevice,
 };
 use audiovek::{
     AutoOff, BdAddr, BoseError, DeviceStatus, NoiseCancelling, Pairing, PromptLanguage, SelfVoice,
@@ -412,6 +413,86 @@ fn qc35_set_pairing_accepts_the_two_byte_state() {
             assert_eq!(buf, [0x04, 0x08, 0x05, 0x01, 0x01]);
             server
                 .write_all(&[0x04, 0x08, 0x06, 0x02, 0x01, 0x01])
+                .unwrap();
+        },
+    );
+    result.unwrap();
+}
+
+// QC35 II, firmware 4.8.1 (2026-12-07): the Action button of the left
+// earcup is the `01 09` shortcut with button `10` and event `04`.
+const QC35_II: u16 = 0x4020;
+
+#[test]
+fn qc35_ii_shortcut_reads_the_action_button() {
+    let action = with_mock_device(
+        |client| get_shortcut(client).unwrap(),
+        |server| {
+            expect_request(server, [0x01, 0x09, 0x01, 0x00]);
+            server
+                .write_all(&[0x01, 0x09, 0x03, 0x04, 0x10, 0x04, 0x01, 0x07])
+                .unwrap();
+        },
+    );
+    assert_eq!(action, ShortcutAction::VoiceAssistant);
+}
+
+/// Noise cancelling needs only the `01 09` write: the button cycled
+/// high, low and off with the Google Assistant still chosen in `10 02`.
+#[test]
+fn qc35_ii_shortcut_noise_cancelling_leaves_the_assistant_alone() {
+    let result = with_mock_device(
+        |client| set_device_shortcut(client, QC35_II, ShortcutAction::NoiseCancelling),
+        |server| {
+            expect_request(server, [0x01, 0x09, 0x02, 0x03, 0x10, 0x04, 0x02]);
+            server
+                .write_all(&[0x01, 0x09, 0x03, 0x04, 0x10, 0x04, 0x02, 0x07])
+                .unwrap();
+        },
+    );
+    result.unwrap();
+}
+
+/// With no assistant chosen (`10 02` reads `7f`, as the Bose Connect
+/// app leaves it after giving the button to noise cancelling) the
+/// button does nothing, so the Google Assistant is chosen. The device
+/// answers that write twice.
+#[test]
+fn qc35_ii_shortcut_assistant_chooses_google_when_none_is_chosen() {
+    let result = with_mock_device(
+        |client| set_device_shortcut(client, QC35_II, ShortcutAction::VoiceAssistant),
+        |server| {
+            expect_request(server, [0x01, 0x09, 0x02, 0x03, 0x10, 0x04, 0x01]);
+            server
+                .write_all(&[0x01, 0x09, 0x03, 0x04, 0x10, 0x04, 0x01, 0x07])
+                .unwrap();
+            expect_request(server, [0x10, 0x02, 0x01, 0x00]);
+            server
+                .write_all(&[0x10, 0x02, 0x03, 0x02, 0x7f, 0x03])
+                .unwrap();
+            expect_request(server, [0x10, 0x02, 0x02, 0x01, 0x00]);
+            for _ in 0..2 {
+                server
+                    .write_all(&[0x10, 0x02, 0x03, 0x02, 0x00, 0x03])
+                    .unwrap();
+            }
+        },
+    );
+    result.unwrap();
+}
+
+#[test]
+fn qc35_ii_shortcut_assistant_keeps_the_chosen_assistant() {
+    let result = with_mock_device(
+        |client| set_device_shortcut(client, QC35_II, ShortcutAction::VoiceAssistant),
+        |server| {
+            expect_request(server, [0x01, 0x09, 0x02, 0x03, 0x10, 0x04, 0x01]);
+            server
+                .write_all(&[0x01, 0x09, 0x03, 0x04, 0x10, 0x04, 0x01, 0x07])
+                .unwrap();
+            expect_request(server, [0x10, 0x02, 0x01, 0x00]);
+            server
+                .write_all(&[0x10, 0x02, 0x03, 0x02, 0x00, 0x03])
                 .unwrap();
         },
     );

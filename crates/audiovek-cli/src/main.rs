@@ -338,8 +338,9 @@ struct Cli {
     )]
     watch: Option<u64>,
 
-    /// Touch-and-hold shortcut of the right earcup (QC Ultra, QC45, NC 700). action: battery,
-    /// immersive, assistant, spotify, wake-word (NC 700), off.
+    /// Touch-and-hold shortcut of the right earcup (QC Ultra, QC45, NC 700) or Action button (QC35
+    /// II). action: battery, immersive, assistant, noise-cancelling (QC35 II), spotify, wake-word
+    /// (NC 700), off.
     #[arg(
         help_heading = "Settings",
         long = "shortcut",
@@ -690,7 +691,7 @@ fn dispatch(cli: Cli) -> Result<()> {
     } else if let Some(action) = cli.shortcut.as_deref() {
         let action = parse_shortcut(action)?;
         let device_id = require(&mut device, Feature::Shortcut, x)?;
-        device.set_shortcut_event(audiovek::shortcut_event(device_id), action)?;
+        device.set_device_shortcut(device_id, action)?;
     } else {
         // No command flag. The C code prints the usage on bare
         // invocation; mirror that.
@@ -939,6 +940,7 @@ fn print_settings(device: &mut BoseDevice, id: u16, x: bool) -> Result<()> {
             ShortcutAction::BatteryLevel => "battery",
             ShortcutAction::ImmersiveAudio => "immersive",
             ShortcutAction::VoiceAssistant => "assistant",
+            ShortcutAction::NoiseCancelling => "noise-cancelling",
             ShortcutAction::Spotify => "spotify",
             ShortcutAction::ToggleWakeWord => "wake-word",
             ShortcutAction::Off => "off",
@@ -1691,11 +1693,12 @@ fn parse_shortcut(s: &str) -> Result<ShortcutAction> {
         "battery" => ShortcutAction::BatteryLevel,
         "immersive" => ShortcutAction::ImmersiveAudio,
         "assistant" => ShortcutAction::VoiceAssistant,
+        "noise-cancelling" => ShortcutAction::NoiseCancelling,
         "spotify" => ShortcutAction::Spotify,
         "wake-word" => ShortcutAction::ToggleWakeWord,
         "off" => ShortcutAction::Off,
         _ => bail!(
-            "invalid shortcut argument: {s} (expected battery, immersive, assistant, spotify, wake-word or off)"
+            "invalid shortcut argument: {s} (expected battery, immersive, assistant, noise-cancelling, spotify, wake-word or off)"
         ),
     })
 }
