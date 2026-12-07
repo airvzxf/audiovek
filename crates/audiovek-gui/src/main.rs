@@ -407,6 +407,8 @@ fn activate(
     // been sent yet; at most one `SetVolume` waits in the queue.
     let pending_volume: std::rc::Rc<std::cell::Cell<Option<u8>>> = Default::default();
     let front_volume = pending_volume.clone();
+    let repeated: std::rc::Rc<Repeated> = Default::default();
+    let front_repeated = repeated.clone();
     let front_model = model_for_pump.clone();
     let front_render = render_state.clone();
     glib::MainContext::default().spawn_local(async move {
@@ -419,6 +421,9 @@ fn activate(
                         handle.rebuild();
                     }
                 }
+                continue;
+            }
+            if !front_repeated.admit(&msg) {
                 continue;
             }
             // Show "connecting" or "waiting for the device" (and
@@ -511,29 +516,38 @@ fn activate(
                 },
                 msg => msg,
             };
+            repeated.taken(&msg);
             // Capture the state *before* applying the message so
             // we know whether what the window shows changed.
             let prev = Shown::of(&pump_model.borrow());
-            let reload_after = matches!(
-                msg,
-                AppMsg::Connect(_) | AppMsg::Disconnect | AppMsg::Refresh
-            );
+            let skip = stale(&msg, &pump_model.borrow());
+            let reload_after = !skip
+                && matches!(
+                    msg,
+                    AppMsg::Connect(_) | AppMsg::Disconnect | AppMsg::Refresh
+                );
             let playback_after = matches!(msg, AppMsg::Playback { .. } | AppMsg::SendMediaKey(_));
             let connect_after = matches!(msg, AppMsg::Connect(_));
             let quiet_mode = pump_model.borrow().quiet_mode;
             let service = pump_service.clone();
             let kind = msg_kind(&msg);
             let started = std::time::Instant::now();
-            let (msg, outcome, open) = match gtk::gio::spawn_blocking(move || {
-                let outcome = call_service(&service, &msg, quiet_mode);
-                (msg, outcome, service.is_open())
-            })
-            .await
-            {
-                Ok(done) => done,
-                Err(_) => {
-                    tracing::error!(target: "device", "device call panicked");
-                    continue;
+            let (msg, outcome, open) = if skip {
+                tracing::debug!(target: "pump", "{kind} skipped: no device connected");
+                // Not connected, so whether it is open does not matter.
+                (msg, Outcome::None, true)
+            } else {
+                match gtk::gio::spawn_blocking(move || {
+                    let outcome = call_service(&service, &msg, quiet_mode);
+                    (msg, outcome, service.is_open())
+                })
+                .await
+                {
+                    Ok(done) => done,
+                    Err(_) => {
+                        tracing::error!(target: "device", "device call panicked");
+                        continue;
+                    }
                 }
             };
             let took = started.elapsed();
@@ -553,7 +567,9 @@ fn activate(
             let (reconnect, command_error) = {
                 let mut guard = pump_model.borrow_mut();
                 let address = guard.active_address();
-                apply(&mut guard, msg, outcome);
+                if !skip {
+                    apply(&mut guard, msg, outcome);
+                }
                 // The command failed and closed the connection: the
                 // device switched itself off or went out of range.
                 if !open && guard.connection == ConnectionState::Connected {
@@ -1082,6 +1098,11 @@ fn startup_device(last: Option<&str>, devices: &Option<Vec<PairedBose>>) -> Opti
 fn before_call(model: &mut AppModel, msg: &AppMsg) -> bool {
     match msg {
         AppMsg::Connect(address) => {
+            // A swap that stopped on this device already shows it as
+            // connecting: keep its error.
+            if model.connection != ConnectionState::Connecting(address.clone()) {
+                model.party_error = None;
+            }
             model.snapshot = None;
             model.history.clear();
             model.modes_error = None;
@@ -1144,6 +1165,44 @@ fn on_known_scale(known: Option<audiovek::Volume>, sent: audiovek::Volume) -> au
 /// Messages that only change the window; they skip the device queue.
 fn window_only(msg: &AppMsg) -> bool {
     matches!(msg, AppMsg::NavigateTo(_) | AppMsg::Acknowledge)
+}
+
+/// The reads the timers repeat: at most one of each waits in the
+/// device queue, so a device call that takes minutes (a swap of left
+/// and right) does not pile them up behind it.
+#[derive(Default)]
+struct Repeated(std::cell::Cell<u8>);
+
+impl Repeated {
+    fn bit(msg: &AppMsg) -> u8 {
+        match msg {
+            AppMsg::Refresh => 1,
+            AppMsg::RefreshMusic => 2,
+            AppMsg::ReloadDevices => 4,
+            _ => 0,
+        }
+    }
+
+    /// Whether `msg` goes to the device queue: not when the same read
+    /// already waits there.
+    fn admit(&self, msg: &AppMsg) -> bool {
+        let waiting = self.0.get();
+        self.0.set(waiting | Self::bit(msg));
+        waiting & Self::bit(msg) == 0
+    }
+
+    /// `msg` left the device queue.
+    fn taken(&self, msg: &AppMsg) {
+        self.0.set(self.0.get() & !Self::bit(msg));
+    }
+}
+
+/// A read of the device that waited in the queue while the connection
+/// closed or moved to another device: it would open the connection
+/// again, to a device that may not answer. A `Connect` reads it all.
+fn stale(msg: &AppMsg, model: &AppModel) -> bool {
+    matches!(msg, AppMsg::Refresh | AppMsg::RefreshMusic)
+        && model.connection != ConnectionState::Connected
 }
 
 /// The connection to the device closed after a failed command: show
@@ -1748,6 +1807,9 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                     if let Some(moved) = moved {
                         model.snapshot = None;
                         model.connection = ConnectionState::Connecting(moved.clone());
+                        // If it does not answer, show it as lost and
+                        // connect again once it is back.
+                        model.auto_reconnect = Some(moved.clone());
                         model.connect_next = Some(moved);
                     }
                 }
@@ -2160,6 +2222,75 @@ mod tests {
         let mut now = at(66);
         infer_play_state(&mut now, None);
         assert_eq!(now.state, PlayState::Stopped);
+    }
+
+    #[test]
+    fn one_of_each_repeated_read_waits_in_the_queue() {
+        let repeated = Repeated::default();
+        assert!(repeated.admit(&AppMsg::Refresh));
+        assert!(repeated.admit(&AppMsg::RefreshMusic));
+        assert!(repeated.admit(&AppMsg::ReloadDevices));
+        // A swap runs: the timers keep sending.
+        for _ in 0..10 {
+            assert!(!repeated.admit(&AppMsg::Refresh));
+            assert!(!repeated.admit(&AppMsg::RefreshMusic));
+            assert!(!repeated.admit(&AppMsg::ReloadDevices));
+        }
+        // What the user asks for always goes.
+        assert!(repeated.admit(&AppMsg::SetVolume(10)));
+        assert!(repeated.admit(&AppMsg::SetVolume(11)));
+        repeated.taken(&AppMsg::RefreshMusic);
+        assert!(repeated.admit(&AppMsg::RefreshMusic));
+        assert!(!repeated.admit(&AppMsg::Refresh));
+    }
+
+    #[test]
+    fn reads_queued_before_the_connection_moved_are_skipped() {
+        let mut m = model();
+        m.connection = ConnectionState::Connected;
+        assert!(!stale(&AppMsg::Refresh, &m));
+        assert!(!stale(&AppMsg::RefreshMusic, &m));
+        m.connection = ConnectionState::Connecting(LOST.to_owned());
+        assert!(stale(&AppMsg::Refresh, &m));
+        assert!(stale(&AppMsg::RefreshMusic, &m));
+        assert!(!stale(&AppMsg::Connect(LOST.to_owned()), &m));
+        assert!(!stale(&AppMsg::ReloadDevices, &m));
+    }
+
+    #[test]
+    fn a_swap_that_stopped_on_a_silent_speaker_shows_it_lost() {
+        use audiovek_gui::services::swap::MovedTo;
+        let mut m = model();
+        m.connection = ConnectionState::Connected;
+        let peer = audiovek::BdAddr::from_canonical(LOST).unwrap();
+        let failed = anyhow::anyhow!("Host is down")
+            .context("open the control connection")
+            .context(MovedTo(LOST.to_owned()));
+        before_call(&mut m, &AppMsg::SwapStereo { peer, source: None });
+        apply(
+            &mut m,
+            AppMsg::SwapStereo { peer, source: None },
+            Outcome::Party {
+                result: Err(failed),
+                restart: None,
+            },
+        );
+        assert_eq!(m.connect_next.as_deref(), Some(LOST));
+        let error = m.party_error.clone();
+        assert!(error.as_deref().is_some_and(|e| e.contains("Host is down")));
+        // The connection to it keeps the error of the swap.
+        let connect = AppMsg::Connect(m.connect_next.take().unwrap());
+        before_call(&mut m, &connect);
+        assert_eq!(m.party_error, error);
+        apply(
+            &mut m,
+            connect,
+            Outcome::Snapshot(Err(anyhow::anyhow!("Host is down"))),
+        );
+        assert!(matches!(&m.connection, ConnectionState::Lost(l) if l.link_dropped));
+        // Once it is back, the old error goes.
+        before_call(&mut m, &AppMsg::Connect(LOST.to_owned()));
+        assert_eq!(m.party_error, None);
     }
 
     #[test]

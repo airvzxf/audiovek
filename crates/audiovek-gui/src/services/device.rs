@@ -1391,6 +1391,7 @@ impl RealService {
             // the music needs it before the join.
             retry_connect(|| bluetooth::connect_device(new))
                 .map_err(|e| e.context(format!("connect this computer's audio to {new}")))?;
+            std::thread::sleep(swap::AUDIO_BEFORE_CONTROL);
         }
         retry_connect(|| self.with_device(|dev| dev.device_id()).map(|_| ()))
             .map_err(|e| e.context(format!("open the control connection to {new}")))?;

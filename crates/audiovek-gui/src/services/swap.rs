@@ -73,6 +73,12 @@ pub const QUIET_TIMEOUT: Duration = Duration::from_secs(240);
 pub const CONNECT_ATTEMPTS: u32 = 6;
 pub const CONNECT_RETRY: Duration = Duration::from_secs(10);
 
+/// Wait between this computer's audio link to the other speaker and
+/// the control connection to it. The one control connection opened
+/// 1 s after that link got no reply, and the speaker dropped every
+/// link 19 s later; the ones opened 29 s and 62 s after it worked.
+pub const AUDIO_BEFORE_CONTROL: Duration = Duration::from_secs(30);
+
 /// Wait after a link change before the next step.
 pub const LINK_SETTLE: Duration = Duration::from_secs(3);
 

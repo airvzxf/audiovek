@@ -799,6 +799,11 @@ later. It worked in both directions. These failed:
 * A stereo switch over a second connection opened 4 s after the join
   failed to connect (`EBUSY`), and the Black dropped 20 s later; every
   switch that worked came 21 to 33 s after the join.
+* On 2026-12-07, in the other direction (Black to White), a control
+  connection opened 1 s after this computer's audio link to the White
+  connected got no reply, and the White dropped every link 19 s later.
+  The control connections opened 29 s and 62 s after that link worked;
+  the desktop app waits 30 s.
 
 With a phone as the source (paired with both speakers, one control
 connection per speaker from the leave to stereo mode), the phone moves

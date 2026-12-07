@@ -219,6 +219,7 @@ party-join-peer = Otra bocina
 party-join-source = Música desde
 party-join-confirm = Unir
 party-source-this = Este equipo
+party-source-this-inline = este equipo
 party-wait-title = Esperando un minuto de silencio
 party-wait-checking = Revisando el audio de este equipo…
 party-wait-counting = Uniendo en { $seconds } s.

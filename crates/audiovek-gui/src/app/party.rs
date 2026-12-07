@@ -653,7 +653,7 @@ fn open_swap_dialog(parent: &Button, plan: &SwapPlan, sender: &flume::Sender<App
         "party-swap-body",
         peer = plan.peer_name.as_str(),
         this = plan.this_name.as_str(),
-        source = plan.source.name.as_str()
+        source = source_in_sentence(&plan.source).as_str()
     );
     if plan.source.address.is_some() {
         body.push_str("\n\n");
@@ -710,6 +710,15 @@ fn open_swap_progress(parent: &Button, plan: &SwapPlan, finished: u64) {
     });
 }
 
+/// The source's name inside a sentence: "this computer", not "This
+/// computer".
+fn source_in_sentence(source: &SourceChoice) -> String {
+    match source.address {
+        None => t!("party-source-this-inline"),
+        Some(_) => source.name.clone(),
+    }
+}
+
 fn stage_text(stage: SwapStage, plan: &SwapPlan) -> String {
     let peer = plan.peer_name.as_str();
     let this = plan.this_name.as_str();
@@ -718,7 +727,7 @@ fn stage_text(stage: SwapStage, plan: &SwapPlan) -> String {
         SwapStage::Moving => t!(
             "party-swap-moving",
             peer = peer,
-            source = plan.source.name.as_str()
+            source = source_in_sentence(&plan.source).as_str()
         ),
         SwapStage::Quiet(seconds) => t!("party-swap-quiet", seconds = seconds),
         SwapStage::Joining => t!("party-swap-joining", peer = peer, this = this),

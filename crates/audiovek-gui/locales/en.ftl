@@ -220,6 +220,7 @@ party-join-peer = Other speaker
 party-join-source = Music from
 party-join-confirm = Join
 party-source-this = This computer
+party-source-this-inline = this computer
 party-wait-title = Waiting for a minute of silence
 party-wait-checking = Checking the audio from this computer…
 party-wait-counting = Joining in { $seconds } s.
