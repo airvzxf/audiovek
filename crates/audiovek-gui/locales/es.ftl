@@ -213,6 +213,8 @@ party-rate-fix-title = ¿Usar 44.1 kHz para el audio Bluetooth?
 party-rate-fix-body = Esto escribe un ajuste de WirePlumber para que los enlaces de audio Bluetooth que abre este equipo usen 44.1 kHz en lugar de 48 kHz, para todos los dispositivos Bluetooth, y reinicia WirePlumber: el sonido se detiene un momento.
 party-join-title = Unir otra bocina
 party-join-body = Las dos bocinas deben estar encendidas. Elige la otra bocina (no un teléfono ni un equipo: la bocina intenta conectarse a él como bocina) y el dispositivo que toca la música.
+
+    Antes de unir, pon la otra bocina en modo de emparejamiento (mantén pulsado su botón de Bluetooth hasta que la luz parpadee en azul) y desconéctala de este equipo y de cualquier teléfono. En las pruebas las uniones con la otra bocina así funcionaron casi siempre; las dos veces que no estaba en modo de emparejamiento, la bocina en uso se bloqueó.
 party-join-no-peer = Primero vincula la otra SoundLink Color II con este equipo, para conocer aquí su dirección.
 party-join-no-source = No hay ninguna fuente de música conectada a esta bocina. Conecta primero el audio de este equipo o un teléfono.
 party-join-peer = Otra bocina

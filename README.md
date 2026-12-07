@@ -181,7 +181,7 @@ Paired devices:
   -p, --pairing <STATUS>             Toggle pairing discoverability. status: on, off
 
 Party mode (SoundLink Color II):
-      --party-join <SPEAKER>    Join the SoundLink Color II at the given address to this one (party mode). The other speaker must be on and paired with this one. Stop the music for a minute before joining when this computer is the source; see the README
+      --party-join <SPEAKER>    Join the SoundLink Color II at the given address to this one (party mode). The other speaker must be on and paired with this one; put it in pairing mode and disconnect it from this computer and any phone first. Stop the music for a minute before joining when this computer is the source; see the README
       --party-source <ADDRESS>  Music source for `--party-join` (default: this computer's Bluetooth adapter). Give the phone's address when the phone plays the music
       --party-leave <SPEAKER>   Separate the joined speaker at the given address
       --party-mode <MODE>       Print or switch the party mode. mode: status, party, stereo. In stereo the speaker given plays the left channel; see the README to swap them
@@ -469,6 +469,15 @@ shows the sample rate of the audio link with a button that makes
 PipeWire use 44.1 kHz. With a phone as the source it first drops this
 computer's audio link to the speaker, keeping only the control
 connection, or the speaker would drop this computer at the join.
+
+Before a join, put the other speaker in pairing mode (hold its
+Bluetooth button until the light blinks blue) and disconnect it from
+this computer and from any phone (`bluetoothctl disconnect
+SPEAKER_2`). In the tests, all but one of the joins with the other
+speaker in that state worked (that one, right after a lockup, ended in
+ERROR `0d`). Twice the other speaker was not in pairing mode (just
+switched on, and just after losing the phone's link), and both times
+the speaker in use locked up.
 
 These speakers lock up now and then in party mode, also with the
 phone and the Bose app; a locked-up speaker has to be switched off and

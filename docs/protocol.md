@@ -841,6 +841,21 @@ checked with the tones: 160 s with this computer as the source and
 134 s with a phone. In both, the joined speaker was in pairing mode
 with no link of its own before the first join.
 
+The same day, a first join from the desktop app with this computer as
+the source, after 60 s without audio, failed while the White was not in
+pairing mode, had no link of its own and had just lost the phone's
+link:
+
+```text
+> 04 01 05 0d 90 <White> <computer>
+# no reply within 2.6 s; the Black dropped every link 7 s after the join
+```
+
+The retry, with the White in pairing mode and no link of its own,
+answered within 5.3 s and stereo worked. So the desktop app's join
+dialog asks for the other speaker in pairing mode and disconnected from
+this computer and any phone.
+
 The QC Ultra Headphones (firmware 1.6.7) do not have this function:
 
 ```text

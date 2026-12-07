@@ -6,7 +6,21 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Added
+
+* Desktop app: "Swap left/right" for two SoundLink Color II in stereo
+  mode, with this computer or a phone as the music source. The speaker
+  the app talks to plays the left channel, so the swap separates the
+  speakers and joins them again from the other one, in about three
+  minutes; the README has the command-line steps.
+
 ### Changed
+
+* Desktop app and `--party-join`: before joining a SoundLink Color II,
+  put it in pairing mode and disconnect it from this computer and any
+  phone. In the tests, all but one of the joins with the speaker in
+  that state worked, and both joins without pairing mode locked up the
+  speaker in use.
 
 * Device profiles, compared with the official Bose apps and their
   captured traffic: pairing mode (`--pairing`, the GUI switch) is now
