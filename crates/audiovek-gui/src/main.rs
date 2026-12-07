@@ -1162,9 +1162,15 @@ fn on_known_scale(known: Option<audiovek::Volume>, sent: audiovek::Volume) -> au
     }
 }
 
-/// Messages that only change the window; they skip the device queue.
+/// Messages that do not talk to the device; they skip the device
+/// queue. The battery tick comes every few seconds: in the queue it
+/// would pile up behind a device call that takes minutes (a swap of
+/// left and right).
 fn window_only(msg: &AppMsg) -> bool {
-    matches!(msg, AppMsg::NavigateTo(_) | AppMsg::Acknowledge)
+    matches!(
+        msg,
+        AppMsg::NavigateTo(_) | AppMsg::Acknowledge | AppMsg::BatteryTick(_)
+    )
 }
 
 /// The reads the timers repeat: at most one of each waits in the
@@ -2145,6 +2151,7 @@ mod tests {
         assert!(before_call(&mut m, &AppMsg::SetVoicePrompts(true)));
         assert!(m.device_busy);
         assert!(window_only(&AppMsg::NavigateTo(Page::MyBose)));
+        assert!(window_only(&AppMsg::BatteryTick(0)));
         assert!(!window_only(&AppMsg::Refresh));
         // The volume slider is never disabled: it sends each keyboard
         // step.
