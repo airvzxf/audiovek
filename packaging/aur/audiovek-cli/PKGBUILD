@@ -27,7 +27,7 @@ provides=('bose-connect-cli')
 conflicts=('bose-connect-cli')
 replaces=('bose-connect-cli')
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('31be3a2e2c0b3639fc997f36031ee2ffe7a18c08c06b486915883340b16f1e2e')
 
 _srcdir="audiovek-${pkgver}"
 
