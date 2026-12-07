@@ -14,6 +14,6 @@ pkgbase = audiovek-cli
 	conflicts = bose-connect-cli
 	replaces = bose-connect-cli
 	source = audiovek-cli-0.12.0.tar.gz::https://github.com/airvzxf/audiovek/archive/refs/tags/v0.12.0.tar.gz
-	sha256sums = SKIP
+	sha256sums = 406328d27c91c8f0d422044eca698a01ba0f954c342f4879d080105a00820ce2
 
 pkgname = audiovek-cli
