@@ -214,6 +214,8 @@ party-rate-fix-title = Use 44.1 kHz for Bluetooth audio?
 party-rate-fix-body = This writes a WirePlumber setting so the Bluetooth audio links this computer opens use 44.1 kHz instead of 48 kHz, for every Bluetooth device, and restarts WirePlumber: the sound stops for a moment.
 party-join-title = Join another speaker
 party-join-body = Both speakers must be on. Pick the other speaker (not a phone or a computer: the speaker tries to connect to it as a speaker) and the device that plays the music.
+
+    Before joining, put the other speaker in pairing mode (hold its Bluetooth button until the light blinks blue) and disconnect it from this computer and from any phone. In the tests the joins with the other speaker like that worked almost every time; both times it was not in pairing mode, the speaker in use locked up.
 party-join-no-peer = Pair the other SoundLink Color II with this computer first, so its address is known here.
 party-join-no-source = No music source is connected to this speaker. Connect this computer's audio or a phone first.
 party-join-peer = Other speaker

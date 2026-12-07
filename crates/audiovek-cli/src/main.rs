@@ -386,8 +386,9 @@ struct Cli {
 
     /// Join the SoundLink Color II at the given address to this one
     /// (party mode). The other speaker must be on and paired with this
-    /// one. Stop the music for a minute before joining when this
-    /// computer is the source; see the README.
+    /// one; put it in pairing mode and disconnect it from this computer
+    /// and any phone first. Stop the music for a minute before joining
+    /// when this computer is the source; see the README.
     #[arg(
         help_heading = "Party mode (SoundLink Color II)",
         long = "party-join",
