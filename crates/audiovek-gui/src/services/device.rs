@@ -22,7 +22,7 @@ use audiovek::types::Device as DeviceInfo;
 use audiovek::{
     AudioModeSettings, AudioModeSlot, AutoOff as AutoOffWire, BdAddr, BoseDevice, BoseError,
     BoseResult, DeviceStatus, DeviceStatusReport, Feature, NoiseCancelling, PairedDevice,
-    PairedDevices, PartyMode, PromptLanguage, SelfVoice, Support,
+    PairedDevices, PartyMode, PromptLanguage, SelfVoice, ShortcutAction, Support,
 };
 
 use crate::services::audio::QUIET_BEFORE_JOIN;
@@ -70,15 +70,23 @@ pub struct Capability {
     pub party_mode: Availability,
     /// Audio modes the user creates (QC Ultra).
     pub audio_modes: Availability,
+    /// Earcup or button shortcut (QC Ultra, QC45, NC 700, QC35 II).
+    pub shortcut: Availability,
 }
 
 impl Capability {
     /// Whether the "Experimental" group has rows: noise cancelling,
-    /// self voice and the pairing toggle go there when untested. Party
-    /// and audio modes keep their own groups, so they do not count.
+    /// self voice, the shortcut and the pairing toggle go there when
+    /// untested. Party and audio modes keep their own groups, so they
+    /// do not count.
     pub fn has_experimental_group(&self) -> bool {
-        [self.noise_cancelling, self.self_voice, self.pairing_toggle]
-            .contains(&Availability::Experimental)
+        [
+            self.noise_cancelling,
+            self.self_voice,
+            self.shortcut,
+            self.pairing_toggle,
+        ]
+        .contains(&Availability::Experimental)
     }
 }
 
@@ -131,6 +139,9 @@ pub struct DeviceSnapshot {
     /// Self-voice level; `None` on devices without it, or when the
     /// device did not answer.
     pub self_voice: Option<SelfVoice>,
+    /// Action of the shortcut; `None` on devices without it, or when
+    /// the device did not answer.
+    pub shortcut: Option<ShortcutAction>,
     /// Whether the device is in pairing mode; `None` on devices without
     /// the switch, or when the device did not answer.
     pub pairing: Option<bool>,
@@ -242,6 +253,9 @@ pub trait DeviceService: Send + Sync + 'static {
     fn set_name(&self, name: &str) -> Result<DeviceSnapshot>;
     fn set_noise_cancelling(&self, level: NoiseCancelling) -> Result<DeviceSnapshot>;
     fn set_self_voice(&self, level: SelfVoice) -> Result<DeviceSnapshot>;
+    /// Change the action of the shortcut, with the device's own button
+    /// bytes.
+    fn set_shortcut(&self, action: ShortcutAction) -> Result<DeviceSnapshot>;
     fn set_auto_off(&self, minutes: AutoOffWire) -> Result<DeviceSnapshot>;
     fn set_language(&self, lang: PromptLanguage, voice: bool) -> Result<DeviceSnapshot>;
     /// Toggle voice prompts, keeping the current language.
@@ -444,6 +458,7 @@ impl MockService {
                 .self_voice
                 .is_shown()
                 .then_some(state.self_voice),
+            shortcut: capabilities.shortcut.is_shown().then_some(state.shortcut),
             pairing: capabilities
                 .pairing_toggle
                 .is_shown()
@@ -540,6 +555,19 @@ impl DeviceService for MockService {
         } else {
             bail!("this device does not support self-voice");
         }
+    }
+
+    fn set_shortcut(&self, action: ShortcutAction) -> Result<DeviceSnapshot> {
+        self.answer()?;
+        let mut state = self.handle.write();
+        if !self.capabilities(state.device_id).shortcut.is_shown() {
+            bail!("this device does not have a shortcut");
+        }
+        if !audiovek::shortcut_actions(state.device_id).contains(&action) {
+            bail!("this device does not offer the shortcut action {action:?}");
+        }
+        state.shortcut = action;
+        Ok(self.snapshot_from(&state))
     }
 
     fn set_auto_off(&self, minutes: AutoOffWire) -> Result<DeviceSnapshot> {
@@ -850,6 +878,7 @@ impl RealService {
             let party_mode = read_feature(capabilities.party_mode, || dev.party_mode())?;
             let pairing = read_feature(capabilities.pairing_toggle, || dev.pairing())?;
             let self_voice = read_feature(capabilities.self_voice, || dev.self_voice())?;
+            let shortcut = read_feature(capabilities.shortcut, || dev.shortcut())?;
             let audio_modes = read_feature(capabilities.audio_modes, || {
                 read_audio_modes(dev, device_id)
             })?;
@@ -879,6 +908,7 @@ impl RealService {
                 audio,
                 party_mode,
                 self_voice,
+                shortcut,
                 pairing,
                 audio_modes,
                 audio_rate,
@@ -1011,6 +1041,7 @@ fn capability_for(device_id: u16, experimental: bool) -> Capability {
         pairing_toggle: of(Feature::PairingToggle),
         party_mode: of(Feature::PartyMode),
         audio_modes: of(Feature::CustomAudioModes),
+        shortcut: of(Feature::Shortcut),
     }
 }
 
@@ -1065,6 +1096,13 @@ impl DeviceService for RealService {
 
     fn set_self_voice(&self, level: SelfVoice) -> Result<DeviceSnapshot> {
         self.set_and_read(|dev| dev.set_self_voice(level))
+    }
+
+    fn set_shortcut(&self, action: ShortcutAction) -> Result<DeviceSnapshot> {
+        self.set_and_read(|dev| {
+            let (device_id, _index) = dev.device_id()?;
+            dev.set_device_shortcut(device_id, action)
+        })
     }
 
     fn set_auto_off(&self, minutes: AutoOffWire) -> Result<DeviceSnapshot> {
@@ -1602,6 +1640,24 @@ mod tests {
             assert_eq!(snap.name, "Desk");
             // Clamped to the top of the simulated QC35 II scale.
             assert_eq!(snap.volume, Some(audiovek::Volume { level: 25, max: 25 }));
+        });
+    }
+
+    /// The simulated QC35 II starts on the voice assistant and takes
+    /// only the actions its app offers.
+    #[test]
+    fn mock_shortcut_takes_only_the_device_actions() {
+        let svc = mock_service();
+        within_timeout(move || {
+            assert_eq!(
+                svc.snapshot().shortcut,
+                Some(ShortcutAction::VoiceAssistant)
+            );
+            let snap = svc
+                .set_shortcut(ShortcutAction::NoiseCancelling)
+                .expect("shortcut");
+            assert_eq!(snap.shortcut, Some(ShortcutAction::NoiseCancelling));
+            assert!(svc.set_shortcut(ShortcutAction::Spotify).is_err());
         });
     }
 

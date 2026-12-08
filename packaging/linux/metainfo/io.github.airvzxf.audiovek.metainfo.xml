@@ -31,11 +31,11 @@
     <p>
       It shows the battery with its recent history, playback
       controls, the settings each device supports (noise cancelling
-      or audio modes, self-voice, voice prompts and language,
-      auto-off, pairing mode), the paired sources, and whether this
-      computer has a working audio stream to the device. It keeps one
-      connection open per session, sends low-battery notifications
-      and has a tray icon; the last device is remembered in
+      or audio modes, self-voice, the shortcut button, voice prompts
+      and language, auto-off, pairing mode), the paired sources, and
+      whether this computer has a working audio stream to the device.
+      It keeps one connection open per session, sends low-battery
+      notifications and has a tray icon; the last device is remembered in
       <code>~/.config/audiovek/state.json</code>.
     </p>
     <p>

@@ -485,6 +485,19 @@ immersive audio, `0e` shortcut off. Turning the shortcut back on in
 the app always gives `03`, whatever it was before. The write was
 verified with the button itself.
 
+Verified on 2026-12-07 on the QC Ultra, firmware 1.6.7: each action
+written from the GUI's Shortcut row, then a touch and hold of the strip
+with an Android phone as the active device.
+
+* `10` Spotify: a beep, then the phone's Spotify started playing on
+  the headphones. The laptop played nothing.
+* `01` voice assistant: `01 09 01 00` reads it back, but a press did
+  nothing, neither a prompt nor an assistant, on a phone where Gemini
+  has replaced the Google Assistant.
+* `0e` off: a press did nothing; swiping the strip still changed the
+  volume.
+* `03` battery level: the headphones said "90% battery".
+
 QC45 (4.0.4): an 11-byte payload with the action at the same place. Its
 app offers "Hear battery level" (`03`) and Spotify (`10`). Setting `03`
 from a laptop was verified in the app and with the button.

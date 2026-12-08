@@ -389,6 +389,27 @@ pub fn shortcut_event(device_id: u16) -> u8 {
         .unwrap_or(SHORTCUT_BUTTON_EVENT[1])
 }
 
+/// Shortcut actions with the same number on the QC models and the NC 700
+/// (see the NC 700 in `docs/protocol.md`), offered for a product
+/// without its own list.
+const SHORTCUT_ACTIONS_COMMON: &[ShortcutAction] = &[
+    ShortcutAction::BatteryLevel,
+    ShortcutAction::VoiceAssistant,
+    ShortcutAction::Spotify,
+    ShortcutAction::Off,
+];
+
+/// The actions of the `01 09` shortcut to offer for a device, in order:
+/// the ones in its profile, else battery level, voice assistant,
+/// Spotify and off. Only meaningful when [`has_shortcut`] is true, or
+/// to try the shortcut on an untested product.
+pub fn shortcut_actions(device_id: u16) -> &'static [ShortcutAction] {
+    profile::lookup(device_id)
+        .map(|p| p.shortcut_actions)
+        .filter(|actions| !actions.is_empty())
+        .unwrap_or(SHORTCUT_ACTIONS_COMMON)
+}
+
 /// The button byte of the `01 09` shortcut for a device: `10` on the
 /// QC35 II (its Action button), `80` on the QC Ultra, the QC45 and the
 /// NC 700.
@@ -2245,6 +2266,18 @@ mod tests {
     use super::*;
 
     /// `has_noise_cancelling` knows the three Bose device IDs.
+    #[test]
+    fn shortcut_actions_come_from_the_profile_or_the_common_list() {
+        assert_eq!(
+            shortcut_actions(crate::types::NOISE_CANCELLING_20),
+            [
+                ShortcutAction::VoiceAssistant,
+                ShortcutAction::NoiseCancelling
+            ]
+        );
+        assert_eq!(shortcut_actions(0x1234), SHORTCUT_ACTIONS_COMMON);
+    }
+
     #[test]
     fn nc_device_ids() {
         assert!(has_noise_cancelling(0x4014));

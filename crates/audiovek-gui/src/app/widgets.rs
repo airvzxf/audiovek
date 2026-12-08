@@ -1018,7 +1018,10 @@ impl OverviewPage {
         let sv = place_row(cap.self_voice, &headset_group, &experimental_group, || {
             self_voice_row(model, sender)
         });
-        if nc || sv {
+        let sc = place_row(cap.shortcut, &headset_group, &experimental_group, || {
+            shortcut_row(model, sender)
+        });
+        if nc || sv || sc {
             page.append(&headset_group);
         }
 
@@ -1467,6 +1470,63 @@ fn self_voice_row(model: &AppModel, sender: &flume::Sender<AppMsg>) -> adw::Comb
         s_sv.send_app(AppMsg::SetSelfVoice(level));
     });
     sv_row
+}
+
+/// The action of the earcup shortcut or of the Action button: the
+/// actions the product offers, plus the one it reports when that is
+/// not among them.
+fn shortcut_row(model: &AppModel, sender: &flume::Sender<AppMsg>) -> adw::ComboRow {
+    let row = adw::ComboRow::new();
+    row.set_title(&t!("shortcut-title"));
+    let snapshot = model.shown_snapshot();
+    let device_id = snapshot.map_or(0, |s| s.device_id);
+    // Only the QC35 II has a button of its own (button byte `10`).
+    let own_button = audiovek::profile::quirk(device_id, |p| p.shortcut_button.is_some());
+    row.set_subtitle(&if own_button {
+        t!("shortcut-subtitle-action-button")
+    } else {
+        t!("shortcut-subtitle")
+    });
+    row.add_prefix(&Image::from_icon_name(
+        "preferences-desktop-keyboard-shortcuts-symbolic",
+    ));
+
+    let current = snapshot.and_then(|s| s.shortcut);
+    let mut actions = audiovek::shortcut_actions(device_id).to_vec();
+    if let Some(action) = current.filter(|a| !actions.contains(a)) {
+        actions.push(action);
+    }
+    let names: Vec<String> = actions.iter().map(|a| shortcut_label(*a)).collect();
+    let name_refs: Vec<&str> = names.iter().map(String::as_str).collect();
+    row.set_model(Some(&StringList::new(&name_refs)));
+    // Nothing is selected when the device did not say.
+    row.set_selected(
+        current
+            .and_then(|c| actions.iter().position(|a| *a == c))
+            .map_or(gtk::INVALID_LIST_POSITION, |pos| pos as u32),
+    );
+
+    let s_sc = sender.clone();
+    row.connect_selected_notify(move |r| {
+        if let Some(action) = actions.get(r.selected() as usize) {
+            s_sc.send_app(AppMsg::SetShortcut(*action));
+        }
+    });
+    row
+}
+
+/// The name of a shortcut action, as the window shows it.
+fn shortcut_label(action: audiovek::ShortcutAction) -> String {
+    use audiovek::ShortcutAction as A;
+    match action {
+        A::VoiceAssistant => t!("shortcut-assistant"),
+        A::NoiseCancelling => t!("shortcut-noise-cancelling"),
+        A::BatteryLevel => t!("shortcut-battery"),
+        A::Spotify => t!("shortcut-spotify"),
+        A::ToggleWakeWord => t!("shortcut-wake-word"),
+        A::ImmersiveAudio => t!("shortcut-immersive"),
+        A::Off => t!("shortcut-off"),
+    }
 }
 
 fn pairing_row(model: &AppModel, sender: &flume::Sender<AppMsg>) -> adw::SwitchRow {

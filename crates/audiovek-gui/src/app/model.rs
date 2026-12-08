@@ -13,7 +13,9 @@
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use audiovek::{AutoOff as AutoOffWire, NoiseCancelling, PromptLanguage, SelfVoice};
+use audiovek::{
+    AutoOff as AutoOffWire, NoiseCancelling, PromptLanguage, SelfVoice, ShortcutAction,
+};
 use serde::{Deserialize, Serialize};
 
 use crate::services::bluetooth::PairedBose;
@@ -317,6 +319,7 @@ impl AppModel {
                 status.language = (status.language & !0x1f) | (*language as u8 & 0x1f);
             }
             AppMsg::SetSelfVoice(level) => asked.self_voice = Some(*level),
+            AppMsg::SetShortcut(action) => asked.shortcut = Some(*action),
             AppMsg::SetPairing(on) => asked.pairing = Some(*on),
             AppMsg::SetName(name) => asked.name.clone_from(name),
             AppMsg::SetAudioMode(slot) => {
@@ -365,6 +368,7 @@ impl AppModel {
                 pairing_toggle: Availability::Shown,
                 party_mode: Availability::Hidden,
                 audio_modes: Availability::Hidden,
+                shortcut: Availability::Hidden,
             },
         }
     }
@@ -409,6 +413,8 @@ pub enum AppMsg {
     SetNoiseCancelling(NoiseCancelling),
     SelfVoice(SelfVoice),
     SetSelfVoice(SelfVoice),
+    /// Shortcut action of the earcup or of the Action button.
+    SetShortcut(ShortcutAction),
     SetAutoOff(AutoOffWire),
     SetLanguage {
         language: PromptLanguage,
