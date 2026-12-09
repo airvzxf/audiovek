@@ -19,6 +19,6 @@ pkgbase = audiovek-gui
 	conflicts = bose-connect-gui
 	replaces = bose-connect-gui
 	source = audiovek-gui-0.13.0.tar.gz::https://github.com/airvzxf/audiovek/archive/refs/tags/v0.13.0.tar.gz
-	sha256sums = SKIP
+	sha256sums = d195e5c4410243956a546e4244411c14ff6b9dfe9fae9529335a76f951318e2a
 
 pkgname = audiovek-gui
