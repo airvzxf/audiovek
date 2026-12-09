@@ -19,6 +19,11 @@ the project uses [Semantic Versioning](https://semver.org/).
 * GUI: a "Shortcut" row in the headset controls of the QC35 II, the QC
   Ultra, the QC45 and the NC 700, with the actions each one offers.
   Library: `shortcut_actions` and the `Profile::shortcut_actions` field.
+* A signed Flatpak repository of the window, published by each release
+  on GitHub Pages: `flatpak install --user
+  https://airvzxf.github.io/audiovek/io.github.airvzxf.audiovek.flatpakref`,
+  then `flatpak update` installs each new release. The `.flatpak` file
+  of the release updates from it too.
 
 ### Changed
 

@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AudioVek Flatpak repository</title>
+<link rel="icon" href="audiovek.svg" type="image/svg+xml">
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { max-width: 44rem; margin: 3rem auto; padding: 0 1rem; line-height: 1.5; }
+  h1 { display: flex; align-items: center; gap: 0.75rem; }
+  h1 img { width: 3rem; height: 3rem; }
+  pre { padding: 0.75rem 1rem; overflow-x: auto; border-radius: 0.5rem;
+        background: color-mix(in srgb, currentColor 8%, transparent); }
+</style>
+</head>
+<body>
+<h1><img src="audiovek.svg" alt="">AudioVek</h1>
+<p>The Flatpak repository of the AudioVek window, version @VERSION@
+(x86_64). It is signed; <code>flatpak update</code> installs each new
+release.</p>
+<h2>Install</h2>
+<pre><code>flatpak install --user @SITE_URL@/io.github.airvzxf.audiovek.flatpakref</code></pre>
+<p>Or add the repository first, then install from it:</p>
+<pre><code>flatpak remote-add --user --if-not-exists audiovek @SITE_URL@/audiovek.flatpakrepo
+flatpak install --user audiovek io.github.airvzxf.audiovek</code></pre>
+<p>The runtime comes from <a href="https://flathub.org/">Flathub</a>.
+The source, the other packages and the instructions are on
+<a href="https://github.com/airvzxf/audiovek">GitHub</a>.</p>
+</body>
+</html>

@@ -184,8 +184,15 @@ Security / code-scanning tabs only.
 3. `git push origin v0.1.0`. This triggers `release.yml`.
 4. The release workflow validates the tag shape, verifies
    reachability from `main`, builds the binary + C FFI library,
-   publishes `audiovek` to crates.io, and creates the GitHub
-   Release with the binary + header attached.
+   publishes `audiovek` to crates.io, creates the GitHub
+   Release with the binary + header attached, and replaces the
+   signed Flatpak repository on GitHub Pages.
+
+The Flatpak repository is signed with the key whose public half is
+`packaging/flatpak/audiovek-flatpak.asc`; its private half is the
+`FLATPAK_GPG_PRIVATE_KEY` secret of the `release` environment. Do not
+change the key: every user would have to add the repository again.
+See "The Flatpak repository" in `packaging/README.md`.
 
 Publishing to crates.io uses trusted publishing: the `publish` job
 runs in the `release` environment (deployment rules: `v*` tags and
