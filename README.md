@@ -330,6 +330,7 @@ The `.github/workflows/` directory contains:
 | `codacy-analysis.yml` | Codacy static analysis, uploaded to code scanning                               |
 | `cargo-audit.yml`     | RustSec advisory scanner, nightly                                               |
 | `release.yml`         | Tag-triggered release: crates.io publish + GitHub release with binary artefacts |
+| `packages.yml`        | Called by `release.yml`: AUR packages and the Fedora COPR build                 |
 
 ## Coming from the C version
 

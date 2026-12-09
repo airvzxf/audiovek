@@ -6,6 +6,15 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Added
+
+* Releases reach the AUR and Fedora COPR on their own: the release
+  workflow ends by calling the new `packages` workflow, which pins
+  the tarball checksum, builds and pushes `audiovek-cli` and
+  `audiovek-gui` to the AUR, and starts the COPR build through its
+  webhook and waits for it. The AUR recipes in the repository keep
+  `sha256sums=('SKIP')`, so a release needs no checksum PR any more.
+
 ## [0.13.0][] - 2026-12-09
 
 ### Added
