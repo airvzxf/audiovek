@@ -253,9 +253,16 @@ sudo dnf install audiovek-gui   # the GTK 4 window
 sudo dnf install audiovek-cli   # the command line tool
 ```
 
-On other distributions, install the window as a Flatpak: from the
-next release on, the [latest release][latest-release] has a `.flatpak`
-file (x86_64). It does not update itself.
+On other distributions, install the window as a Flatpak (x86_64) from
+the signed AudioVek repository; `flatpak update` then installs each
+new release:
+
+```bash
+flatpak install --user https://airvzxf.github.io/audiovek/io.github.airvzxf.audiovek.flatpakref
+```
+
+The `.flatpak` file of each [release][latest-release] installs the same
+app, and it also updates from that repository:
 
 ```bash
 flatpak install --user ./audiovek-gui-*.flatpak

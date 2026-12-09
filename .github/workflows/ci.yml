@@ -245,11 +245,15 @@ jobs:
           if ldd /usr/bin/audiovek-gui | grep 'not found'; then exit 1; fi
 
   flatpak:
-    name: 'T2 · Flatpak bundle'
+    name: 'T2 · Flatpak bundle and repository'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # The release workflow builds the same bundle; this job catches a
-    # broken one before a tag does.
+    # The release workflow builds the same bundle and repository, signed
+    # with the real key; this job signs them with a throwaway key and
+    # serves them from the runner, to catch a broken one before a tag
+    # does.
+    env:
+      SITE_URL: http://127.0.0.1:8080
     steps:
       - name: Install flatpak-builder
         run: |
@@ -257,11 +261,19 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends \
             flatpak flatpak-builder elfutils
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - run: packaging/flatpak/build-flatpak.sh
-      - name: Install the bundle
+      - name: Make a throwaway signing key
         run: |
-          flatpak install --user -y --noninteractive ./target/flatpak/audiovek-gui-*.flatpak
-          flatpak run io.github.airvzxf.audiovek --version
+          set -euo pipefail
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          gpg --batch --passphrase '' --quick-gen-key \
+            'AudioVek CI test key' ed25519 sign never
+          echo "GPG_HOMEDIR=$GNUPGHOME" >> "$GITHUB_ENV"
+          echo "GPG_KEY_ID=$(gpg --list-keys --with-colons |
+            awk -F: '/^fpr/ { print $10; exit }')" >> "$GITHUB_ENV"
+      - run: packaging/flatpak/build-flatpak.sh
+      - name: Install from the repository and update the bundle
+        run: packaging/flatpak/test-flatpak.sh
 
   gui:
     name: 'T2 · gui (Arch Linux: GTK 4.22, libadwaita 1.9)'

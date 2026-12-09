@@ -144,10 +144,13 @@ jobs:
           if-no-files-found: error
 
   flatpak:
-    name: 'Build · Flatpak bundle'
+    name: 'Build · Flatpak bundle and repository'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     needs: [validate-tag-input, verify-tag-reachability]
+    # The key that signs the Flatpak repository is the
+    # FLATPAK_GPG_PRIVATE_KEY secret of this environment.
+    environment: release
     steps:
       - name: Install flatpak-builder
         run: |
@@ -158,12 +161,34 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
+      - name: Import the signing key
+        env:
+          FLATPAK_GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          export GNUPGHOME="$RUNNER_TEMP/gnupg"
+          mkdir -m 700 "$GNUPGHOME"
+          printf '%s\n' "$FLATPAK_GPG_PRIVATE_KEY" | gpg --batch --import
+          # The secret must be the key whose public half is in the
+          # repository, the one users trust.
+          key="$(gpg --show-keys --with-colons packaging/flatpak/audiovek-flatpak.asc |
+            awk -F: '/^fpr/ { print $10; exit }')"
+          if ! gpg --list-secret-keys "$key" >/dev/null 2>&1; then
+            echo "::error::FLATPAK_GPG_PRIVATE_KEY is not the key $key"
+            exit 1
+          fi
+          echo "GPG_HOMEDIR=$GNUPGHOME" >> "$GITHUB_ENV"
+          echo "GPG_KEY_ID=$key" >> "$GITHUB_ENV"
       - run: packaging/flatpak/build-flatpak.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: flatpak
           path: target/flatpak/audiovek-gui-*.flatpak
           if-no-files-found: error
+      - name: Upload the Flatpak repository for GitHub Pages
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: target/flatpak/site
 
   publish:
     name: 'Publish · crates.io + GitHub Release + binaries'
@@ -302,3 +327,21 @@ jobs:
             release/audiovek_*.deb
             release/audiovek-gui-*.flatpak
             release/SHA256SUMS
+
+  # Replaces the Flatpak repository on GitHub Pages with this release,
+  # after the GitHub Release exists. The `github-pages` environment
+  # must allow `v*` tags to deploy.
+  pages:
+    name: 'Publish · Flatpak repository (GitHub Pages)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: [flatpak, publish]
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
