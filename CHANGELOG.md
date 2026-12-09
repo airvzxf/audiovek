@@ -34,6 +34,8 @@ the project uses [Semantic Versioning](https://semver.org/).
   `shortcut_actions` and `voice_assistant_select`.
 * The `01 09` reply is read whatever its button byte, so the QC35 II's
   is no longer rejected.
+* The published binaries are built with serde 1.0.230; 1.0.229 was
+  yanked from crates.io.
 
 ## [0.12.2][] - 2026-12-07
 
