@@ -10,7 +10,7 @@
 # `rpmbuild -ba audiovek.spec`.
 
 Name:           audiovek
-Version:        0.12.2
+Version:        0.13.0
 Release:        1%{?dist}
 Summary:        Control Bose Bluetooth headphones and speakers
 License:        AGPL-3.0-or-later
@@ -109,6 +109,9 @@ appstream-util validate-relax --nonet \
 %{_bindir}/audiovek
 
 %changelog
+* Wed Dec 09 2026 Israel Roldan <israel.alberto.rv@gmail.com> - 0.13.0-1
+- Version 0.13.0: QC35 II Action button, GUI shortcut row, signed Flatpak repository.
+
 * Mon Dec 07 2026 Israel Roldan <israel.alberto.rv@gmail.com> - 0.12.2-1
 - Version 0.12.2: drop chrono (RUSTSEC-2026-0543), refresh dependencies.
 
