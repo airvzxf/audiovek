@@ -71,6 +71,11 @@
     <binary>audiovek-gui</binary>
   </provides>
   <releases>
+    <release version="0.13.0" date="2026-12-09" urgency="medium">
+      <description>
+        <p>A new Shortcut row sets what the shortcut button of the QC35 II, the QC Ultra, the QC45 and the NC 700 does: on the QC35 II, the Action button can start the voice assistant or cycle noise cancelling. The app now has its own signed Flatpak repository, so flatpak update installs each new release.</p>
+      </description>
+    </release>
     <release version="0.12.2" date="2026-12-07" urgency="low">
       <description>
         <p>The desktop app no longer uses an unmaintained date library, and its dependencies are updated, including one whose version had been withdrawn.</p>
