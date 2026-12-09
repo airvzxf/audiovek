@@ -52,7 +52,7 @@ release workflow ends by calling the `packages` workflow, which runs
 `aur/publish-aur.sh` for each recipe of the tag: it pins the
 tarball's checksum (`updpkgsums`), writes `.SRCINFO`, builds and
 tests the package, and pushes both files to the AUR as
-"Update to <pkgver>-<pkgrel>". The commit is signed with the SSH key
+`Update to <pkgver>-<pkgrel>`. The commit is signed with the SSH key
 that pushes it, the `AUR_SSH_PRIVATE_KEY` secret of the `release`
 environment: a key added to the AUR account for this workflow alone,
 so it can be revoked on its own. To publish a released tag again,
