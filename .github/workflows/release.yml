@@ -345,3 +345,14 @@ jobs:
     steps:
       - id: deployment
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+
+  # Publishes the release to the AUR and Fedora COPR (packages.yml).
+  # Its jobs take the `release` environment's secrets themselves.
+  # Pre-releases are not packaged.
+  packages:
+    name: 'Publish · AUR + Fedora COPR'
+    needs: [validate-tag-input, publish]
+    if: ${{ !contains(needs.validate-tag-input.outputs.tag, '-') }}
+    uses: ./.github/workflows/packages.yml
+    with:
+      tag: ${{ needs.validate-tag-input.outputs.tag }}

@@ -47,8 +47,8 @@ makepkg -si
 ```
 
 The recipes here keep `sha256sums=('SKIP')`, because the tarball
-exists only after the tag; the release PR only sets `pkgver`. After
-the release workflow of a tag succeeds, the `packages` workflow runs
+exists only after the tag; the release PR only sets `pkgver`. The
+release workflow ends by calling the `packages` workflow, which runs
 `aur/publish-aur.sh` for each recipe of the tag: it pins the
 tarball's checksum (`updpkgsums`), writes `.SRCINFO`, builds and
 tests the package, and pushes both files to the AUR as
@@ -108,7 +108,7 @@ clone of `main` (source type SCM, method `make_srpm`): COPR runs
 `.copr/Makefile`, which downloads the tarball the spec names and
 makes the source package.
 
-After the release workflow of a tag succeeds, the `packages` workflow
+The `packages` workflow, called at the end of the release workflow,
 starts that build through the project's custom webhook, the
 `COPR_WEBHOOK_URL` secret of the `release` environment
 (`https://copr.fedorainfracloud.org/webhooks/custom/<id>/<uuid>/audiovek/`,

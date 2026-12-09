@@ -1,19 +1,25 @@
 name: packages
 
 # Publishes a release to the AUR (audiovek-cli, audiovek-gui) and to
-# the Fedora COPR project airvzxf/audiovek, after the release workflow
-# of its tag succeeds. The release workflow creates the GitHub Release
-# with GITHUB_TOKEN, which starts no other workflow, so this one
-# listens for the release workflow itself.
+# the Fedora COPR project airvzxf/audiovek. The release workflow calls
+# it as its last job, after the GitHub Release exists.
 #
 # Run it by hand for a tag that is already released, for example
 # after a failure: Actions → packages → Run workflow. Both jobs skip
 # what is already published.
 
 on:
-  workflow_run:
-    workflows: [release]
-    types: [completed]
+  workflow_call:
+    inputs:
+      tag:
+        description: 'Released tag to publish (e.g. v0.13.0).'
+        required: true
+        type: string
+      copr-rebuild:
+        description: 'Build on COPR even if this version is already built there.'
+        required: false
+        type: boolean
+        default: false
   workflow_dispatch:
     inputs:
       tag:
@@ -26,24 +32,12 @@ on:
         type: boolean
         default: false
 
-# One publication at a time: two runs would race the AUR push.
-concurrency:
-  group: packages
-  cancel-in-progress: false
-  queue: max
-
 permissions:
   contents: read
 
 jobs:
   resolve:
     name: 'Resolve · released tag'
-    # Only a release started by a tag push names its tag in
-    # head_branch; a dispatched release runs this workflow by hand.
-    if: >-
-      github.event_name == 'workflow_dispatch' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
     timeout-minutes: 2
     outputs:
@@ -53,7 +47,7 @@ jobs:
       - name: Check the tag
         id: resolve
         env:
-          TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+          TAG: ${{ inputs.tag }}
           REPO_URL: ${{ github.server_url }}/${{ github.repository }}
         run: |
           set -euo pipefail
@@ -73,6 +67,10 @@ jobs:
     # AUR_SSH_PRIVATE_KEY: a key added to the AUR account only for
     # this workflow; it also signs the commits.
     environment: release
+    # Two runs for the same package would race the AUR push.
+    concurrency:
+      group: packages-aur-${{ matrix.package }}
+      cancel-in-progress: false
     container:
       image: archlinux:base-devel@sha256:8edb44f40a0cb5d3e44ef474f02780098ce0084e591c8641bdc01f02f185cc40
     strategy:
@@ -129,6 +127,9 @@ jobs:
     # COPR_WEBHOOK_URL: the project's custom webhook for the package,
     # https://copr.fedorainfracloud.org/webhooks/custom/<id>/<uuid>/audiovek/
     environment: release
+    concurrency:
+      group: packages-copr
+      cancel-in-progress: false
     env:
       COPR_API: https://copr.fedorainfracloud.org/api_3
       COPR_OWNER: airvzxf

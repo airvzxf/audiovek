@@ -187,7 +187,7 @@ Security / code-scanning tabs only.
    publishes `audiovek` to crates.io, creates the GitHub
    Release with the binary + header attached, and replaces the
    signed Flatpak repository on GitHub Pages.
-5. When it succeeds, `packages.yml` pushes the two AUR recipes
+5. Its last job calls `packages.yml`, which pushes the two AUR recipes
    (checksum pinned, built and tested first) and starts the COPR
    build, then waits for it. Its secrets, in the `release`
    environment: `AUR_SSH_PRIVATE_KEY` (an SSH key of the AUR
