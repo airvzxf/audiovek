@@ -46,10 +46,18 @@ From the recipe's folder:
 makepkg -si
 ```
 
-The release PR sets `pkgver` and `sha256sums=('SKIP')`, because the
-tarball exists only after the tag. Once the tag is pushed, run
-`updpkgsums` and `makepkg --printsrcinfo > .SRCINFO` in each folder
-and commit the result before the AUR upload.
+The recipes here keep `sha256sums=('SKIP')`, because the tarball
+exists only after the tag; the release PR only sets `pkgver`. After
+the release workflow of a tag succeeds, the `packages` workflow runs
+`aur/publish-aur.sh` for each recipe of the tag: it pins the
+tarball's checksum (`updpkgsums`), writes `.SRCINFO`, builds and
+tests the package, and pushes both files to the AUR as
+"Update to <pkgver>-<pkgrel>". The commit is signed with the SSH key
+that pushes it, the `AUR_SSH_PRIVATE_KEY` secret of the `release`
+environment: a key added to the AUR account for this workflow alone,
+so it can be revoked on its own. To publish a released tag again,
+run the workflow by hand (Actions → packages → Run workflow); it
+skips a package whose files the AUR already has.
 
 ## Debian and Ubuntu (`cargo deb`)
 
@@ -95,14 +103,20 @@ rpmbuild -ba audiovek.spec
 
 The COPR project is `airvzxf/audiovek`, with the `fedora-44` and
 `fedora-45` chroots for `x86_64` and `aarch64`. It needs "Enable
-internet access during builds", and a new build takes the raw URL of
-the spec on `main`, which COPR downloads together with the tarball it
-names:
+internet access during builds". Its package `audiovek` builds from a
+clone of `main` (source type SCM, method `make_srpm`): COPR runs
+`.copr/Makefile`, which downloads the tarball the spec names and
+makes the source package.
 
-```bash
-copr-cli build audiovek \
-    https://raw.githubusercontent.com/airvzxf/audiovek/main/packaging/rpm/audiovek.spec
-```
+After the release workflow of a tag succeeds, the `packages` workflow
+starts that build through the project's custom webhook, the
+`COPR_WEBHOOK_URL` secret of the `release` environment
+(`https://copr.fedorainfracloud.org/webhooks/custom/<id>/<uuid>/audiovek/`,
+from the project's Settings → Integrations), and waits for its
+result. The URL does not expire. It checks first that the spec on
+`main` still carries the released version, and skips a version COPR
+has already built. By hand: `copr-cli build-package audiovek --name
+audiovek`.
 
 On each release, set `Version`, reset `Release` to 1 and add a
 `%changelog` entry.

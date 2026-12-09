@@ -1,0 +1,197 @@
+name: packages
+
+# Publishes a release to the AUR (audiovek-cli, audiovek-gui) and to
+# the Fedora COPR project airvzxf/audiovek, after the release workflow
+# of its tag succeeds. The release workflow creates the GitHub Release
+# with GITHUB_TOKEN, which starts no other workflow, so this one
+# listens for the release workflow itself.
+#
+# Run it by hand for a tag that is already released, for example
+# after a failure: Actions → packages → Run workflow. Both jobs skip
+# what is already published.
+
+on:
+  workflow_run:
+    workflows: [release]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Released tag to publish (e.g. v0.13.0).'
+        required: true
+        type: string
+      copr-rebuild:
+        description: 'Build on COPR even if this version is already built there.'
+        required: false
+        type: boolean
+        default: false
+
+# One publication at a time: two runs would race the AUR push.
+concurrency:
+  group: packages
+  cancel-in-progress: false
+  queue: max
+
+permissions:
+  contents: read
+
+jobs:
+  resolve:
+    name: 'Resolve · released tag'
+    # Only a release started by a tag push names its tag in
+    # head_branch; a dispatched release runs this workflow by hand.
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+      version: ${{ steps.resolve.outputs.version }}
+    steps:
+      - name: Check the tag
+        id: resolve
+        env:
+          TAG: ${{ inputs.tag || github.event.workflow_run.head_branch }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          # Pre-releases are not packaged: pkgver cannot hold a '-'.
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] \
+            || { echo "ERROR: '$TAG' is not vX.Y.Z"; exit 1; }
+          git ls-remote --exit-code --tags "$REPO_URL" "refs/tags/$TAG" >/dev/null \
+            || { echo "ERROR: tag $TAG does not exist"; exit 1; }
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
+
+  aur:
+    name: 'Publish · AUR (${{ matrix.package }})'
+    needs: resolve
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    # AUR_SSH_PRIVATE_KEY: a key added to the AUR account only for
+    # this workflow; it also signs the commits.
+    environment: release
+    container:
+      image: archlinux:base-devel@sha256:8edb44f40a0cb5d3e44ef474f02780098ce0084e591c8641bdc01f02f185cc40
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [audiovek-cli, audiovek-gui]
+    steps:
+      - name: Install git and updpkgsums
+        run: pacman -Syu --noconfirm --needed git openssh pacman-contrib
+      # The script comes from this workflow's commit; the recipe from
+      # the tag.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Copy the recipe of the tag
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+          PACKAGE: ${{ matrix.package }}
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git fetch --quiet --depth=1 origin "refs/tags/$TAG:refs/tags/$TAG"
+          useradd --create-home builder
+          git archive "$TAG" "packaging/aur/$PACKAGE" | tar -x -C /home/builder
+          mv "/home/builder/packaging/aur/$PACKAGE" /home/builder/recipe
+          install -m 755 packaging/aur/publish-aur.sh /home/builder/
+          chown -R builder: /home/builder
+      - name: Install the recipe's dependencies
+        run: |
+          set -euo pipefail
+          # makepkg runs as `builder`, without sudo, so root installs
+          # what the recipe lists.
+          deps="$(sed -n -E 's/^\t(make|check)?depends = ([^<>=]+).*/\2/p' /home/builder/recipe/.SRCINFO)"
+          # shellcheck disable=SC2086 # one package name per word
+          pacman -S --noconfirm --needed $deps
+      - name: Publish
+        env:
+          VERSION: ${{ needs.resolve.outputs.version }}
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          key=/home/builder/aur_key
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > "$key"
+          chown builder: "$key"
+          chmod 600 "$key"
+          sudo -u builder --set-home env AUR_SSH_KEY="$key" \
+            /home/builder/publish-aur.sh /home/builder/recipe "$VERSION"
+
+  copr:
+    name: 'Publish · Fedora COPR'
+    needs: resolve
+    runs-on: ubuntu-latest
+    # COPR builds four chroots; aarch64 can wait in a queue.
+    timeout-minutes: 180
+    # COPR_WEBHOOK_URL: the project's custom webhook for the package,
+    # https://copr.fedorainfracloud.org/webhooks/custom/<id>/<uuid>/audiovek/
+    environment: release
+    env:
+      COPR_API: https://copr.fedorainfracloud.org/api_3
+      COPR_OWNER: airvzxf
+      COPR_PROJECT: audiovek
+      COPR_PACKAGE: audiovek
+      VERSION: ${{ needs.resolve.outputs.version }}
+      REBUILD: ${{ inputs.copr-rebuild || false }}
+    steps:
+      # COPR builds the spec of main's tip (.copr/Makefile), so main
+      # must still carry the released version.
+      - name: Checkout main
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+      - name: Check the version and what COPR has
+        id: check
+        run: |
+          set -euo pipefail
+          spec=packaging/rpm/audiovek.spec
+          spec_version="$(sed -n -E 's/^Version:[[:space:]]+//p' "$spec")"
+          release="$(sed -n -E 's/^Release:[[:space:]]+([0-9]+).*/\1/p' "$spec")"
+          if [ "$spec_version" != "$VERSION" ]; then
+            echo "::error::the spec on main is $spec_version, not $VERSION; build it by hand"
+            exit 1
+          fi
+          built="$(curl -fsS "$COPR_API/build/list/?ownername=$COPR_OWNER&projectname=$COPR_PROJECT&packagename=$COPR_PACKAGE&limit=20" |
+            jq -r --arg v "$VERSION-$release" \
+              '[.items[] | select(.state == "succeeded" and .source_package.version == $v)] | length')"
+          if [ "$built" != 0 ] && [ "$REBUILD" != true ]; then
+            echo "COPR already built $COPR_PACKAGE $VERSION-$release; nothing to do"
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Start the build
+        if: steps.check.outputs.skip != 'true'
+        id: build
+        env:
+          COPR_WEBHOOK_URL: ${{ secrets.COPR_WEBHOOK_URL }}
+        run: |
+          set -euo pipefail
+          # The webhook answers with the id of the build it started.
+          id="$(curl -fsS -X POST "$COPR_WEBHOOK_URL" | tr -d '[:space:]')"
+          [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::unexpected answer: $id"; exit 1; }
+          echo "id=$id" >> "$GITHUB_OUTPUT"
+          echo "Build: https://copr.fedorainfracloud.org/coprs/build/$id"
+      - name: Wait for the build
+        if: steps.check.outputs.skip != 'true'
+        env:
+          ID: ${{ steps.build.outputs.id }}
+        run: |
+          set -euo pipefail
+          while :; do
+            state="$(curl -fsS "$COPR_API/build/$ID" | jq -r .state)"
+            case "$state" in
+              succeeded|failed|canceled|skipped) break ;;
+            esac
+            sleep 60
+          done
+          curl -fsS "$COPR_API/build-chroot/list/?build_id=$ID" |
+            jq -r '.items[] | "\(.name): \(.state)"'
+          built="$(curl -fsS "$COPR_API/build/$ID" | jq -r .source_package.version)"
+          echo "Build $ID: $state, $COPR_PACKAGE $built"
+          [ "$state" = succeeded ] || { echo "::error::COPR build $ID $state"; exit 1; }
+          case "$built" in
+            "$VERSION"-*) ;;
+            *) echo "::error::COPR built $built, not $VERSION"; exit 1 ;;
+          esac
