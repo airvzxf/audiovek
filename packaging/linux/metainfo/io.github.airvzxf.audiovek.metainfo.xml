@@ -71,6 +71,11 @@
     <binary>audiovek-gui</binary>
   </provides>
   <releases>
+    <release version="0.14.0" date="2026-12-10" urgency="medium">
+      <description>
+        <p>On the QC Ultra Headphones, the play and pause button now pauses when music plays and plays otherwise. A button under a pointer that had not moved since the page was redrawn now answers the first click, so pressing play right after pause no longer needs a mouse move.</p>
+      </description>
+    </release>
     <release version="0.13.0" date="2026-12-09" urgency="medium">
       <description>
         <p>A new Shortcut row sets what the shortcut button of the QC35 II, the QC Ultra, the QC45 and the NC 700 does: on the QC35 II, the Action button can start the voice assistant or cycle noise cancelling. The app now has its own signed Flatpak repository, so flatpak update installs each new release.</p>

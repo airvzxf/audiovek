@@ -6,6 +6,8 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+## [0.14.0][] - 2026-12-10
+
 ### Added
 
 * Releases reach the AUR and Fedora COPR on their own: the release
@@ -21,6 +23,10 @@ the project uses [Semantic Versioning](https://semver.org/).
   plays, play otherwise; the GUI's play/pause button does the same.
   `pause-only` stays refused there. Library: `play_pause`,
   `BoseDevice::play_pause` and `Profile::play_pause_by_state`.
+
+### Changed
+
+* `Profile` has a new field, `play_pause_by_state`.
 
 ### Fixed
 
@@ -711,7 +717,8 @@ First Rust release: a port of the original C implementation, with the
 `bose-connect` library, the `bose-connect-app-linux` CLI and a C FFI
 (`bose_connect.h`).
 
-[Unreleased]: https://github.com/airvzxf/audiovek/compare/v0.13.0...HEAD
+[Unreleased]: https://github.com/airvzxf/audiovek/compare/v0.14.0...HEAD
+[0.14.0]: https://github.com/airvzxf/audiovek/compare/v0.13.0...v0.14.0
 [0.13.0]: https://github.com/airvzxf/audiovek/compare/v0.12.2...v0.13.0
 [0.12.2]: https://github.com/airvzxf/audiovek/compare/v0.12.1...v0.12.2
 [0.12.1]: https://github.com/airvzxf/audiovek/compare/v0.12.0...v0.12.1
