@@ -10,7 +10,7 @@
 # `rpmbuild -ba audiovek.spec`.
 
 Name:           audiovek
-Version:        0.13.0
+Version:        0.14.0
 Release:        1%{?dist}
 Summary:        Control Bose Bluetooth headphones and speakers
 License:        AGPL-3.0-or-later
@@ -109,6 +109,9 @@ appstream-util validate-relax --nonet \
 %{_bindir}/audiovek
 
 %changelog
+* Thu Dec 10 2026 Israel Roldan <israel.alberto.rv@gmail.com> - 0.14.0-1
+- Version 0.14.0: QC Ultra play and pause by the source's state, GUI clicks after a redraw.
+
 * Wed Dec 09 2026 Israel Roldan <israel.alberto.rv@gmail.com> - 0.13.0-1
 - Version 0.13.0: QC35 II Action button, GUI shortcut row, signed Flatpak repository.
 
