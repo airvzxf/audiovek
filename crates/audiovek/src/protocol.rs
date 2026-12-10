@@ -657,8 +657,9 @@ pub fn take_volume_change<I: BoseIo>(io: &mut I) -> BoseResult<Option<Volume>> {
 }
 
 /// No C counterpart (see the packet-constant comment above). Sends a media transport key
-/// (pause/play toggle, next, previous) to the A2DP source currently
-/// feeding the speaker.
+/// (play/pause, pause, next, previous) to the A2DP source currently
+/// feeding the speaker. On a QC Ultra use [`play_pause`] instead of
+/// the play/pause and pause keys (see [`MediaKey`]).
 ///
 /// The device responds with two concatenated 4-byte packets:
 /// `[0x05, 0x03, 0x07, 0x00]` (PROCESSING) and
@@ -689,6 +690,35 @@ pub fn send_media_key<I: BoseIo>(io: &mut I, key: MediaKey) -> BoseResult<()> {
         }
     }
     Ok(())
+}
+
+/// No C counterpart. Play or pause, by the source's state: read it
+/// with [`get_music_status`], then send [`MediaKey::PauseOnly`] when
+/// the source plays and [`MediaKey::Pause`] (play) otherwise. Returns
+/// the key sent.
+///
+/// The way to play and pause a QC Ultra Headphones (see
+/// [`crate::Profile::play_pause_by_state`]), where `01` only plays,
+/// `02` only pauses, and the one that matches the source's state locks
+/// every media key. Verified on a QC Ultra, firmware 1.6.7, with a
+/// phone (YouTube Music) and this computer (Spotify through
+/// `mpris-proxy`) as the source: with the source playing, `05 02`
+/// reported `05 04 03 03 01 ..` and `> 05 03 05 01 02` returned
+/// `< 05 03 07 01 02  05 03 06 01 02`; with it paused, `05 04 03 03
+/// 02 ..` and `> 05 03 05 01 01` returned
+/// `< 05 03 07 01 01  05 03 06 01 01`.
+///
+/// The key is only as right as the state the device reports. A state
+/// that lags behind the source (seen once, in October 2026: stopped
+/// while the phone played) sends the key that locks.
+pub fn play_pause<I: BoseIo>(io: &mut I) -> BoseResult<MediaKey> {
+    let key = if get_music_status(io)?.state == PlayState::Playing {
+        MediaKey::PauseOnly
+    } else {
+        MediaKey::Pause
+    };
+    send_media_key(io, key)?;
+    Ok(key)
 }
 
 /// No C counterpart (see the packet-constant comment above). Returns the BT address of

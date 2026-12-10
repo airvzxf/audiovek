@@ -4,12 +4,6 @@ Open work only. Finished items are in `CHANGELOG.md` and the git
 history; the captures behind each protocol item are in
 [`docs/protocol.md`](docs/protocol.md).
 
-## Protocol questions (need hardware; batch them with the party-mode session)
-
-- [ ] QC Ultra media keys: play/pause (`01`) never completes and
-      locks every key and the phone's own controls until the phone
-      reconnects. The CLI and the GUI refuse it there.
-
 ## Portability
 
 - [ ] macOS and Windows: only `connection.rs` (the BlueZ RFCOMM

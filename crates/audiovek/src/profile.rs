@@ -73,9 +73,12 @@ pub enum Feature {
     /// Party and stereo mode with a second speaker (`04 01`, `04 0b`).
     PartyMode,
     /// The play/pause and pause media keys (`05 03 05 01 01` and `02`).
-    /// `Unsupported` means the device must not be sent them: on a QC
-    /// Ultra the key never completes and locks media control until the
-    /// phone reconnects (see [`crate::MediaKey`]).
+    /// `Unsupported` means the device must not be sent them as they
+    /// are: on a QC45 the key never completes, and on a QC Ultra the
+    /// one that matches the source's state locks every media key (see
+    /// [`crate::MediaKey`]). A QC Ultra gets them only through
+    /// [`crate::protocol::play_pause`] (see
+    /// [`Profile::play_pause_by_state`]).
     PauseKey,
 }
 
@@ -188,6 +191,12 @@ pub struct Profile {
     pub avrcp_player: bool,
     /// A speaker, not headphones.
     pub speaker: bool,
+    /// The play/pause key (`01`) only plays and the pause key (`02`)
+    /// only pauses, and the one that matches the source's state locks
+    /// every media key until the source changes state: play and pause
+    /// go through [`crate::protocol::play_pause`], which reads the
+    /// state first.
+    pub play_pause_by_state: bool,
 }
 
 /// A profile with nothing verified, the base of every entry.
@@ -203,6 +212,7 @@ const BASE: Profile = Profile {
     volume_subscription: false,
     avrcp_player: false,
     speaker: false,
+    play_pause_by_state: false,
 };
 
 impl Profile {
@@ -336,7 +346,8 @@ pub static PROFILES: &[Profile] = &[
             (F::PairingToggle, YES),
             // ERROR `04`.
             (F::PartyMode, NO),
-            // Never completes; locks media control (2026-10-07).
+            // Play only and pause only; the one that matches the
+            // source's state locks every key (2026-12-10).
             (F::PauseKey, NO),
         ],
         shortcut_actions: &[
@@ -350,6 +361,7 @@ pub static PROFILES: &[Profile] = &[
         audio_mode_slots: Some(10),
         // It sends no volume change without the subscription.
         volume_subscription: true,
+        play_pause_by_state: true,
         ..BASE
     },
     Profile {
@@ -492,6 +504,14 @@ mod tests {
         assert!(!is_unsupported(SOUNDLINK_COLOR_II, Feature::PauseKey));
         assert!(!is_unsupported(NC700_HEADPHONES, Feature::PauseKey));
         assert!(!is_unsupported(0x0000, Feature::PauseKey));
+    }
+
+    #[test]
+    fn only_the_qc_ultra_plays_and_pauses_by_state() {
+        assert!(quirk(QC_ULTRA_HEADPHONES, |p| p.play_pause_by_state));
+        assert!(!quirk(QC45_HEADPHONES, |p| p.play_pause_by_state));
+        assert!(!quirk(SOUNDLINK_COLOR_II, |p| p.play_pause_by_state));
+        assert!(!quirk(0x0000, |p| p.play_pause_by_state));
     }
 
     #[test]

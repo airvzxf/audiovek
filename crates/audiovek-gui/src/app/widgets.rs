@@ -809,10 +809,12 @@ fn media_row(
             MediaKey::Pause,
         )
     };
-    // The QC Ultra's play/pause key locks its media controls (and the
-    // phone's) until they reconnect: only this computer's player.
+    // The QC45's play/pause key does not reach every source: only this
+    // computer's player. The QC Ultra reads the state first instead
+    // (`play_pause`).
     if source == MusicSource::Device
         && audiovek::profile::is_unsupported(snapshot.device_id, Feature::PauseKey)
+        && !audiovek::profile::quirk(snapshot.device_id, |p| p.play_pause_by_state)
     {
         play_pause.set_sensitive(false);
         play_pause.set_tooltip_text(Some(&t!("media-play-pause-locked")));

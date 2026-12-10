@@ -79,15 +79,15 @@ pub use crate::protocol::{
     get_shortcut, get_volume, has_audio_modes, has_auto_answer, has_auto_play_pause,
     has_battery_prompt, has_custom_audio_modes, has_equalizer, has_immersive_audio,
     has_nc_settings, has_noise_cancelling, has_noise_cancelling_steps, has_pairing_toggle,
-    has_party_mode, has_self_voice, has_shortcut, join_party, read_notification, reset_audio_mode,
-    send_media_key, set_audio_mode, set_auto_answer_calls, set_auto_off, set_auto_play_pause,
-    set_battery_prompt, set_device_shortcut, set_equalizer_band, set_immersive_audio,
-    set_language_keep_prompts, set_motion_auto_off, set_name, set_noise_cancelling,
-    set_noise_cancelling_favorites, set_noise_cancelling_level, set_pairing, set_party_mode,
-    set_prompt_language, set_remember_audio_mode, set_remember_noise_cancelling, set_self_voice,
-    set_shortcut, set_shortcut_button, set_shortcut_event, set_voice_prompts, set_volume,
-    shortcut_actions, shortcut_button, shortcut_event, take_volume_change, write_audio_mode,
-    DeviceStatusReport, PairedDevice, PairedDevices,
+    has_party_mode, has_self_voice, has_shortcut, join_party, play_pause, read_notification,
+    reset_audio_mode, send_media_key, set_audio_mode, set_auto_answer_calls, set_auto_off,
+    set_auto_play_pause, set_battery_prompt, set_device_shortcut, set_equalizer_band,
+    set_immersive_audio, set_language_keep_prompts, set_motion_auto_off, set_name,
+    set_noise_cancelling, set_noise_cancelling_favorites, set_noise_cancelling_level, set_pairing,
+    set_party_mode, set_prompt_language, set_remember_audio_mode, set_remember_noise_cancelling,
+    set_self_voice, set_shortcut, set_shortcut_button, set_shortcut_event, set_voice_prompts,
+    set_volume, shortcut_actions, shortcut_button, shortcut_event, take_volume_change,
+    write_audio_mode, DeviceStatusReport, PairedDevice, PairedDevices,
 };
 pub use crate::types::{
     AudioModeSettings, AudioModeSlot, AutoOff, BdAddr, Device as DeviceInfo, DeviceStatus,
@@ -321,10 +321,16 @@ impl BoseDevice {
         get_volume(&mut self.conn)
     }
 
-    /// Send a media key (pause toggle, next, previous). The `pause`
-    /// variant is a play↔pause toggle on the Bose wire.
+    /// Send a media key (play/pause, pause, next, previous). On a QC
+    /// Ultra play and pause go through [`BoseDevice::play_pause`].
     pub fn send_media_key(&mut self, key: MediaKey) -> BoseResult<()> {
         send_media_key(&mut self.conn, key)
+    }
+
+    /// Play or pause by the source's state: pause when it plays, play
+    /// otherwise. Returns the key sent. See [`play_pause`].
+    pub fn play_pause(&mut self) -> BoseResult<MediaKey> {
+        play_pause(&mut self.conn)
     }
 
     /// What the music source plays now: play state, position and,
