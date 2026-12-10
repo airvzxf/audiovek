@@ -347,7 +347,10 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   # Publishes the release to the AUR and Fedora COPR (packages.yml).
-  # Its jobs take the `release` environment's secrets themselves.
+  # A called workflow sees only the secrets its caller passes, even
+  # those of an environment: they are passed by name here, and its
+  # jobs, which run in the `release` environment, read their values.
+  # Without this they are empty strings, with no error.
   # Pre-releases are not packaged.
   packages:
     name: 'Publish · AUR + Fedora COPR'
@@ -356,3 +359,6 @@ jobs:
     uses: ./.github/workflows/packages.yml
     with:
       tag: ${{ needs.validate-tag-input.outputs.tag }}
+    secrets:
+      AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+      COPR_WEBHOOK_URL: ${{ secrets.COPR_WEBHOOK_URL }}
