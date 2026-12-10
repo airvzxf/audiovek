@@ -1221,12 +1221,18 @@ impl DeviceService for RealService {
                 audiovek::MediaKey::Pause | audiovek::MediaKey::PauseOnly
             ) {
                 let (device_id, _) = dev.device_id()?;
+                // A QC Ultra: `01` only plays, `02` only pauses, and the
+                // one that matches the source's state locks every key.
+                // Its state is read here, not taken from the screen.
+                if audiovek::profile::quirk(device_id, |p| p.play_pause_by_state) {
+                    return dev.play_pause().map(|_| ());
+                }
                 if audiovek::profile::is_unsupported(device_id, Feature::PauseKey) {
-                    // Same guard as the CLI: on a QC Ultra, pause never
-                    // completes and locks media control, the phone's
-                    // included, until the phone reconnects.
+                    // Same guard as the CLI: on a QC45 the key never
+                    // completes and reaches some sources and not others.
                     return Err(BoseError::InvalidArgument(
-                        "pause is refused on this device (QC Ultra media-control lock)".into(),
+                        "pause is refused on this device (QC45: it does not reach every source)"
+                            .into(),
                     ));
                 }
             }

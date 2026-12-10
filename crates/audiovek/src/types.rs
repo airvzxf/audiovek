@@ -333,24 +333,30 @@ impl SelfVoice {
 ///
 /// Works on the SoundLink Color II (4.0.1) and the QC35 II (4.8.1).
 ///
-/// On the QC Ultra (1.6.7, captured 2026-10-07) `Next` works while the
-/// phone is playing (PROCESSING `05 03 07 01 03`, then RESULT
-/// `05 03 06 01 03`). `Pause` is answered with PROCESSING only and
-/// never completes; after it every key returns the ERROR packet
-/// `05 03 04 01 0c`, and the phone's own player controls stopped
-/// responding too, until the phone reconnected. Do not send `Pause`
-/// to a QC Ultra. Connecting the laptop does not cause the lock-up
-/// (tested 2026-10-29).
+/// On the QC Ultra (1.6.7, 2026-12-10) `0x01` is play and `0x02` is
+/// pause: the headphones pass them to the source as AVRCP PLAY and
+/// PAUSE (seen in the phone's Bluetooth log), and there is no toggle.
+/// The key that changes the state gets PROCESSING and RESULT
+/// (`05 03 07 01 02  05 03 06 01 02`) within about a second. The key
+/// that matches the state (play while the source plays, pause while it
+/// is paused) gets PROCESSING only; after it every key returns the
+/// ERROR packet `05 03 04 01 0c` until the source changes state, which
+/// playing or pausing on the phone itself does. Send them to a QC Ultra
+/// only through [`crate::protocol::play_pause`]. `Next` gets its
+/// RESULT when the next track starts, up to 1.5 s after PROCESSING.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum MediaKey {
     /// Toggle play / pause (Bose wire byte 0x01). The CLI exposes
-    /// this as `pause`; the actual effect is play↔pause.
+    /// this as `pause`; the actual effect is play↔pause on a
+    /// computer's player, and play on a phone behind a SoundLink Color
+    /// II or a QC Ultra.
     Pause = 0x01,
     /// Pause (Bose wire byte 0x02). On a SoundLink Color II (4.0.1) it
     /// paused a phone playing Spotify (2026-11-02 and 2026-11-25), but
     /// a computer's player saw nothing unless the speaker knew it was
-    /// playing. Untested on a QC Ultra; refuse it there like `Pause`.
+    /// playing. On a QC Ultra (1.6.7) it paused the phone and a
+    /// computer's player (2026-12-10).
     PauseOnly = 0x02,
     /// Skip to next track.
     Next = 0x03,

@@ -1059,7 +1059,7 @@ failed twice with "Host is down"; with the music paused it opened in
 
 ```text
 > 05 03 05 01 xx
-# xx: 01 play/pause toggle, 03 next, 04 previous
+# xx: 01 play/pause, 02 pause, 03 next, 04 previous
 < 05 03 07 00  05 03 06 00     # QC35 II, SoundLink Color II
 ```
 
@@ -1101,16 +1101,59 @@ and the laptop connected on channel 1:
 < 05 03 04 01 0c
 ```
 
-After the unanswered `01`, every key got ERROR `0c`, from new
-connections too, and the phone's own play, pause and skip stopped
-working, until the phone and headphones were disconnected and
-reconnected. The library refuses to send `01` to a QC Ultra from the
-CLI. The user noticed that media control on the phone also stopped
-once when the laptop connected, before any key was sent. A test on
-2026-10-29 did not reproduce that: with the laptop disconnected,
-cleanly connected, and connected without audio, the headphone button
-and the phone's controls kept working. Key `01` remains the only
-proven cause.
+On 2026-12-10 the keys were sent by the source's state, with the
+phone's Bluetooth HCI log on. On the QC Ultra `01` is play and `02` is
+pause: the headphones send them to the source as AVRCP PLAY and AVRCP
+PAUSE, and no key toggles. Verified on a QC Ultra, firmware 1.6.7, with
+a phone (YouTube Music) as the source:
+
+```text
+# playing
+> 05 03 05 01 02
+< 05 03 07 01 02  05 03 06 01 02   # the phone paused, within a second
+# paused
+> 05 03 05 01 01
+< 05 03 07 01 01  05 03 06 01 01   # the phone played
+# paused
+> 05 03 05 01 02
+< 05 03 07 01 02                   # PAUSE reached the phone; no RESULT
+> 05 03 05 01 03
+< 05 03 04 01 0c                   # every key, until the phone plays
+# playing
+> 05 03 05 01 01
+< 05 03 07 01 01                   # no PLAY reached the phone; no RESULT
+```
+
+The key that matches the source's state gets PROCESSING only, and every
+key after it gets ERROR `0c`. The phone's own controls kept working,
+and playing or pausing there released the lock, with no reconnection
+(twice after the unanswered pause, once after the unanswered play). In
+October the phone's controls seemed to stop too, until the phone
+reconnected. After the unanswered play, a `03` sent once the phone was
+paused from its app was accepted, and the pending
+`05 03 06 01 01` arrived when the next track started. `03` gets its
+RESULT about 1.5 s after PROCESSING, when the next track starts.
+
+With this computer as the source (Spotify, BlueZ 5.88 with
+`mpris-proxy`), the play state is `05 04 03 03 <state> ff ff`, the
+position unknown:
+
+```text
+# paused
+> 05 03 05 01 01
+< 05 03 07 01 01  05 03 06 01 01   # Spotify played: 05 04 03 03 01 ff ff
+# playing
+> 05 03 05 01 02
+< 05 03 07 01 02  05 03 06 01 02   # Spotify paused: 05 04 03 03 02 ff ff
+```
+
+`05 01` named the laptop as the active source while the phone was
+paused and nothing played, yet `01` reached the phone. So the library
+plays and pauses a QC Ultra by state (`play_pause`): it reads `05 02`
+and sends `02` when the play state is `01` (playing), `01` otherwise.
+The CLI's `pause` and the GUI's play/pause button use it there; the
+CLI refuses `pause-only`. The key is only as right as the state: once,
+in October, `05 02` said stopped while the phone played.
 
 QC45 (4.0.4, 2026-10-31), the source playing music:
 
@@ -1442,8 +1485,9 @@ and `01 07` gets no answer.
 Product `4066`, firmware 1.6.7, codename "Lonestarr", Qualcomm
 QCC384x. Channels 2 and 1, one client each. Longer payloads for
 firmware, battery, language and auto-off; no noise cancelling, audio
-modes instead. Volume scale 31, clamped. "Next" works; play/pause
-locks media control (see block 05). With multipoint off it accepts
+modes instead. Volume scale 31, clamped. "Next" works; `01` only
+plays and `02` only pauses, and the key that matches the source's
+state locks every media key (see block 05). With multipoint off it accepts
 one source at a time, so the laptop needs multipoint on to connect
 next to the phone. Refuses a new connection for about a second after
 the previous one. Sends notifications to a second client only after a

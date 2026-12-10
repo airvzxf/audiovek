@@ -14,6 +14,13 @@ the project uses [Semantic Versioning](https://semver.org/).
   `audiovek-gui` to the AUR, and starts the COPR build through its
   webhook and waits for it. The AUR recipes in the repository keep
   `sha256sums=('SKIP')`, so a release needs no checksum PR any more.
+* QC Ultra: play and pause. Its `01` key only plays, `02` only pauses,
+  and the one that matches the source's state locks every media key
+  until the source changes state, so `--send-media-key pause` now
+  reads the play state (`05 02`) first and sends pause when the source
+  plays, play otherwise; the GUI's play/pause button does the same.
+  `pause-only` stays refused there. Library: `play_pause`,
+  `BoseDevice::play_pause` and `Profile::play_pause_by_state`.
 
 ## [0.13.0][] - 2026-12-09
 

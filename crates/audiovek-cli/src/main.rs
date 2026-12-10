@@ -632,18 +632,33 @@ fn dispatch(cli: Cli) -> Result<()> {
         println!("Volume: {} (device scale max {})", volume.level, volume.max);
     } else if let Some(key) = cli.send_media_key.as_deref() {
         let parsed = parse_media_key(key)?;
+        // A QC Ultra: `01` only plays, `02` only pauses, and the one
+        // that matches the source's state locks every media key.
+        let mut by_state = false;
         if matches!(parsed, MediaKey::Pause | MediaKey::PauseOnly) {
             let (device_id, _) = device.device_id()?;
-            if profile::is_unsupported(device_id, Feature::PauseKey) {
+            by_state = profile::quirk(device_id, |p| p.play_pause_by_state);
+            if by_state && parsed == MediaKey::PauseOnly {
                 bail!(
-                    "pause is refused on this device: it never completes on a QC Ultra or a \
-                     QC45; on a QC Ultra it locks media control, the phone's included, until \
-                     the phone reconnects, and on a QC45 it reaches some sources and not others"
+                    "pause-only is refused on this device: sent while the source is already \
+                     paused, it locks every media key until the source plays again; `pause` \
+                     reads the source's state and sends play or pause"
+                );
+            }
+            if !by_state && profile::is_unsupported(device_id, Feature::PauseKey) {
+                bail!(
+                    "pause is refused on this device: on a QC45 it never completes and \
+                     reaches some sources and not others"
                 );
             }
         }
-        device.send_media_key(parsed)?;
-        println!("Sent media key: {:?}", parsed);
+        let sent = if by_state {
+            device.play_pause()?
+        } else {
+            device.send_media_key(parsed)?;
+            parsed
+        };
+        println!("Sent media key: {:?}", sent);
     } else if cli.active_device {
         let addr = device.active_device()?;
         println!("Active device: {}", format_address(&addr));

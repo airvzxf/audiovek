@@ -24,13 +24,13 @@ use std::time::Duration;
 use audiovek::protocol::{
     get_audio_mode, get_audio_mode_name, get_audio_modes, get_battery_level, get_device_id,
     get_device_info, get_device_status, get_firmware_version, get_paired_device, get_pairing,
-    get_self_voice, get_serial_number, get_shortcut, get_volume, set_audio_mode, set_auto_off,
-    set_device_shortcut, set_name, set_pairing, set_prompt_language, set_self_voice,
+    get_self_voice, get_serial_number, get_shortcut, get_volume, play_pause, set_audio_mode,
+    set_auto_off, set_device_shortcut, set_name, set_pairing, set_prompt_language, set_self_voice,
     set_voice_prompts, PairedDevice,
 };
 use audiovek::{
-    AutoOff, BdAddr, BoseError, DeviceStatus, NoiseCancelling, Pairing, PromptLanguage, SelfVoice,
-    ShortcutAction, Volume, VP_ENABLE_BIT,
+    AutoOff, BdAddr, BoseError, DeviceStatus, MediaKey, NoiseCancelling, Pairing, PromptLanguage,
+    SelfVoice, ShortcutAction, Volume, VP_ENABLE_BIT,
 };
 
 /// Helper: create a `UnixStream` pair and hand back (client, server)
@@ -689,6 +689,79 @@ fn qc_ultra_set_audio_mode() {
         },
     );
     assert!(result.is_ok(), "expected Ok, got {:?}", result);
+}
+
+/// The QC Ultra's `05 02` burst (firmware 1.6.7, 2026-12-10, the phone
+/// as the source), with the play state `05 04 03 03 <state> <pos:2>`
+/// given as `state`.
+fn qc_ultra_music_burst(state: &str) -> Vec<u8> {
+    hex(&format!(
+        "05 02 07 00 05 00 03 05 31 2e 31 2e 30 05 01 03 09 00 0f 01 00 62 01 8c 0c b7 \
+         05 03 03 01 1f 05 04 03 03 {state} \
+         05 05 03 02 1f 08 05 07 03 06 00 00 02 08 00 dc 05 0d 03 0a 00 dc 00 00 02 08 00 00 \
+         02 08 05 0f 03 01 00 05 10 03 01 00 05 11 03 62 00 06 00 00 00 00 00 00 00 00 fe 08 \
+         ae fc 7f fc 11 5c 00 00 00 00 00 00 00 00 00 00 00 00 7f ff ff ff 00 00 00 00 00 00 \
+         00 00 00 00 00 00 7f ff ff ff f3 15 b5 75 fb c7 92 d2 00 00 00 00 7f 46 dc 5c 00 00 \
+         00 00 00 00 00 00 00 00 00 00 7f ff ff ff 00 00 00 00 00 00 00 00 00 00 00 00 7f ff \
+         ff ff 05 02 06 00"
+    ))
+}
+
+#[test]
+fn qc_ultra_play_pause_pauses_a_playing_source() {
+    let key = with_mock_device(
+        |client| play_pause(client).unwrap(),
+        |server| {
+            expect_request(server, [0x05, 0x02, 0x05, 0x00]);
+            // Playing at 316 s.
+            server.write_all(&qc_ultra_music_burst("01 01 3c")).unwrap();
+            expect_request(server, [0x05, 0x03, 0x05, 0x01, 0x02]);
+            server
+                .write_all(&hex("05 03 07 01 02 05 03 06 01 02"))
+                .unwrap();
+        },
+    );
+    assert_eq!(key, MediaKey::PauseOnly);
+}
+
+#[test]
+fn qc_ultra_play_pause_plays_a_paused_source() {
+    let key = with_mock_device(
+        |client| play_pause(client).unwrap(),
+        |server| {
+            expect_request(server, [0x05, 0x02, 0x05, 0x00]);
+            // Paused at 307 s.
+            server.write_all(&qc_ultra_music_burst("02 01 33")).unwrap();
+            expect_request(server, [0x05, 0x03, 0x05, 0x01, 0x01]);
+            server
+                .write_all(&hex("05 03 07 01 01 05 03 06 01 01"))
+                .unwrap();
+        },
+    );
+    assert_eq!(key, MediaKey::Pause);
+}
+
+#[test]
+fn qc_ultra_play_pause_reports_the_lock() {
+    // After a key that matched the source's state, every key is
+    // answered with ERROR `0c` until the source changes state.
+    let result = with_mock_device(play_pause, |server| {
+        expect_request(server, [0x05, 0x02, 0x05, 0x00]);
+        server.write_all(&qc_ultra_music_burst("02 01 4b")).unwrap();
+        expect_request(server, [0x05, 0x03, 0x05, 0x01, 0x01]);
+        server.write_all(&hex("05 03 04 01 0c")).unwrap();
+    });
+    assert!(
+        matches!(
+            result,
+            Err(BoseError::DeviceError {
+                block: 0x05,
+                function: 0x03,
+                code: 0x0c
+            })
+        ),
+        "got {result:?}"
+    );
 }
 
 #[test]

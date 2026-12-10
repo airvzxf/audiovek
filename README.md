@@ -414,9 +414,12 @@ audiovek AA:BB:CC:DD:EE:FF --save-mode name=Focus,nc=7           # also immersiv
 audiovek AA:BB:CC:DD:EE:FF --delete-mode Focus
 ```
 
-Refused on purpose: `--send-media-key pause` (on firmware 1.6.7 it
-locks media control until the phone reconnects). See
-[`docs/protocol.md`](docs/protocol.md) for the captures.
+`--send-media-key pause` plays or pauses by the source's state: on
+firmware 1.6.7 the play key only plays, the pause key only pauses, and
+the one that matches the source's state locks every media key until
+the source changes state, so the CLI reads the play state first and
+sends the other one. Refused on purpose: `--send-media-key pause-only`.
+See [`docs/protocol.md`](docs/protocol.md) for the captures.
 
 ## NC 700 Headphones
 
