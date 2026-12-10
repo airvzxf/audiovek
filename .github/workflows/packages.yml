@@ -20,6 +20,13 @@ on:
         required: false
         type: boolean
         default: false
+    # Secrets of the `release` environment. The caller must pass them
+    # by name; a run by hand reads them without that.
+    secrets:
+      AUR_SSH_PRIVATE_KEY:
+        required: true
+      COPR_WEBHOOK_URL:
+        required: true
   workflow_dispatch:
     inputs:
       tag:
@@ -111,6 +118,10 @@ jobs:
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
         run: |
           set -euo pipefail
+          if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "::error::AUR_SSH_PRIVATE_KEY is empty; a caller must pass it"
+            exit 1
+          fi
           key=/home/builder/aur_key
           printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > "$key"
           chown builder: "$key"
@@ -169,6 +180,10 @@ jobs:
           COPR_WEBHOOK_URL: ${{ secrets.COPR_WEBHOOK_URL }}
         run: |
           set -euo pipefail
+          if [ -z "$COPR_WEBHOOK_URL" ]; then
+            echo "::error::COPR_WEBHOOK_URL is empty; a caller must pass it"
+            exit 1
+          fi
           # The webhook answers with the id of the build it started.
           id="$(curl -fsS -X POST "$COPR_WEBHOOK_URL" | tr -d '[:space:]')"
           [[ "$id" =~ ^[0-9]+$ ]] || { echo "::error::unexpected answer: $id"; exit 1; }
