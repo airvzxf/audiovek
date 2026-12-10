@@ -638,15 +638,26 @@ impl DeviceService for MockService {
         })
     }
 
-    fn send_media_key(&self, _key: audiovek::MediaKey) -> Result<()> {
+    fn send_media_key(&self, key: audiovek::MediaKey) -> Result<()> {
         self.answer()?;
+        let mut state = self.handle.write();
+        match key {
+            audiovek::MediaKey::Pause => state.playing = !state.playing,
+            audiovek::MediaKey::PauseOnly => state.playing = false,
+            audiovek::MediaKey::Next | audiovek::MediaKey::Previous => {}
+        }
         Ok(())
     }
 
     fn now_playing(&self) -> Result<Option<NowPlaying>> {
+        let playing = self.handle.read().playing;
         Ok(Some(NowPlaying {
             source: MusicSource::Device,
-            state: audiovek::PlayState::Playing,
+            state: if playing {
+                audiovek::PlayState::Playing
+            } else {
+                audiovek::PlayState::Paused
+            },
             position: Some(75),
             length: None,
             title: Some("Mediterráneo".to_owned()),
