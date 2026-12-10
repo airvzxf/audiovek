@@ -4,15 +4,6 @@ Open work only. Finished items are in `CHANGELOG.md` and the git
 history; the captures behind each protocol item are in
 [`docs/protocol.md`](docs/protocol.md).
 
-## Features
-
-- [ ] QC Ultra (firmware 1.6.7) on KDE Plasma, CachyOS: after it
-      connects to this computer, music usually does not play until
-      the headphones are disconnected and connected again; sometimes
-      it works the first time. With BlueZ 5.88 a test tone was heard
-      on 3 of 3 connections; whether BlueZ, PipeWire or the kernel
-      fixed it is unknown. Close this if it does not come back.
-
 ## Protocol questions (need hardware; batch them with the party-mode session)
 
 - [ ] QC Ultra media keys: play/pause (`01`) never completes and

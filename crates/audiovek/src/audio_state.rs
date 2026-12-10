@@ -12,8 +12,13 @@
 //! time, the two collide (`a2dp-sink profile connect failed: Device or
 //! resource busy`), and the device ends up connected with no working
 //! audio stream. Disconnecting and reconnecting from this computer
-//! fixes it (QC Ultra on CachyOS, 2026-10-29: 0 of 6 headphone-started
-//! connections played, 5 of 5 computer-started ones did).
+//! fixes it (QC Ultra on CachyOS with BlueZ 5.87, 2026-10-29: 0 of 6
+//! headphone-started connections played, 5 of 5 computer-started ones
+//! did). Since the upgrade to BlueZ 5.88, PipeWire 1.6.11 and
+//! WirePlumber 0.5.19 (any of them may be the fix), the collision
+//! still happens now and then, but the audio plays: QC Ultra, firmware
+//! 1.6.7, 2026-12-10, 6 of 6 headphone-started connections played (one
+//! of them after the collision), and 3 of 3 computer-started ones.
 //!
 //! In that failure BlueZ 5.87 still created a media transport, as a
 //! direct child of the device (`/org/bluez/hci0/dev_XX/fd0`) instead of
