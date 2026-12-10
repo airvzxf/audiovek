@@ -6,7 +6,7 @@
 //!     swapping between `OverviewPage` (the unified control center) and `MyBosePage` (laptop Bose manager).
 
 use adw::prelude::*;
-use gtk::{glib, Box as GtkBox, Orientation};
+use gtk::glib;
 
 use crate::app::model::{AppModel, AppMsg, Page};
 use crate::app::widgets::{build_header_bar, HeaderBarWidgets, MyBosePage, OverviewPage};
@@ -39,7 +39,7 @@ impl RenderHandle {
     }
 }
 
-/// Build the top-level widget, the page-content `GtkBox` (used
+/// Build the top-level widget, the page-content `GtkGrid` (used
 /// only as a reference for size hints), and a `RenderHandle`
 /// for swapping the active page in place.
 pub fn build_root(
@@ -47,7 +47,7 @@ pub fn build_root(
     model: &AppModel,
     sender: &flume::Sender<AppMsg>,
     model_holder: &std::rc::Rc<std::cell::RefCell<AppModel>>,
-) -> (gtk::Widget, GtkBox, RenderHandle) {
+) -> (gtk::Widget, gtk::Grid, RenderHandle) {
     let toolbar_view = adw::ToolbarView::new();
     toolbar_view.set_top_bar_style(adw::ToolbarStyle::Flat);
 
@@ -66,7 +66,9 @@ pub fn build_root(
     clamp.set_hexpand(true);
     clamp.set_vexpand(true);
 
-    let content_box = GtkBox::new(Orientation::Vertical, 0);
+    // One cell: a new page goes on top of the old one (see
+    // `build_render_handle`).
+    let content_box = gtk::Grid::new();
     content_box.set_margin_top(16);
     content_box.set_margin_bottom(28);
     content_box.set_margin_start(16);
@@ -74,7 +76,7 @@ pub fn build_root(
     content_box.set_hexpand(true);
     content_box.set_vexpand(true);
 
-    content_box.append(&render_active_page(model, sender));
+    content_box.attach(&render_active_page(model, sender), 0, 0, 1, 1);
     clamp.set_child(Some(&content_box));
     content_scroll.set_child(Some(&clamp));
 
@@ -98,7 +100,7 @@ pub fn build_root(
 fn build_render_handle(
     model_holder: &std::rc::Rc<std::cell::RefCell<AppModel>>,
     sender: &flume::Sender<AppMsg>,
-    content_box: &GtkBox,
+    content_box: &gtk::Grid,
     header_widgets: HeaderBarWidgets,
     toasts: adw::ToastOverlay,
 ) -> RenderHandle {
@@ -126,17 +128,43 @@ fn build_render_handle(
                 .map(|scroll| scroll.vadjustment());
             let scroll_value = vadjustment.as_ref().map(|adj| adj.value());
 
-            let mut child = content_box.first_child();
-            let mut cleared = 0;
+            // GTK sends a click to the widget it found under the
+            // pointer at the last pointer motion, and looks again
+            // only when that widget goes away. Removing the old page
+            // first made it look while the new page had no size yet:
+            // it found this grid, and a click on a button under a
+            // pointer that had not moved since did nothing. So the new
+            // page goes on top of the old one, in the same cell, and
+            // the old one goes once the new one has its size.
+            //
+            // A page still waiting to replace the old one (two
+            // rebuilds within a frame or two) goes now; the old one is
+            // hidden, and goes when the new page has its size.
+            let mut dropped = 0;
+            let mut child = content_box.first_child().and_then(|c| c.next_sibling());
             while let Some(c) = child {
+                child = c.next_sibling();
                 content_box.remove(&c);
-                cleared += 1;
-                child = content_box.first_child();
+                dropped += 1;
+            }
+            if let Some(shown) = content_box.first_child() {
+                shown.set_opacity(0.0);
             }
             let snapshot = model.borrow();
             let active_page = snapshot.current_page;
             let new_widget = render_active_page(&snapshot, &sender);
-            content_box.append(&new_widget);
+            content_box.attach(&new_widget, 0, 0, 1, 1);
+            new_widget.add_tick_callback(|page, _| {
+                if page.width() == 0 {
+                    return glib::ControlFlow::Continue;
+                }
+                if let Some(grid) = page.parent().and_downcast::<gtk::Grid>() {
+                    while let Some(old) = page.prev_sibling() {
+                        grid.remove(&old);
+                    }
+                }
+                glib::ControlFlow::Break
+            });
             if let (Some(adj), Some(value)) = (vadjustment, scroll_value) {
                 // The new page has no size until the next layout pass.
                 glib::idle_add_local_once(move || adj.set_value(value));
@@ -165,7 +193,7 @@ fn build_render_handle(
 
             tracing::info!(
                 target: "rebuild",
-                "rebuild fired: cleared {cleared} children, appended page {}",
+                "rebuild fired: appended page {}, dropped {dropped} pending",
                 active_page.title()
             );
 

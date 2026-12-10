@@ -182,6 +182,8 @@ pub struct MockState {
     pub party_mode: audiovek::PartyMode,
     /// Audio modes (simulated QC Ultra only).
     pub audio_modes: AudioModes,
+    /// The simulated source plays; the play/pause keys switch it.
+    pub playing: bool,
 }
 
 impl From<MockSeed> for MockState {
@@ -221,6 +223,7 @@ impl From<MockSeed> for MockState {
             device_bd_addr: seed.device_bd_addr,
             party_mode: audiovek::PartyMode::Off,
             audio_modes: demo_audio_modes(),
+            playing: true,
         }
     }
 }

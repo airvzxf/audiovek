@@ -22,6 +22,17 @@ the project uses [Semantic Versioning](https://semver.org/).
   `pause-only` stays refused there. Library: `play_pause`,
   `BoseDevice::play_pause` and `Profile::play_pause_by_state`.
 
+### Fixed
+
+* GUI: a click on a button under a pointer that had not moved since
+  the page was last redrawn did nothing, so pressing play right after
+  pause, or next twice, needed a mouse move in between. GTK sends a
+  click to the widget it found under the pointer at the last motion,
+  and the redraw removed the old page before the new one had a size.
+  The new page now goes on top of the old one, which is removed once
+  the new one is laid out. In the simulator, the play/pause keys now
+  switch the play state.
+
 ## [0.13.0][] - 2026-12-09
 
 ### Added
