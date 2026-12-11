@@ -6,6 +6,21 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Fixed
+
+* A connection fails at once when retrying cannot help, for example
+  with the Bluetooth adapter switched off (3 ms instead of 2 s). Only
+  a refused connection (`ECONNREFUSED`) or a busy channel (`EBUSY`)
+  moves on to the next channel and is retried. A device that does not
+  answer and a link set up or torn down at the same moment (`EALREADY`,
+  `ECONNRESET`, `ECONNABORTED`) are retried on the same channel. Verified on a QC35 II, firmware 4.8.1, and a QC
+  Ultra, firmware 1.6.7: with channel 2 of the QC Ultra held by
+  another connection from this computer, the CLI still connects on
+  channel 1.
+* When a connection from this computer holds the channel, the error
+  says `Device or resource busy` instead of the `Connection refused`
+  of the last channel tried.
+
 ## [0.15.1][] - 2026-12-11
 
 ### Added
