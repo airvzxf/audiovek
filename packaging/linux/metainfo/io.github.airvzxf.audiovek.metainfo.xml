@@ -71,6 +71,11 @@
     <binary>audiovek-gui</binary>
   </provides>
   <releases>
+    <release version="0.15.0" date="2026-12-11" urgency="medium">
+      <description>
+        <p>A headphone or speaker that is switched off or out of range now fails in about 17 seconds instead of 48, and the page says it is switched off or out of range. On the QC35 II and the SoundLink Color II, the command line pause now pauses music that plays.</p>
+      </description>
+    </release>
     <release version="0.14.0" date="2026-12-10" urgency="medium">
       <description>
         <p>On the QC Ultra Headphones, the play and pause button now pauses when music plays and plays otherwise. A button under a pointer that had not moved since the page was redrawn now answers the first click, so pressing play right after pause no longer needs a mouse move.</p>
