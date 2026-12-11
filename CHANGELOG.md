@@ -6,6 +6,18 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Added
+
+* `BoseError::Unreachable`: `connect()` failed with `EHOSTDOWN` or
+  `ETIMEDOUT`, or got no answer within the 5 s send timeout. FFI
+  return code `-14`. A `match` on `BoseError` needs an arm for it.
+
+### Changed
+
+* `Profile::play_pause_by_state` now means only that no key toggles,
+  and is set for the QC35 II and the SoundLink Color II too. The lock
+  of the QC Ultra is `Feature::PauseKey` being unsupported.
+
 ### Fixed
 
 * QC35 II and SoundLink Color II: `--send-media-key pause` now pauses
@@ -15,12 +27,18 @@ the project uses [Semantic Versioning](https://semver.org/).
   both, with a phone and with this computer (`mpris-proxy`) as the
   source. `pause-only` stays allowed on them; the GUI already picked
   the key by the state it shows and does not change.
-
-### Changed
-
-* `Profile::play_pause_by_state` now means only that no key toggles,
-  and is set for the QC35 II and the SoundLink Color II too. The lock
-  of the QC Ultra is `Feature::PauseKey` being unsupported.
+* A device that is switched off or out of range now fails in about
+  17 s instead of 48 s, with a clear message. The library no longer
+  tries channels 2 and 1 when channel 8 gets no answer, since the
+  device answers on no channel; it still makes three attempts, as a
+  SoundLink Color II streaming from a phone can leave one unanswered.
+  The CLI prints `the device did not answer: it is switched off or out
+  of range` instead of the OS error twice (`Host is down (os error
+  112): Host is down (os error 112)`), and prints any other error's
+  cause once. The GUI shows "Switched off or out of range." in the
+  user's language. Verified with a QC35 II switched off or out of
+  range (CLI 48.2 s before, 17.4 s after) and a QC Ultra switched off
+  (GUI 17.4 s).
 
 ## [0.14.0][] - 2026-12-10
 

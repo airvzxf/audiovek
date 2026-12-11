@@ -1229,6 +1229,16 @@ fn lose_device(model: &mut AppModel, address: Option<String>) {
     model.connection = ConnectionState::Lost(LostDevice::new(address));
 }
 
+/// What the device card says about a connection that failed: the
+/// library's message, or a translated one when the device did not
+/// answer.
+fn connect_error_text(e: &anyhow::Error) -> String {
+    match e.downcast_ref::<audiovek::BoseError>() {
+        Some(audiovek::BoseError::Unreachable { .. }) => t!("hero-failed-unreachable"),
+        _ => e.to_string(),
+    }
+}
+
 /// Whether BlueZ's view of a lost device says it is time to open the
 /// control connection again; the address to connect to if so.
 fn reconnect_lost(model: &mut AppModel) -> Option<String> {
@@ -1569,7 +1579,7 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                     lost.link_dropped = true;
                     ConnectionState::Lost(lost)
                 } else {
-                    ConnectionState::Error(e.to_string())
+                    ConnectionState::Error(connect_error_text(&e))
                 };
             }
         },
@@ -2138,6 +2148,18 @@ mod tests {
             Outcome::Snapshot(Err(anyhow::anyhow!("Host is down"))),
         );
         assert!(matches!(m.connection, ConnectionState::Error(_)));
+        // One that did not answer says so in the user's language.
+        apply(
+            &mut m,
+            AppMsg::Connect(LOST.to_owned()),
+            Outcome::Snapshot(Err(audiovek::BoseError::Unreachable {
+                address: LOST.to_owned(),
+            }
+            .into())),
+        );
+        assert!(
+            matches!(&m.connection, ConnectionState::Error(e) if *e == t!("hero-failed-unreachable"))
+        );
     }
 
     #[test]

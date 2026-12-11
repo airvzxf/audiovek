@@ -52,6 +52,7 @@ hero-lost-detail = Está apagado o fuera de alcance. La ventana se vuelve a cone
 device-busy = Esperando al dispositivo…
 command-failed = { $what }: no funcionó ({ $error })
 hero-failed = No se pudo conectar
+hero-failed-unreachable = Está apagado o fuera de alcance.
 hero-none = Ningún dispositivo conectado
 hero-pick = Elige un dispositivo para controlarlo
 hero-rename = Renombrar dispositivo

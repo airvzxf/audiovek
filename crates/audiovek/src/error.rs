@@ -38,6 +38,16 @@ pub enum BoseError {
         source: std::io::Error,
     },
 
+    /// The device did not answer the connection: it is switched off,
+    /// out of range, or too busy to answer in time. `connect()` failed
+    /// with `EHOSTDOWN` or `ETIMEDOUT`, or got no answer within the
+    /// send timeout (`EINPROGRESS`).
+    #[error("the device did not answer: it is switched off or out of range")]
+    Unreachable {
+        /// The address we tried to connect to.
+        address: String,
+    },
+
     /// `init_connection` handshake did not match the expected ACK.
     #[error("init_connection failed: device did not acknowledge the handshake")]
     InitFailed,
@@ -125,6 +135,7 @@ impl BoseError {
             BoseError::Closed => -11,
             BoseError::Io(_) => -12,
             BoseError::DeviceError { .. } => -13,
+            BoseError::Unreachable { .. } => -14,
         }
     }
 }

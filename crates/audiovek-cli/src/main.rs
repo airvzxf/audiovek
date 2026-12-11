@@ -470,10 +470,28 @@ fn main() -> ExitCode {
     match dispatch(cli) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("error: {:#}", e);
+            eprintln!("error: {}", error_chain(&e));
             ExitCode::from(1)
         }
     }
+}
+
+/// `error` and its causes joined by ": ", skipping a cause that the
+/// text before it already ends with: a library error shows its OS
+/// error and also returns it as its source.
+fn error_chain(error: &anyhow::Error) -> String {
+    let mut text = String::new();
+    for cause in error.chain() {
+        let cause = cause.to_string();
+        if text.ends_with(&cause) {
+            continue;
+        }
+        if !text.is_empty() {
+            text.push_str(": ");
+        }
+        text.push_str(&cause);
+    }
+    text
 }
 
 fn dispatch(cli: Cli) -> Result<()> {
@@ -1778,6 +1796,33 @@ fn describe_music(status: &audiovek::MusicStatus) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn errors_show_each_cause_once() {
+        use anyhow::Context;
+        let open = |e: audiovek::BoseError| {
+            let r: Result<(), _> = Err(e);
+            super::error_chain(
+                &r.context("failed to open Bose device at AA:BB:CC:DD:EE:FF")
+                    .unwrap_err(),
+            )
+        };
+        assert_eq!(
+            open(audiovek::BoseError::Unreachable {
+                address: "AA:BB:CC:DD:EE:FF".into()
+            }),
+            "failed to open Bose device at AA:BB:CC:DD:EE:FF: \
+             the device did not answer: it is switched off or out of range"
+        );
+        assert_eq!(
+            open(audiovek::BoseError::Connect {
+                address: "AA:BB:CC:DD:EE:FF".into(),
+                source: std::io::Error::other("Connection refused"),
+            }),
+            "failed to open Bose device at AA:BB:CC:DD:EE:FF: \
+             failed to connect to AA:BB:CC:DD:EE:FF: Connection refused"
+        );
+    }
+
     #[test]
     fn features_are_checked_in_three_states() {
         use audiovek::Feature;

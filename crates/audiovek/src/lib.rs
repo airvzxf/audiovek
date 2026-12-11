@@ -119,8 +119,10 @@ impl BoseDevice {
     /// # Errors
     ///
     /// Returns [`BoseError::InvalidAddress`] if `address` is not a
-    /// canonical "AA:BB:CC:DD:EE:FF" string, or any of the socket
-    /// / handshake errors on transport failure.
+    /// canonical "AA:BB:CC:DD:EE:FF" string,
+    /// [`BoseError::Unreachable`] if the device does not answer
+    /// (switched off or out of range), or any of the socket /
+    /// handshake errors on transport failure.
     pub fn open(address: &str) -> BoseResult<Self> {
         Ok(Self {
             conn: Connection::open(address)?,

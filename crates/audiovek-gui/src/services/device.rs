@@ -480,7 +480,10 @@ impl DeviceService for MockService {
         if !address.eq_ignore_ascii_case(transport::demo::DEVICE)
             || self.scenario == MockScenario::NoDevices
         {
-            bail!("connect {address}: Host is down (simulated)");
+            return Err(BoseError::Unreachable {
+                address: address.to_string(),
+            }
+            .into());
         }
         let mut state = self.handle.write();
         state.connected = true;

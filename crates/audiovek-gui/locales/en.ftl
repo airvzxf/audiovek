@@ -53,6 +53,7 @@ hero-lost-detail = Switched off or out of range. The window connects again once 
 device-busy = Waiting for the device…
 command-failed = { $what }: it did not work ({ $error })
 hero-failed = Could not connect
+hero-failed-unreachable = Switched off or out of range.
 hero-none = No device connected
 hero-pick = Pick a device to control it
 hero-rename = Rename device

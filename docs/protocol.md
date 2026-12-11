@@ -101,6 +101,14 @@ one client per channel; the phone's Bose app holds one of them,
 whichever it got first). It repeats that sequence up to 3 times, 1 s
 apart. The receive timeout is 1 s.
 
+A device that is switched off or out of range does not answer on any
+channel: `connect()` fails with `EHOSTDOWN` (the page timed out) or,
+when the 5 s send timeout ends first, `EINPROGRESS`. The library then
+skips channels 2 and 1 and reports `BoseError::Unreachable` after its
+3 attempts on channel 8: 17.4 s with a QC35 II switched off or out of
+range and with a QC Ultra switched off, against 48.2 s for the same
+QC35 II when every channel was tried (2026-12-11).
+
 Every connection starts with the handshake (C):
 
 ```text
