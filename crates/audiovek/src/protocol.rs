@@ -178,8 +178,9 @@ const SEND_MEDIA_KEY_SEND_PREFIX: [u8; 4] = [0x05, 0x03, 0x05, 0x01];
 /// source currently feeding the A2DP sink. Subsystem 0x05, opcode
 /// 0x01, command 0x01 (GET), length 0x00. The reply is
 /// `[0x05, 0x01, 0x03, 0x09]` and a 9-byte payload,
-/// `[0x00, 0x02, 0x01, addr_0..addr_5]` on the live capture: an
-/// unknown status triple, then the MSB-first BT address of the source.
+/// `[0x00, 0x02, 0x01, addr_0..addr_5]` on the live capture: two
+/// unknown bytes, `0x01` when an address follows, then the MSB-first
+/// BT address of the source. See [`get_active_source`].
 const GET_ACTIVE_DEVICE_SEND: [u8; 4] = [0x05, 0x01, 0x01, 0x00];
 
 /// Music status: block 0x05, function 0x02, START (0x05), length
@@ -197,9 +198,6 @@ const MUSIC_UNKNOWN_ERROR: u8 = 0x0c;
 const MAX_MUSIC_STATUS_PACKETS: usize = 64;
 /// How long the burst may take to end.
 const MUSIC_STATUS_TIMEOUT: Duration = Duration::from_secs(3);
-
-/// Payload length of the `get_active_device` reply.
-const ACTIVE_DEVICE_PAYLOAD_LEN: usize = 9;
 
 /// `get_device_bd_addr` — returns the speaker's *own* Bluetooth
 /// address. Subsystem 0x00, opcode 0x06, command 0x01 (GET),
@@ -731,23 +729,38 @@ pub fn play_pause<I: BoseIo>(io: &mut I) -> BoseResult<MediaKey> {
 }
 
 /// No C counterpart (see the packet-constant comment above). Returns the BT address of
-/// the device currently feeding audio to the speaker's A2DP sink.
-///
-/// The response is 13 bytes total: `[0x05, 0x01, 0x03, 0x09, 0x00,
-/// 0x02, 0x01, addr_0, addr_1, addr_2, addr_3, addr_4, addr_5]`.
-/// The first three payload bytes are an unknown status triple;
-/// the last six are the MSB-first BT address.
+/// the device's active source, or [`BoseError::AckMismatch`] when there
+/// is none. See
+/// [`get_active_source`], which tells the two apart.
 pub fn get_active_device<I: BoseIo>(io: &mut I) -> BoseResult<BdAddr> {
-    io.bose_send(&GET_ACTIVE_DEVICE_SEND)?;
+    get_active_source(io)?.ok_or(BoseError::AckMismatch)
+}
 
-    // Skip the 3-byte status triple. The Bose firmware emits these
-    // unconditionally; their meaning is unknown but they are stable
-    // across the observed SLC II captures (`0x00, 0x02, 0x01`).
+/// No C counterpart. The BT address of the device's active source, or
+/// `None` when it has none. The active source is the one that played
+/// last: it stays after the music stops.
+///
+/// The payload is two unknown bytes, `01` and the MSB-first address:
+/// `00 02 01 <addr>` on a SoundLink Color II and a QC35 II,
+/// `00 0f 01 <addr>` on a QC Ultra. With no active source the QC Ultra
+/// sends `00 0f 00` and no address; no other value of that byte has
+/// been seen.
+///
+/// Verified on a QC Ultra, firmware 1.6.7, on 2026-12-11: switched on
+/// and connected to this computer only, with nothing played yet,
+/// `> 05 01 01 00` returned `< 05 01 03 03 00 0f 00`. Once this
+/// computer played to it, `< 05 01 03 09 00 0f 01 d4 6d 6d 17 4d a4`,
+/// the computer's address, which stayed 20 s and 50 s after it stopped.
+/// Switched off and on again, connected to the phone and this
+/// computer, with nothing played yet, it returned `00 0f 00` again.
+pub fn get_active_source<I: BoseIo>(io: &mut I) -> BoseResult<Option<BdAddr>> {
+    io.bose_send(&GET_ACTIVE_DEVICE_SEND)?;
     let payload = read_response(io, GET_ACTIVE_DEVICE_SEND[0], GET_ACTIVE_DEVICE_SEND[1])?;
-    if payload.len() != ACTIVE_DEVICE_PAYLOAD_LEN {
-        return Err(BoseError::AckMismatch);
+    match payload.as_slice() {
+        [_, _, 0] => Ok(None),
+        [_, _, 1, address @ ..] => bd_addr(address).map(Some),
+        _ => Err(BoseError::AckMismatch),
     }
-    bd_addr(&payload[ACTIVE_DEVICE_PAYLOAD_LEN - BT_ADDR_LEN..])
 }
 
 /// No C counterpart. What the music source plays now, as the device

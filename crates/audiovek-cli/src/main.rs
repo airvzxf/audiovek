@@ -679,10 +679,12 @@ fn dispatch(cli: Cli) -> Result<()> {
             device.send_media_key(parsed)?;
             parsed
         };
-        println!("Sent media key: {:?}", sent);
+        println!("Sent media key: {}", media_key_name(sent, by_state));
     } else if cli.active_device {
-        let addr = device.active_device()?;
-        println!("Active device: {}", format_address(&addr));
+        match device.active_source()? {
+            Some(addr) => println!("Active device: {}", format_address(&addr)),
+            None => println!("Active device: none"),
+        }
     } else if cli.music_status {
         print!("{}", describe_music(&device.music_status()?));
     } else if cli.device_bd_addr {
@@ -1757,6 +1759,18 @@ fn parse_media_key(s: &str) -> Result<audiovek::MediaKey> {
         .ok_or_else(|| anyhow::anyhow!("invalid media key argument: {s}"))
 }
 
+/// What the media key sent does. `01` toggles, except where the CLI
+/// picks it by the source's state: there it only plays.
+fn media_key_name(key: MediaKey, by_state: bool) -> &'static str {
+    match key {
+        MediaKey::Pause if by_state => "play",
+        MediaKey::Pause => "play/pause",
+        MediaKey::PauseOnly => "pause",
+        MediaKey::Next => "next",
+        MediaKey::Previous => "previous",
+    }
+}
+
 fn party_mode_name(mode: PartyMode) -> &'static str {
     match mode {
         PartyMode::Off => "off",
@@ -1796,6 +1810,18 @@ fn describe_music(status: &audiovek::MusicStatus) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_media_key_sent_is_named_by_what_it_does() {
+        use audiovek::MediaKey;
+        let name = super::media_key_name;
+        assert_eq!(name(MediaKey::Pause, true), "play");
+        assert_eq!(name(MediaKey::PauseOnly, true), "pause");
+        assert_eq!(name(MediaKey::Pause, false), "play/pause");
+        assert_eq!(name(MediaKey::PauseOnly, false), "pause");
+        assert_eq!(name(MediaKey::Next, false), "next");
+        assert_eq!(name(MediaKey::Previous, false), "previous");
+    }
+
     #[test]
     fn errors_show_each_cause_once() {
         use anyhow::Context;

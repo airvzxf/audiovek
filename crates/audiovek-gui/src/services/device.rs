@@ -881,7 +881,7 @@ impl RealService {
             // Not every product answers these two (an ERROR packet,
             // or no source connected); the snapshot shows them as
             // unknown instead of failing.
-            let active_device = optional(dev.active_device())?;
+            let active_device = optional(dev.active_source())?.flatten();
             let device_bd_addr = optional(dev.device_bd_addr())?;
             let volume = optional(dev.volume())?;
             tracing::debug!(target: "device", "volume read: {volume:?}");

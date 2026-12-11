@@ -26,7 +26,8 @@
 //! sends exactly the same bytes in the same order.
 //!
 //! The media / volume / addressing commands (`set_volume`,
-//! `send_media_key`, `active_device`, `device_bd_addr`) have no C
+//! `send_media_key`, `active_device`, `active_source`,
+//! `device_bd_addr`) have no C
 //! counterpart. Their packets come from `docs/protocol.md` and from live
 //! captures against a Bose SoundLink Color II (firmware 4.0.1).
 //!
@@ -69,10 +70,10 @@ pub use crate::error::{BoseError, BoseResult};
 pub use crate::io::BoseIo;
 pub use crate::profile::{Feature, Profile, Support};
 pub use crate::protocol::{
-    enable_notifications, get_active_device, get_audio_mode, get_audio_mode_name,
-    get_audio_mode_slot, get_audio_modes, get_auto_answer_calls, get_auto_play_pause,
-    get_battery_level, get_battery_prompt, get_device_bd_addr, get_device_id, get_device_info,
-    get_device_status, get_equalizer, get_firmware_version, get_immersive_audio,
+    enable_notifications, get_active_device, get_active_source, get_audio_mode,
+    get_audio_mode_name, get_audio_mode_slot, get_audio_modes, get_auto_answer_calls,
+    get_auto_play_pause, get_battery_level, get_battery_prompt, get_device_bd_addr, get_device_id,
+    get_device_info, get_device_status, get_equalizer, get_firmware_version, get_immersive_audio,
     get_motion_auto_off, get_music_status, get_noise_cancelling_favorites,
     get_noise_cancelling_steps, get_paired_device, get_paired_devices, get_pairing, get_party_mode,
     get_remember_audio_mode, get_remember_noise_cancelling, get_self_voice, get_serial_number,
@@ -348,6 +349,13 @@ impl BoseDevice {
     /// [`BoseError::AckMismatch`] if no source is connected.
     pub fn active_device(&mut self) -> BoseResult<BdAddr> {
         get_active_device(&mut self.conn)
+    }
+
+    /// The BT address of the device's active source, the one that
+    /// played last, or `None` when it has none. See
+    /// [`get_active_source`].
+    pub fn active_source(&mut self) -> BoseResult<Option<BdAddr>> {
+        get_active_source(&mut self.conn)
     }
 
     /// Fetch the speaker's *own* Bluetooth address. Useful when more

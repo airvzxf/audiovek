@@ -1006,16 +1006,29 @@ These packets were first listed by the original author, who could not
 make media keys work; the replies were captured later on the devices
 named below. None of them exists in the C code.
 
-### `05 01` active source — `active_device()`
+### `05 01` active source — `active_source()`
 
 ```text
 > 05 01 01 00
 < 05 01 03 09 00 02 01 xx xx xx xx xx xx
-# xx…: the address of the source playing now
+# 01: an address follows; xx…: the source that played last
+< 05 01 03 03 00 0f 00             # QC Ultra: no active source
 ```
 
-The meaning of `00 02 01` is unknown; it was the same on every capture
-on the SoundLink Color II and the QC35 II; the QC Ultra sends `00 0f 01`.
+The meaning of `00 02` is unknown; it was the same on every capture on
+the SoundLink Color II and the QC35 II; the QC Ultra sends `00 0f`. The
+third byte is `01` when an address follows and `00` when none does; no
+other value has been seen. The source stays active after its music
+stops.
+
+Verified on a QC Ultra, firmware 1.6.7, on 2026-12-11. Switched on and
+connected to this computer only, with nothing played yet, it answered
+`00 0f 00`; once this computer played to it, `00 0f 01` and the
+computer's address, which stayed 20 s and 50 s after it stopped.
+Switched off and on again, connected to the phone and this computer,
+with nothing played yet, it answered `00 0f 00` again. The same day a
+QC35 II (4.8.1) connected to the phone, with nothing playing, named the
+phone.
 
 ### `05 02` music status — `music_status()`
 

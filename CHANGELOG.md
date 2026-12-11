@@ -6,6 +6,24 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Added
+
+* `get_active_source` and `BoseDevice::active_source`: the address of
+  the active source, the one that played last, or `None` when the
+  device has none. `get_active_device` still returns
+  `BoseError::AckMismatch` then.
+
+### Fixed
+
+* QC Ultra: `--active-device` failed with "device response did not
+  match expected ACK" when no source had played through the headphones
+  since they were switched on. The reply then carries no address
+  (`05 01 03 03 00 0f 00`), and the CLI prints `Active device: none`.
+  Verified on a QC Ultra, firmware 1.6.7.
+* `--send-media-key` names the key it sent by what it does: `play`,
+  `pause`, `play/pause`, `next` or `previous`. It printed `Pause` when
+  it sent play and `PauseOnly` when it sent pause.
+
 ## [0.15.0][] - 2026-12-11
 
 ### Added
