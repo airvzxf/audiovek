@@ -1026,8 +1026,9 @@ connected to this computer only, with nothing played yet, it answered
 `00 0f 00`; once this computer played to it, `00 0f 01` and the
 computer's address, which stayed 20 s and 50 s after it stopped.
 Switched off and on again, connected to the phone and this computer,
-with nothing played yet, it answered `00 0f 00` again. The same day a QC35 II (4.8.1) connected to the phone, with nothing
-playing, named the phone.
+with nothing played yet, it answered `00 0f 00` again. The same day a
+QC35 II (4.8.1) connected to the phone, with nothing playing, named the
+phone.
 
 ### `05 02` music status — `music_status()`
 
