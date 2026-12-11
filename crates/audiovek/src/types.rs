@@ -533,7 +533,7 @@ pub const MAX_SERIAL_SIZE: usize = 0x100;
 pub const BOSE_CHANNEL: u8 = 8;
 
 /// Channels tried, in order, when the connection on
-/// [`BOSE_CHANNEL`] is refused. The QC Ultra Headphones expose the
+/// [`BOSE_CHANNEL`] is refused or the channel is busy. The QC Ultra Headphones expose the
 /// same protocol on the serial-port channels 2 and 1, one client each;
 /// the phone's Bose app holds one of them, whichever it got first
 /// (observed on firmware 1.6.7, 2026-10-07).

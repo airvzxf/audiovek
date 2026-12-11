@@ -96,10 +96,12 @@ impl Connection {
     /// [`Connection`] on success.
     ///
     /// Tries [`BOSE_CHANNEL`] first (QC35 and older), then each of
-    /// [`BOSE_FALLBACK_CHANNELS`] if the connection itself is
-    /// refused. Handshake failures are not retried on another
-    /// channel, and neither is a device that does not answer
-    /// ([`BoseError::Unreachable`]): it answers on no channel.
+    /// [`BOSE_FALLBACK_CHANNELS`] while the connection is refused or
+    /// the channel is busy (`ECONNREFUSED`, `EBUSY`). Nothing else is
+    /// tried on another channel: not a handshake failure, not a device
+    /// that does not answer ([`BoseError::Unreachable`], it answers on
+    /// no channel), and not any other `connect()` error, such as
+    /// `EHOSTUNREACH` from a Bluetooth adapter that is switched off.
     pub fn open(address: &str) -> BoseResult<Self> {
         with_connect_retries(CONNECT_RETRY_DELAY, || {
             with_channel_fallback(|channel| Self::connect_channel(address, channel))
@@ -288,28 +290,79 @@ fn connect_error(address: &str, source: std::io::Error) -> BoseError {
     }
 }
 
+/// The `errno` of a failed `connect()`, if `error` is one.
+fn connect_errno(error: &BoseError) -> Option<i32> {
+    match error {
+        BoseError::Connect { source, .. } => source.raw_os_error(),
+        _ => None,
+    }
+}
+
+/// True when `connect()` was refused or found the channel busy: the
+/// two failures that another channel can fix.
+///
+/// * `ECONNREFUSED`: the device does not serve the channel, or
+///   another device holds it (the phone's Bose app on a QC Ultra).
+/// * `EBUSY`: another connection from this computer holds the channel,
+///   or it closed a moment ago. The kernel reports `EBUSY` for 0.16 s
+///   after a close on a QC35 II and 0.26 s on a QC Ultra (2026-12-11).
+fn is_refused_or_busy(error: &BoseError) -> bool {
+    matches!(connect_errno(error), Some(libc::ECONNREFUSED | libc::EBUSY))
+}
+
+/// True when a later attempt can fix `error`: a refused or busy
+/// channel, a device that did not answer, or a Bluetooth link that was
+/// being set up or torn down at the same moment. The kernel reports
+/// that last case as `EALREADY` (the link already exists), `ECONNRESET`
+/// (the device ended the link) or `ECONNABORTED` (this computer ended
+/// it); a QC35 II answered `EALREADY` to 11 of 96 connections opened
+/// 0.4 s after a close (2026-12-11).
+fn is_worth_retrying(error: &BoseError) -> bool {
+    is_refused_or_busy(error)
+        || matches!(error, BoseError::Unreachable { .. })
+        || matches!(
+            connect_errno(error),
+            Some(libc::EALREADY | libc::ECONNRESET | libc::ECONNABORTED)
+        )
+}
+
 /// Run `connect` on [`BOSE_CHANNEL`], then on each of
-/// [`BOSE_FALLBACK_CHANNELS`] while the connection is refused.
+/// [`BOSE_FALLBACK_CHANNELS`] while the connection is refused or the
+/// channel is busy. When every channel fails that way, the error of
+/// the first busy channel is returned: it says that a connection from
+/// this computer holds a channel, which a refusal on the next channel
+/// would hide.
 fn with_channel_fallback<F>(mut connect: F) -> BoseResult<Connection>
 where
     F: FnMut(u8) -> BoseResult<Connection>,
 {
+    let mut busy = None;
     let mut result = connect(BOSE_CHANNEL);
     for &channel in &BOSE_FALLBACK_CHANNELS {
         match result {
-            Err(BoseError::Connect { .. }) => result = connect(channel),
+            Err(error) if is_refused_or_busy(&error) => {
+                if busy.is_none() && connect_errno(&error) == Some(libc::EBUSY) {
+                    busy = Some(error);
+                }
+                result = connect(channel);
+            }
             _ => break,
         }
     }
-    result
+    match (result, busy) {
+        (Err(error), Some(busy)) if is_refused_or_busy(&error) => Err(busy),
+        (result, _) => result,
+    }
 }
 
-/// Run `connect` until it succeeds or fails with something other
-/// than a refused or unanswered connection, at most
+/// Run `connect` until it succeeds or fails with something a later
+/// attempt cannot fix ([`is_worth_retrying`]), at most
 /// [`CONNECT_ATTEMPTS`] times, `delay` apart. The QC Ultra refuses a
-/// new connection for about a second after the previous one closed,
-/// and a SoundLink Color II streaming from a phone can leave one
-/// attempt unanswered and accept the next.
+/// new connection for about a second after the previous one closed, a
+/// channel stays busy for a moment after a close, and a SoundLink Color
+/// II streaming from a phone can leave one attempt unanswered and
+/// accept the next. Any other failure is returned at once, such as
+/// `EHOSTUNREACH` from a Bluetooth adapter that is switched off.
 fn with_connect_retries<F>(delay: Duration, mut connect: F) -> BoseResult<Connection>
 where
     F: FnMut() -> BoseResult<Connection>,
@@ -317,9 +370,7 @@ where
     let mut attempt = 1;
     loop {
         match connect() {
-            Err(BoseError::Connect { .. } | BoseError::Unreachable { .. })
-                if attempt < CONNECT_ATTEMPTS =>
-            {
+            Err(error) if attempt < CONNECT_ATTEMPTS && is_worth_retrying(&error) => {
                 attempt += 1;
                 std::thread::sleep(delay);
             }
@@ -440,14 +491,93 @@ mod tests {
     }
 
     #[test]
-    fn a_refused_connection_falls_back_to_the_other_channels() {
+    fn a_refused_or_busy_channel_falls_back_to_the_other_channels() {
         assert_eq!(channels_tried(libc::ECONNREFUSED), [8, 2, 1]);
+        assert_eq!(channels_tried(libc::EBUSY), [8, 2, 1]);
     }
 
     #[test]
     fn a_device_that_does_not_answer_is_not_tried_on_other_channels() {
         assert_eq!(channels_tried(libc::EHOSTDOWN), [8]);
         assert_eq!(channels_tried(libc::EINPROGRESS), [8]);
+    }
+
+    #[test]
+    fn other_connect_failures_are_not_tried_on_other_channels() {
+        for code in [
+            libc::EHOSTUNREACH,
+            libc::EACCES,
+            libc::EALREADY,
+            libc::ECONNRESET,
+            libc::ECONNABORTED,
+        ] {
+            assert_eq!(channels_tried(code), [8], "os error {code}");
+        }
+    }
+
+    /// A connection that is never used: the fallback and retry helpers
+    /// only pass it on.
+    fn connection() -> Connection {
+        let (socket, _) = std::os::unix::net::UnixStream::pair().unwrap();
+        Connection {
+            fd: OwnedFd::from(socket),
+            addr: BdAddr::ANY,
+        }
+    }
+
+    #[test]
+    fn the_next_channel_is_used_when_it_connects() {
+        let mut tried = Vec::new();
+        let result = with_channel_fallback(|channel| {
+            tried.push(channel);
+            match channel {
+                8 => Err(os_error(libc::ECONNREFUSED)),
+                // QC Ultra while another program holds channel 2.
+                2 => Err(os_error(libc::EBUSY)),
+                _ => Ok(connection()),
+            }
+        });
+        assert!(result.is_ok());
+        assert_eq!(tried, [8, 2, 1]);
+    }
+
+    /// The error `with_channel_fallback` returns when the channels 8, 2
+    /// and 1 fail with `errors`, in that order.
+    fn fallback_error(errors: [fn() -> BoseError; 3]) -> BoseError {
+        let mut errors = errors.into_iter();
+        with_channel_fallback(|_| Err(errors.next().unwrap()())).unwrap_err()
+    }
+
+    /// The `errno` of [`fallback_error`] for `connect()` errors `codes`.
+    fn fallback_errno(codes: [i32; 3]) -> Option<i32> {
+        let mut codes = codes.into_iter();
+        let result = with_channel_fallback(|_| Err(os_error(codes.next().unwrap())));
+        connect_errno(&result.unwrap_err())
+    }
+
+    #[test]
+    fn a_busy_channel_is_reported_over_the_refusals_after_it() {
+        let (refused, busy) = (libc::ECONNREFUSED, libc::EBUSY);
+        // QC35 II while another program holds channel 8.
+        assert_eq!(fallback_errno([busy, refused, refused]), Some(busy));
+        // QC Ultra while another program holds channel 2 and the
+        // phone's Bose app holds channel 1.
+        assert_eq!(fallback_errno([refused, busy, refused]), Some(busy));
+        assert_eq!(fallback_errno([refused, refused, busy]), Some(busy));
+        assert_eq!(fallback_errno([refused, refused, refused]), Some(refused));
+        // A failure that stops the fallback is reported as it is.
+        assert_eq!(
+            fallback_errno([busy, libc::EHOSTUNREACH, refused]),
+            Some(libc::EHOSTUNREACH)
+        );
+        assert!(matches!(
+            fallback_error([
+                || os_error(libc::EBUSY),
+                || os_error(libc::EHOSTDOWN),
+                || os_error(libc::ECONNREFUSED)
+            ]),
+            BoseError::Unreachable { .. }
+        ));
     }
 
     /// How many times `with_connect_retries` runs `connect` when every
@@ -462,9 +592,55 @@ mod tests {
     }
 
     #[test]
-    fn refused_and_unanswered_connections_are_retried() {
-        assert_eq!(attempts(|| os_error(libc::ECONNREFUSED)), CONNECT_ATTEMPTS);
-        assert_eq!(attempts(|| os_error(libc::EHOSTDOWN)), CONNECT_ATTEMPTS);
+    fn refused_busy_unanswered_and_interrupted_connections_are_retried() {
+        for code in [
+            libc::ECONNREFUSED,
+            libc::EBUSY,
+            libc::EHOSTDOWN,
+            libc::EALREADY,
+            libc::ECONNRESET,
+            libc::ECONNABORTED,
+        ] {
+            assert_eq!(
+                attempts(|| os_error(code)),
+                CONNECT_ATTEMPTS,
+                "os error {code}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_connect_failures_are_not_retried() {
+        for code in [libc::EHOSTUNREACH, libc::EACCES, libc::EBADE] {
+            assert_eq!(attempts(|| os_error(code)), 1, "os error {code}");
+        }
+        // An error without an `errno`.
+        let other = || BoseError::Connect {
+            address: "AA:BB:CC:DD:EE:FF".to_string(),
+            source: std::io::Error::other("no errno"),
+        };
+        assert_eq!(attempts(other), 1);
+    }
+
+    #[test]
+    fn every_retry_runs_the_whole_channel_fallback_again() {
+        let mut tried = Vec::new();
+        let result = with_connect_retries(Duration::ZERO, || {
+            with_channel_fallback(|channel| {
+                tried.push(channel);
+                match (tried.len(), channel) {
+                    // First attempt: refused on 8 and 2, then the link
+                    // is still being torn down on 1.
+                    (1..=2, _) => Err(os_error(libc::ECONNREFUSED)),
+                    (3, _) => Err(os_error(libc::EALREADY)),
+                    // Second attempt: refused on 8, connects on 2.
+                    (_, 8) => Err(os_error(libc::ECONNREFUSED)),
+                    _ => Ok(connection()),
+                }
+            })
+        });
+        assert!(result.is_ok());
+        assert_eq!(tried, [8, 2, 1, 8, 2]);
     }
 
     #[test]

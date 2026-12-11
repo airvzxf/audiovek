@@ -109,6 +109,32 @@ skips channels 2 and 1 and reports `BoseError::Unreachable` after its
 range and with a QC Ultra switched off, against 48.2 s for the same
 QC35 II when every channel was tried (2026-12-11).
 
+Only two `connect()` errors move on to the next channel and are
+retried. A device that does not answer and a Bluetooth link set up or
+torn down at the same moment are retried on the same channel. Any other
+error fails at once. Verified on a QC35 II, firmware 4.8.1, and a QC
+Ultra, firmware 1.6.7, on 2026-12-11:
+
+* `ECONNREFUSED`: the device does not serve the channel (2 and 1 on
+  the QC35 II, 8 on the QC Ultra), or another device holds it. The
+  phone's Bose app held channel 1 of the QC Ultra, which connected once
+  the app was stopped. Next channel, then retried.
+* `EBUSY`: another connection from this computer holds the channel, or
+  it closed a moment ago (for 0.16 s on the QC35 II, 0.26 s on the QC
+  Ultra). Next channel, then retried.
+* `EALREADY`: the QC35 II answered it to 11 of 96 connections opened
+  0.4 s after a close. The kernel reports a link being set up or torn
+  down as `EALREADY`, `ECONNRESET` or `ECONNABORTED` (HCI status `0x0b`,
+  `0x13` to `0x15`, `0x16`); only `EALREADY` was seen. Retried on the
+  same channel.
+* `EHOSTUNREACH`: this computer's Bluetooth adapter is switched off.
+  Fails at once: the CLI gives up in 3 ms, against 2.0 s and nine
+  attempts before.
+
+When every channel fails, the library reports the first `EBUSY`
+rather than the refusals after it, because it tells that a connection
+from this computer (the GUI, for example) holds a channel.
+
 Every connection starts with the handshake (C):
 
 ```text
