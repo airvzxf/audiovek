@@ -17,7 +17,8 @@ use std::thread;
 use std::time::Duration;
 
 use audiovek::protocol::{
-    get_active_device, get_battery_level, get_device_bd_addr, send_media_key, set_volume,
+    get_active_device, get_active_source, get_battery_level, get_device_bd_addr, send_media_key,
+    set_volume,
 };
 use audiovek::{BdAddr, BoseError, MediaKey};
 
@@ -191,6 +192,84 @@ fn an_active_device_payload_that_is_not_nine_bytes_is_rejected() {
         matches!(result, Err(BoseError::AckMismatch)),
         "got {result:?}"
     );
+}
+
+#[test]
+fn a_qc_ultra_nothing_has_played_through_has_no_active_source() {
+    // Capture, QC Ultra firmware 1.6.7, switched on and connected to
+    // this computer only, before anything played.
+    let (source, device, battery) = run_against_device(
+        |d| {
+            for _ in 0..2 {
+                expect_request(d, ACTIVE_DEVICE_REQUEST);
+                answer(d, &[0x05, 0x01, 0x03, 0x03, 0x00, 0x0f, 0x00]);
+            }
+            expect_request(d, BATTERY_REQUEST);
+            answer(d, &BATTERY_REPLY_80);
+        },
+        |c| {
+            (
+                get_active_source(c),
+                get_active_device(c),
+                get_battery_level(c),
+            )
+        },
+    );
+    assert_eq!(source.expect("get_active_source"), None);
+    assert!(
+        matches!(device, Err(BoseError::AckMismatch)),
+        "got {device:?}"
+    );
+    assert_eq!(battery.expect("battery after the reply"), 80);
+}
+
+#[test]
+fn a_qc_ultra_names_the_source_that_played_through_it() {
+    // Capture, QC Ultra firmware 1.6.7, after this computer played.
+    let result = run_against_device(
+        |d| {
+            expect_request(d, ACTIVE_DEVICE_REQUEST);
+            answer(
+                d,
+                &[
+                    0x05, 0x01, 0x03, 0x09, 0x00, 0x0f, 0x01, 0xd4, 0x6d, 0x6d, 0x17, 0x4d, 0xa4,
+                ],
+            );
+        },
+        get_active_source::<UnixStream>,
+    );
+    assert_eq!(
+        result.expect("get_active_source"),
+        Some(BdAddr {
+            b: [0xd4, 0x6d, 0x6d, 0x17, 0x4d, 0xa4]
+        })
+    );
+}
+
+#[test]
+fn an_active_source_payload_of_the_wrong_shape_is_rejected() {
+    for payload in [
+        &[0x00, 0x0f, 0x01][..],
+        &[0x00, 0x0f, 0x00, 0xd4, 0x6d, 0x6d, 0x17, 0x4d, 0xa4],
+        &[0x00, 0x0f, 0x02, 0xd4, 0x6d, 0x6d, 0x17, 0x4d, 0xa4],
+        &[0x00, 0x0f, 0x01, 0xd4, 0x6d, 0x6d, 0x17, 0x4d],
+        &[0x00, 0x0f, 0x01, 0xd4, 0x6d, 0x6d, 0x17, 0x4d, 0xa4, 0x00],
+        &[0x00, 0x0f],
+    ] {
+        let mut reply = vec![0x05, 0x01, 0x03, payload.len() as u8];
+        reply.extend_from_slice(payload);
+        let result = run_against_device(
+            move |d| {
+                expect_request(d, ACTIVE_DEVICE_REQUEST);
+                answer(d, &reply);
+            },
+            get_active_source::<UnixStream>,
+        );
+        assert!(
+            matches!(result, Err(BoseError::AckMismatch)),
+            "{payload:02x?}: got {result:?}"
+        );
+    }
 }
 
 #[test]
