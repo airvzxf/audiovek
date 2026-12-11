@@ -332,6 +332,10 @@ impl SelfVoice {
 /// (2026-11-25). `0x02` ([`MediaKey::PauseOnly`]) is the pause there.
 ///
 /// Works on the SoundLink Color II (4.0.1) and the QC35 II (4.8.1).
+/// The QC35 II, too, only plays a phone with `0x01` and pauses it with
+/// `0x02`; `0x02` sent while the phone was paused locked nothing, and
+/// `0x01` played it afterwards (2026-12-10). On both, play and pause by
+/// the source's state go through [`crate::protocol::play_pause`].
 ///
 /// On the QC Ultra (1.6.7, 2026-12-10) `0x01` is play and `0x02` is
 /// pause: the headphones pass them to the source as AVRCP PLAY and
@@ -350,13 +354,15 @@ pub enum MediaKey {
     /// Toggle play / pause (Bose wire byte 0x01). The CLI exposes
     /// this as `pause`; the actual effect is play↔pause on a
     /// computer's player, and play on a phone behind a SoundLink Color
-    /// II or a QC Ultra.
+    /// II, a QC35 II or a QC Ultra.
     Pause = 0x01,
     /// Pause (Bose wire byte 0x02). On a SoundLink Color II (4.0.1) it
     /// paused a phone playing Spotify (2026-11-02 and 2026-11-25), but
     /// a computer's player saw nothing unless the speaker knew it was
-    /// playing. On a QC Ultra (1.6.7) it paused the phone and a
-    /// computer's player (2026-12-10).
+    /// playing; with `mpris-proxy` running it knew, and `0x02` paused
+    /// Spotify (2026-12-11). On a QC Ultra (1.6.7) it paused the phone
+    /// and a computer's player (2026-12-10), and on a QC35 II (4.8.1)
+    /// both too (2026-12-11).
     PauseOnly = 0x02,
     /// Skip to next track.
     Next = 0x03,

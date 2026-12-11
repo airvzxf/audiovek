@@ -1232,13 +1232,14 @@ impl DeviceService for RealService {
                 audiovek::MediaKey::Pause | audiovek::MediaKey::PauseOnly
             ) {
                 let (device_id, _) = dev.device_id()?;
-                // A QC Ultra: `01` only plays, `02` only pauses, and the
-                // one that matches the source's state locks every key.
-                // Its state is read here, not taken from the screen.
-                if audiovek::profile::quirk(device_id, |p| p.play_pause_by_state) {
-                    return dev.play_pause().map(|_| ());
-                }
+                // The button already sends play or pause by the state on
+                // the screen. Only where the keys themselves are refused
+                // is the state read again: on a QC Ultra the key that
+                // matches the source's state locks every key.
                 if audiovek::profile::is_unsupported(device_id, Feature::PauseKey) {
+                    if audiovek::profile::quirk(device_id, |p| p.play_pause_by_state) {
+                        return dev.play_pause().map(|_| ());
+                    }
                     // Same guard as the CLI: on a QC45 the key never
                     // completes and reaches some sources and not others.
                     return Err(BoseError::InvalidArgument(

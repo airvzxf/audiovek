@@ -697,16 +697,25 @@ pub fn send_media_key<I: BoseIo>(io: &mut I, key: MediaKey) -> BoseResult<()> {
 /// the source plays and [`MediaKey::Pause`] (play) otherwise. Returns
 /// the key sent.
 ///
-/// The way to play and pause a QC Ultra Headphones (see
-/// [`crate::Profile::play_pause_by_state`]), where `01` only plays,
-/// `02` only pauses, and the one that matches the source's state locks
-/// every media key. Verified on a QC Ultra, firmware 1.6.7, with a
+/// The way to play and pause the devices where `01` only plays and
+/// `02` only pauses (see [`crate::Profile::play_pause_by_state`]). On a
+/// QC Ultra the one that matches the source's state also locks every
+/// media key. Verified on a QC Ultra, firmware 1.6.7, with a
 /// phone (YouTube Music) and this computer (Spotify through
 /// `mpris-proxy`) as the source: with the source playing, `05 02`
 /// reported `05 04 03 03 01 ..` and `> 05 03 05 01 02` returned
 /// `< 05 03 07 01 02  05 03 06 01 02`; with it paused, `05 04 03 03
 /// 02 ..` and `> 05 03 05 01 01` returned
 /// `< 05 03 07 01 01  05 03 06 01 01`.
+///
+/// Verified on a QC35 II, firmware 4.8.1, on 2026-12-11, with a phone
+/// (YouTube Music) as the source: with it playing, `05 02` reported
+/// `05 04 03 03 01 ff ff` and `> 05 03 05 01 02` returned
+/// `< 05 03 07 00  05 03 06 00  05 04 03 03 02 ff ff`; with it paused,
+/// `05 04 03 03 02 ff ff` and `> 05 03 05 01 01` returned
+/// `< 05 03 07 00  05 03 06 00  05 04 03 03 01 ff ff`. The same day,
+/// the QC35 II and a SoundLink Color II (4.0.1) each paused and played
+/// the phone and this computer (Spotify through `mpris-proxy`) this way.
 ///
 /// The key is only as right as the state the device reports. A state
 /// that lags behind the source (seen once, in October 2026: stopped

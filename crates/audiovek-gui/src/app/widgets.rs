@@ -794,8 +794,8 @@ fn media_row(
         t!("media-previous"),
         MediaKey::Previous,
     ));
-    // A SoundLink Color II treats the play/pause key only as "play";
-    // pause has its own key.
+    // A SoundLink Color II, a QC35 II and a QC Ultra treat the
+    // play/pause key only as "play"; pause has its own key.
     let play_pause = if playing {
         button(
             "media-playback-pause-symbolic",

@@ -741,6 +741,52 @@ fn qc_ultra_play_pause_plays_a_paused_source() {
     assert_eq!(key, MediaKey::Pause);
 }
 
+/// The QC35 II's `05 02` burst (firmware 4.8.1, 2026-12-11, the phone
+/// as the source), with the play state `05 04 03 03 <state> ff ff`
+/// given as `state`: the position is unknown.
+fn qc35_ii_music_burst(state: &str) -> Vec<u8> {
+    hex(&format!(
+        "05 02 07 00 05 03 03 02 01 fe 05 04 03 03 {state} ff ff 05 05 03 02 19 0c \
+         05 06 07 00 05 06 03 14 00 65 76 65 72 79 74 68 69 6e 67 20 69 20 77 61 6e 74 65 64 \
+         05 06 03 0e 01 42 69 6c 6c 69 65 20 45 69 6c 69 73 68 \
+         05 06 03 14 02 65 76 65 72 79 74 68 69 6e 67 20 69 20 77 61 6e 74 65 64 \
+         05 06 06 00 05 02 06 00"
+    ))
+}
+
+#[test]
+fn qc35_ii_play_pause_pauses_a_playing_source() {
+    let key = with_mock_device(
+        |client| play_pause(client).unwrap(),
+        |server| {
+            expect_request(server, [0x05, 0x02, 0x05, 0x00]);
+            server.write_all(&qc35_ii_music_burst("01")).unwrap();
+            expect_request(server, [0x05, 0x03, 0x05, 0x01, 0x02]);
+            // The new play state follows the RESULT.
+            server
+                .write_all(&hex("05 03 07 00 05 03 06 00 05 04 03 03 02 ff ff"))
+                .unwrap();
+        },
+    );
+    assert_eq!(key, MediaKey::PauseOnly);
+}
+
+#[test]
+fn qc35_ii_play_pause_plays_a_paused_source() {
+    let key = with_mock_device(
+        |client| play_pause(client).unwrap(),
+        |server| {
+            expect_request(server, [0x05, 0x02, 0x05, 0x00]);
+            server.write_all(&qc35_ii_music_burst("02")).unwrap();
+            expect_request(server, [0x05, 0x03, 0x05, 0x01, 0x01]);
+            server
+                .write_all(&hex("05 03 07 00 05 03 06 00 05 04 03 03 01 ff ff"))
+                .unwrap();
+        },
+    );
+    assert_eq!(key, MediaKey::Pause);
+}
+
 #[test]
 fn qc_ultra_play_pause_reports_the_lock() {
     // After a key that matched the source's state, every key is

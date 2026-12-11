@@ -6,6 +6,22 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Fixed
+
+* QC35 II and SoundLink Color II: `--send-media-key pause` now pauses
+  music that plays. Their play key (`01`) only plays a phone, so the
+  CLI reads the play state (`05 02`) first and sends pause (`02`) when
+  the source plays, play otherwise, as on the QC Ultra. Verified on
+  both, with a phone and with this computer (`mpris-proxy`) as the
+  source. `pause-only` stays allowed on them; the GUI already picked
+  the key by the state it shows and does not change.
+
+### Changed
+
+* `Profile::play_pause_by_state` now means only that no key toggles,
+  and is set for the QC35 II and the SoundLink Color II too. The lock
+  of the QC Ultra is `Feature::PauseKey` being unsupported.
+
 ## [0.14.0][] - 2026-12-10
 
 ### Added

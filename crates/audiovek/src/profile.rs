@@ -191,11 +191,12 @@ pub struct Profile {
     pub avrcp_player: bool,
     /// A speaker, not headphones.
     pub speaker: bool,
-    /// The play/pause key (`01`) only plays and the pause key (`02`)
-    /// only pauses, and the one that matches the source's state locks
-    /// every media key until the source changes state: play and pause
-    /// go through [`crate::protocol::play_pause`], which reads the
-    /// state first.
+    /// With a phone as the source, the play/pause key (`01`) only plays
+    /// and the pause key (`02`) only pauses: there is no toggle, so a
+    /// play/pause goes through [`crate::protocol::play_pause`], which
+    /// reads the source's state first. Where [`Feature::PauseKey`] is
+    /// also unsupported (QC Ultra: the key that matches the state locks
+    /// every media key), play and pause go only through it.
     pub play_pause_by_state: bool,
 }
 
@@ -281,6 +282,7 @@ pub static PROFILES: &[Profile] = &[
             ShortcutAction::NoiseCancelling,
         ],
         voice_assistant_select: true,
+        play_pause_by_state: true,
         ..BASE
     },
     Profile {
@@ -320,6 +322,7 @@ pub static PROFILES: &[Profile] = &[
         // A QC Ultra sends its volume changes without a local player.
         avrcp_player: true,
         speaker: true,
+        play_pause_by_state: true,
         ..BASE
     },
     Profile {
@@ -507,10 +510,13 @@ mod tests {
     }
 
     #[test]
-    fn only_the_qc_ultra_plays_and_pauses_by_state() {
+    fn play_and_pause_go_by_state_where_a_capture_shows_no_toggle() {
         assert!(quirk(QC_ULTRA_HEADPHONES, |p| p.play_pause_by_state));
+        assert!(quirk(NOISE_CANCELLING_20, |p| p.play_pause_by_state));
+        assert!(quirk(SOUNDLINK_COLOR_II, |p| p.play_pause_by_state));
         assert!(!quirk(QC45_HEADPHONES, |p| p.play_pause_by_state));
-        assert!(!quirk(SOUNDLINK_COLOR_II, |p| p.play_pause_by_state));
+        assert!(!quirk(NOISE_CANCELLING_14, |p| p.play_pause_by_state));
+        assert!(!quirk(NC700_HEADPHONES, |p| p.play_pause_by_state));
         assert!(!quirk(0x0000, |p| p.play_pause_by_state));
     }
 
