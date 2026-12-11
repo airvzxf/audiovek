@@ -98,25 +98,19 @@ impl Connection {
     /// Tries [`BOSE_CHANNEL`] first (QC35 and older), then each of
     /// [`BOSE_FALLBACK_CHANNELS`] if the connection itself is
     /// refused. Handshake failures are not retried on another
-    /// channel.
+    /// channel, and neither is a device that does not answer
+    /// ([`BoseError::Unreachable`]): it answers on no channel.
     pub fn open(address: &str) -> BoseResult<Self> {
-        with_connect_retries(|| {
-            let mut result = Self::connect_channel(address, BOSE_CHANNEL);
-            for &channel in &BOSE_FALLBACK_CHANNELS {
-                match result {
-                    Err(BoseError::Connect { .. }) => {
-                        result = Self::connect_channel(address, channel)
-                    }
-                    _ => break,
-                }
-            }
-            result
+        with_connect_retries(CONNECT_RETRY_DELAY, || {
+            with_channel_fallback(|channel| Self::connect_channel(address, channel))
         })
     }
 
     /// Same as [`Connection::open`], on a fixed RFCOMM `channel`.
     pub fn open_channel(address: &str, channel: u8) -> BoseResult<Self> {
-        with_connect_retries(|| Self::connect_channel(address, channel))
+        with_connect_retries(CONNECT_RETRY_DELAY, || {
+            Self::connect_channel(address, channel)
+        })
     }
 
     fn connect_channel(address: &str, channel: u8) -> BoseResult<Self> {
@@ -159,10 +153,7 @@ impl Connection {
             )
         };
         if res < 0 {
-            return Err(BoseError::Connect {
-                address: address.to_string(),
-                source: std::io::Error::last_os_error(),
-            });
+            return Err(connect_error(address, std::io::Error::last_os_error()));
         }
 
         let mut conn = Connection { fd, addr };
@@ -279,20 +270,58 @@ impl Write for Connection {
     }
 }
 
+/// The error for a failed `connect()`: [`BoseError::Unreachable`]
+/// when the device did not answer at all, [`BoseError::Connect`]
+/// otherwise.
+fn connect_error(address: &str, source: std::io::Error) -> BoseError {
+    match source.raw_os_error() {
+        // EHOSTDOWN: the page timed out. ETIMEDOUT: the link timed
+        // out. EINPROGRESS: no answer within SEND_TIMEOUT, which
+        // SO_SNDTIMEO applies to a blocking connect too.
+        Some(libc::EHOSTDOWN | libc::ETIMEDOUT | libc::EINPROGRESS) => BoseError::Unreachable {
+            address: address.to_string(),
+        },
+        _ => BoseError::Connect {
+            address: address.to_string(),
+            source,
+        },
+    }
+}
+
+/// Run `connect` on [`BOSE_CHANNEL`], then on each of
+/// [`BOSE_FALLBACK_CHANNELS`] while the connection is refused.
+fn with_channel_fallback<F>(mut connect: F) -> BoseResult<Connection>
+where
+    F: FnMut(u8) -> BoseResult<Connection>,
+{
+    let mut result = connect(BOSE_CHANNEL);
+    for &channel in &BOSE_FALLBACK_CHANNELS {
+        match result {
+            Err(BoseError::Connect { .. }) => result = connect(channel),
+            _ => break,
+        }
+    }
+    result
+}
+
 /// Run `connect` until it succeeds or fails with something other
-/// than a refused connection, at most [`CONNECT_ATTEMPTS`] times.
-/// The QC Ultra refuses a new connection for about a second after
-/// the previous one closed.
-fn with_connect_retries<F>(mut connect: F) -> BoseResult<Connection>
+/// than a refused or unanswered connection, at most
+/// [`CONNECT_ATTEMPTS`] times, `delay` apart. The QC Ultra refuses a
+/// new connection for about a second after the previous one closed,
+/// and a SoundLink Color II streaming from a phone can leave one
+/// attempt unanswered and accept the next.
+fn with_connect_retries<F>(delay: Duration, mut connect: F) -> BoseResult<Connection>
 where
     F: FnMut() -> BoseResult<Connection>,
 {
     let mut attempt = 1;
     loop {
         match connect() {
-            Err(BoseError::Connect { .. }) if attempt < CONNECT_ATTEMPTS => {
+            Err(BoseError::Connect { .. } | BoseError::Unreachable { .. })
+                if attempt < CONNECT_ATTEMPTS =>
+            {
                 attempt += 1;
-                std::thread::sleep(CONNECT_RETRY_DELAY);
+                std::thread::sleep(delay);
             }
             result => return result,
         }
@@ -367,5 +396,79 @@ fn build_sockaddr_rc(addr: BdAddr, channel: u8) -> SockaddrRc {
         rc_family: AF_BLUETOOTH,
         rc_bdaddr: reversed,
         rc_channel: channel,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn os_error(code: i32) -> BoseError {
+        connect_error("AA:BB:CC:DD:EE:FF", std::io::Error::from_raw_os_error(code))
+    }
+
+    #[test]
+    fn a_device_that_does_not_answer_is_unreachable() {
+        for code in [libc::EHOSTDOWN, libc::ETIMEDOUT, libc::EINPROGRESS] {
+            assert!(
+                matches!(os_error(code), BoseError::Unreachable { .. }),
+                "os error {code}"
+            );
+        }
+    }
+
+    #[test]
+    fn other_connect_failures_keep_the_os_error() {
+        for code in [libc::ECONNREFUSED, libc::EHOSTUNREACH, libc::EBUSY] {
+            assert!(
+                matches!(os_error(code), BoseError::Connect { ref source, .. }
+                    if source.raw_os_error() == Some(code)),
+                "os error {code}"
+            );
+        }
+    }
+
+    /// The channels `with_channel_fallback` tries when every attempt
+    /// fails with `code`.
+    fn channels_tried(code: i32) -> Vec<u8> {
+        let mut tried = Vec::new();
+        let _ = with_channel_fallback(|channel| {
+            tried.push(channel);
+            Err(os_error(code))
+        });
+        tried
+    }
+
+    #[test]
+    fn a_refused_connection_falls_back_to_the_other_channels() {
+        assert_eq!(channels_tried(libc::ECONNREFUSED), [8, 2, 1]);
+    }
+
+    #[test]
+    fn a_device_that_does_not_answer_is_not_tried_on_other_channels() {
+        assert_eq!(channels_tried(libc::EHOSTDOWN), [8]);
+        assert_eq!(channels_tried(libc::EINPROGRESS), [8]);
+    }
+
+    /// How many times `with_connect_retries` runs `connect` when every
+    /// attempt fails with `error`.
+    fn attempts(error: impl Fn() -> BoseError) -> usize {
+        let mut attempts = 0;
+        let _ = with_connect_retries(Duration::ZERO, || {
+            attempts += 1;
+            Err(error())
+        });
+        attempts
+    }
+
+    #[test]
+    fn refused_and_unanswered_connections_are_retried() {
+        assert_eq!(attempts(|| os_error(libc::ECONNREFUSED)), CONNECT_ATTEMPTS);
+        assert_eq!(attempts(|| os_error(libc::EHOSTDOWN)), CONNECT_ATTEMPTS);
+    }
+
+    #[test]
+    fn a_failed_handshake_is_not_retried() {
+        assert_eq!(attempts(|| BoseError::InitFailed), 1);
     }
 }
