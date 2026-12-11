@@ -1050,6 +1050,14 @@ right after the window connected, it reported `00` (stopped) while the
 phone played, with the position moving; it reported `01` after the
 phone's next play.
 
+QC35 II, firmware 4.8.1, on 2026-12-11, phone (YouTube Music)
+playing: `05 03 03 02 01 fe` as on the SoundLink Color II, the play
+state `05 04 03 03 01 ff ff` (`02 ff ff` paused; the position is
+unknown), the volume `05 05 03 02 19 0c` (12 of 25), then the title,
+artist and album. With this computer as the source (Spotify, with
+`mpris-proxy` running) it reported playing, with the title, artist and
+album.
+
 While the SoundLink Color II streams from the phone it answers new
 connections slowly: the control connection took 20.9 s once and then
 failed twice with "Host is down"; with the music paused it opened in
@@ -1088,6 +1096,28 @@ resumed it. On this speaker `01` is "play", not a toggle; the library
 exposes `02` as `MediaKey::PauseOnly`. With this computer as the source
 and no AVRCP media player registered, `01` paused Spotify through the
 desktop's media-key handling and `02` did nothing.
+
+The QC35 II (4.8.1) behaves the same with a phone: on 2026-12-10, with
+YouTube Music playing, `01` did nothing and `02` paused it; `02` sent
+again while it was paused locked nothing, and `01` played it
+afterwards. Verified on a QC35 II, firmware 4.8.1, on 2026-12-11, with
+the phone (YouTube Music) as the source:
+
+```text
+# playing: 05 02 reports 05 04 03 03 01 ff ff
+> 05 03 05 01 02
+< 05 03 07 00  05 03 06 00  05 04 03 03 02 ff ff   # the phone paused
+# paused: 05 02 reports 05 04 03 03 02 ff ff
+> 05 03 05 01 01
+< 05 03 07 00  05 03 06 00  05 04 03 03 01 ff ff   # the phone played
+< 05 06 07 00  05 06 03 .. 00 <title>  ...  05 06 06 00
+```
+
+With this computer as the source (Spotify, `mpris-proxy` running),
+both the QC35 II and the SoundLink Color II (4.0.1) reported playing,
+and `02` paused Spotify and `01` played it (2026-12-11). With
+`mpris-proxy` the speaker knows the play state, which it did not in
+the earlier laptop test above.
 
 QC Ultra (1.6.7, 2026-10-07), with multipoint on, the phone playing
 and the laptop connected on channel 1:
@@ -1149,11 +1179,23 @@ position unknown:
 
 `05 01` named the laptop as the active source while the phone was
 paused and nothing played, yet `01` reached the phone. So the library
-plays and pauses a QC Ultra by state (`play_pause`): it reads `05 02`
-and sends `02` when the play state is `01` (playing), `01` otherwise.
-The CLI's `pause` and the GUI's play/pause button use it there; the
-CLI refuses `pause-only`. The key is only as right as the state: once,
-in October, `05 02` said stopped while the phone played.
+plays and pauses by state (`play_pause`) where no key toggles: it reads
+`05 02` and sends `02` when the play state is `01` (playing), `01`
+otherwise. The CLI's `pause` uses it on the QC Ultra, the QC35 II and
+the SoundLink Color II. When the speaker does not know the state
+(this computer as the source without `mpris-proxy`: `00 ff ff`), it
+sends `01`, as before. The GUI's play/pause button already sends the
+key that matches the state it shows, and reads the state again only on
+the QC Ultra, where the CLI also refuses `pause-only`. The key is only
+as right as the state: once, in October, the QC Ultra's `05 02` said
+stopped while the phone played.
+
+Verified with the CLI on 2026-12-11, on a QC35 II (4.8.1) and a
+SoundLink Color II (4.0.1), each with the phone (YouTube Music) and
+with this computer (Spotify, `mpris-proxy`) as the source:
+`--send-media-key pause` sent `02` (`PauseOnly`) while the source
+played and `01` while it was paused, and the source paused and played
+each time.
 
 QC45 (4.0.4, 2026-10-31), the source playing music:
 

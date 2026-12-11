@@ -419,7 +419,9 @@ firmware 1.6.7 the play key only plays, the pause key only pauses, and
 the one that matches the source's state locks every media key until
 the source changes state, so the CLI reads the play state first and
 sends the other one. Refused on purpose: `--send-media-key pause-only`.
-See [`docs/protocol.md`](docs/protocol.md) for the captures.
+The QC35 II and the SoundLink Color II also only play a phone with the
+play key, so `pause` reads the state on them too; `pause-only` works
+there. See [`docs/protocol.md`](docs/protocol.md) for the captures.
 
 ## NC 700 Headphones
 

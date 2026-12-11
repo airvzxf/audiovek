@@ -322,7 +322,8 @@ impl BoseDevice {
     }
 
     /// Send a media key (play/pause, pause, next, previous). On a QC
-    /// Ultra play and pause go through [`BoseDevice::play_pause`].
+    /// Ultra play and pause go only through [`BoseDevice::play_pause`];
+    /// on a QC35 II and a SoundLink Color II it is the way to toggle.
     pub fn send_media_key(&mut self, key: MediaKey) -> BoseResult<()> {
         send_media_key(&mut self.conn, key)
     }

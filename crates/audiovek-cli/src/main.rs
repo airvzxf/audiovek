@@ -632,20 +632,23 @@ fn dispatch(cli: Cli) -> Result<()> {
         println!("Volume: {} (device scale max {})", volume.level, volume.max);
     } else if let Some(key) = cli.send_media_key.as_deref() {
         let parsed = parse_media_key(key)?;
-        // A QC Ultra: `01` only plays, `02` only pauses, and the one
-        // that matches the source's state locks every media key.
+        // On a QC Ultra, a QC35 II and a SoundLink Color II `01` only
+        // plays and `02` only pauses a phone, so `pause` reads the
+        // source's state. On a QC Ultra the key that matches the state
+        // also locks every media key, so it never gets `pause-only`.
         let mut by_state = false;
         if matches!(parsed, MediaKey::Pause | MediaKey::PauseOnly) {
             let (device_id, _) = device.device_id()?;
-            by_state = profile::quirk(device_id, |p| p.play_pause_by_state);
-            if by_state && parsed == MediaKey::PauseOnly {
-                bail!(
-                    "pause-only is refused on this device: sent while the source is already \
-                     paused, it locks every media key until the source plays again; `pause` \
-                     reads the source's state and sends play or pause"
-                );
-            }
+            by_state =
+                parsed == MediaKey::Pause && profile::quirk(device_id, |p| p.play_pause_by_state);
             if !by_state && profile::is_unsupported(device_id, Feature::PauseKey) {
+                if profile::quirk(device_id, |p| p.play_pause_by_state) {
+                    bail!(
+                        "pause-only is refused on this device: sent while the source is \
+                         already paused, it locks every media key until the source plays \
+                         again; `pause` reads the source's state and sends play or pause"
+                    );
+                }
                 bail!(
                     "pause is refused on this device: on a QC45 it never completes and \
                      reaches some sources and not others"
