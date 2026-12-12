@@ -523,8 +523,9 @@ tests (details in [`docs/protocol.md`](docs/protocol.md)):
    ```
 
 Each command opens one connection, and the speaker switches itself off
-after its 9th connection since power-on; see the speaker's notes in
-`docs/protocol.md`.
+at its 9th connection, the phone's Bose Connect app connections included;
+switching it off with its power button does not reset the count. See the
+speaker's notes in `docs/protocol.md`.
 
 ### Swapping left and right
 

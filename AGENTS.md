@@ -135,8 +135,9 @@ the doc comment which device and firmware a response layout was
 observed on; do not describe them as translated from C.
 
 When testing against a SoundLink Color II, remember it switches
-itself off after its 9th RFCOMM connection since power-on (see
-"SoundLink Color II" in `docs/protocol.md`). Batch requests
+itself off at its 9th RFCOMM connection, counting the phone's Bose
+Connect app connections too; its power button does not reset the
+count (see "SoundLink Color II" in `docs/protocol.md`). Batch requests
 in one connection and count connections, or an unrelated packet
 will look like the one that crashed it.
 
