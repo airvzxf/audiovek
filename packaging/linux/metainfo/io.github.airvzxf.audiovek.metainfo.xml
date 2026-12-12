@@ -71,6 +71,11 @@
     <binary>audiovek-gui</binary>
   </provides>
   <releases>
+    <release version="0.16.0" date="2026-12-11" urgency="low">
+      <description>
+        <p>The window and the command line work as before. For programs that use the audiovek library, a match on its errors needs a catch-all case, so later releases can add errors without breaking them, and the functions that read the active device are replaced by ones that report when there is none.</p>
+      </description>
+    </release>
     <release version="0.15.2" date="2026-12-11" urgency="low">
       <description>
         <p>A connection fails at once when retrying cannot help, for example with Bluetooth switched off, instead of after two seconds. When another program on this computer holds the connection to the headphones, the error says that the device is busy.</p>
