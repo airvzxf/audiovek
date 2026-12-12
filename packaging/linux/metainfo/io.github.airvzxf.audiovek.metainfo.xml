@@ -71,6 +71,11 @@
     <binary>audiovek-gui</binary>
   </provides>
   <releases>
+    <release version="0.15.2" date="2026-12-11" urgency="low">
+      <description>
+        <p>A connection fails at once when retrying cannot help, for example with Bluetooth switched off, instead of after two seconds. When another program on this computer holds the connection to the headphones, the error says that the device is busy.</p>
+      </description>
+    </release>
     <release version="0.15.1" date="2026-12-11" urgency="low">
       <description>
         <p>On the QC Ultra Headphones, the command line now says that there is no active device when nothing has played through them since they were switched on, instead of failing. The command line names the media key it sent by what it does: play, pause, next or previous.</p>
