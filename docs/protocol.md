@@ -146,8 +146,9 @@ Limits observed:
 
 * The QC Ultra refuses a new connection for about a second after the
   previous one closed.
-* The SoundLink Color II switches itself off after its 9th connection
-  since power-on. See [SoundLink Color II](#soundlink-color-ii).
+* The SoundLink Color II switches itself off at its 9th connection,
+  whichever device opens it; its power button does not reset the
+  count. See [SoundLink Color II](#soundlink-color-ii).
 * A SoundLink Color II keeps at most two connections. Asking it to
   connect a third source drops one of the others, the laptop included.
 
@@ -1606,26 +1607,66 @@ QC Ultra (see `01 07`, `01 09`, `01 0b`). Play/pause never completes (see block
 Product `400d`, firmware 4.0.1. Verified on two speakers with a raw
 RFCOMM client that reads every byte of each reply.
 
-**The speaker powers off after its 9th RFCOMM connection.** Counting
-from power-on, a few seconds after the 9th connection to channel 8 is
-closed the speaker beeps and switches itself off; it has to be put on
-charge to power on again. Reproduced four times. It does not depend on
-what is sent (read-only battery queries are enough), on the spacing
-between connections (7 s and 30 s both fail at the 9th), or on the
-Bluetooth link: disconnecting and reconnecting the speaker does not
-reset the count, only powering it off does. A single connection kept
-open for minutes with many requests is fine.
+**The speaker switches itself off at its 9th RFCOMM connection.** A
+few seconds after the 9th connection to channel 8 opens, the speaker
+stops answering and switches itself off, whether that connection is
+still open or already closed; it has to be put on charge to power on
+again. With the 9th connection held open and nothing sent, the phone
+lost its link to the speaker 4.6 s after that connection opened.
+Sometimes the speaker beeps before it goes off, sometimes it is silent.
+Reproduced seven times. It does not depend on what is sent (read-only
+battery queries are enough, and connections that get no reply count
+too), on the spacing between connections (7 s and 30 s both fail at
+the 9th), or on the Bluetooth link: disconnecting and reconnecting the
+speaker does not reset the count. Switching it off and on with its
+power button while on charge does not reset it either: after 3
+connections and a power-off and power-on with the button, the 6th
+connection switched it off. After the speaker has switched itself off
+at the 9th connection, the count starts again from zero (seen twice).
+These three findings come from one speaker (2026-12-12). A single
+connection kept open for minutes with many requests is fine.
 
 BlueZ's own RFCOMM connections do not count. After a fresh
 power-on with the phone's Bluetooth off, BlueZ opened 13 Bluetooth
 links and 24 RFCOMM channels of its own (hands-free profile and the
-like) and the speaker stayed on (2026-10-29). After a disconnect the
-speaker may not answer a new connection (Page Timeout) for 10 to 30 s.
-The phone's Bose app connections do count. After a fresh power-on,
-the app was opened and closed 6 times; the laptop's second control
-connection worked, and the speaker was found switched off before the
-third one could open (2026-11-02). That also explains a speaker that
-switched off after only two CLI connections.
+like) and the speaker stayed on (2026-10-29). Neither do the
+connections the speaker opens to the phone on every Bluetooth link
+(the phone's channel 19): after four such links, the laptop's 9th
+connection was still the one that switched it off (one speaker,
+2026-12-12). After a disconnect the speaker may not answer a new
+connection (Page Timeout) for 10 to 30 s.
+
+Every connection to channel 8 counts, whoever opens it, so a few
+launches of the phone's app leave room for only a few CLI connections.
+The phone's Bose Connect app 28.0 opens channel 8 each time it starts.
+After it had opened it 5 times since the speaker was switched on
+(counted in the phone's Bluetooth capture; one of them came before a
+power-off and power-on with the button), the laptop's first 3
+connections were answered and its 4th, the 9th in all, switched the
+speaker off (one speaker, 2026-12-12). The Bose Music app 13.4.2 did
+not open channel 8 of this speaker in the cases tried: the speaker or
+another headset connecting to the phone, and the app open on screen
+for 60 s.
+
+After it powers on again from that switch-off, the speaker answers no
+request until a client sends the handshake (`00 01 01 00`): 8
+connections that sent only a battery query got no reply. Once one
+connection has sent it, the next ones are answered without it. The
+library always sends it. Verified on a SoundLink Color II, firmware
+4.0.1, in three connections right after such a power-on:
+
+```text
+# 1st connection, no handshake: no reply
+> 02 02 01 00
+# 2nd connection
+> 00 01 01 00
+< 00 01 03 05 31 2e 30 2e 34
+> 02 02 01 00
+< 02 02 03 01 64
+# 3rd connection, no handshake
+> 02 02 01 00
+< 02 02 03 01 64
+```
 
 With a 3.5 mm cable plugged in, the speaker switches Bluetooth off
 completely (its Bluetooth light goes off and connections fail with

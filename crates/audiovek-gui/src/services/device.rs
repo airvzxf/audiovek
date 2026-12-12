@@ -774,8 +774,8 @@ const DEVICE_INFO_BACKOFF: Duration = Duration::from_millis(500);
 ///
 /// The connection is opened by [`DeviceService::connect`] and kept
 /// for every later call, so the GUI does not open a connection per
-/// command (a SoundLink Color II switches itself off after its 9th
-/// RFCOMM connection since power-on; see `docs/protocol.md`). A
+/// command (a SoundLink Color II switches itself off at its 9th
+/// RFCOMM connection; see `docs/protocol.md`). A
 /// transport error drops it; the next call opens a new one.
 ///
 /// Every method blocks on socket I/O, so callers must run them off

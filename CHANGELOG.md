@@ -6,6 +6,16 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Fixed
+
+* The SoundLink Color II notes: switching the speaker off with its
+  power button (on charge) does not reset its count of 9 connections,
+  the phone's Bose Connect app connections count too, and the 9th
+  switches it off a few seconds after it opens. After that switch-off
+  the speaker answers no request until a client sends the handshake
+  (the library always sends it). Verified on a
+  SoundLink Color II, firmware 4.0.1; see `docs/protocol.md`.
+
 ## [0.16.0][] - 2026-12-11
 
 ### Breaking changes (library API)
