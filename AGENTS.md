@@ -103,7 +103,7 @@ ad-hoc fuzzing).
 
 ### Commands without a C counterpart
 
-`set_volume`, `get_volume`, `send_media_key`, `get_active_device` and
+`set_volume`, `get_volume`, `send_media_key`, `get_active_source` and
 `get_device_bd_addr` do **not** exist in `based.c`, so the rule
 above cannot apply to them. "Capture" below means a live capture
 against a Bose SoundLink Color, second generation (II), referred to
@@ -116,7 +116,7 @@ captured by a contributor on the Bose Noise Cancelling Headphones
 | `set_volume`                     | `05 05 02 01 xx`                 | `docs/protocol.md`, capture          |
 | `get_volume`                     | `05 05 01 00`                    | `docs/protocol.md`, capture          |
 | `send_media_key`                 | `05 03 05 01 xx`                 | `docs/protocol.md`, capture          |
-| `get_active_device`              | `05 01 01 00`                    | `docs/protocol.md`, capture          |
+| `get_active_source`              | `05 01 01 00`                    | `docs/protocol.md`, capture          |
 | `get_music_status`               | `05 02 05 00`                    | `docs/protocol.md`, capture          |
 | `join_party`                     | `04 01 05 0d 90 <peer> <source>` | `docs/protocol.md`, capture          |
 | `get_party_mode`                 | `04 0b 01 00`                    | `docs/protocol.md`, capture          |

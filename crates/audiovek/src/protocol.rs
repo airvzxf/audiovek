@@ -174,7 +174,7 @@ const GET_VOLUME_SEND: [u8; 4] = [0x05, 0x05, 0x01, 0x00];
 /// (PROCESSING) followed by `[0x05, 0x03, 0x06, 0x00]` (RESULT).
 const SEND_MEDIA_KEY_SEND_PREFIX: [u8; 4] = [0x05, 0x03, 0x05, 0x01];
 
-/// `get_active_device` request — returns the BT address of the
+/// `get_active_source` request — returns the BT address of the
 /// source currently feeding the A2DP sink. Subsystem 0x05, opcode
 /// 0x01, command 0x01 (GET), length 0x00. The reply is
 /// `[0x05, 0x01, 0x03, 0x09]` and a 9-byte payload,
@@ -730,8 +730,12 @@ pub fn play_pause<I: BoseIo>(io: &mut I) -> BoseResult<MediaKey> {
 
 /// No C counterpart (see the packet-constant comment above). Returns the BT address of
 /// the device's active source, or [`BoseError::AckMismatch`] when there
-/// is none. See
+/// is none, the same error as a malformed reply. Use
 /// [`get_active_source`], which tells the two apart.
+#[deprecated(
+    since = "0.16.0",
+    note = "use `get_active_source`, which returns `None` when the device has no active source"
+)]
 pub fn get_active_device<I: BoseIo>(io: &mut I) -> BoseResult<BdAddr> {
     get_active_source(io)?.ok_or(BoseError::AckMismatch)
 }
@@ -2392,7 +2396,7 @@ mod tests {
     // ========================================================================
 
     mod media_volume_tests {
-        // The closures below look like `|c| get_active_device(c)`,
+        // The closures below look like `|c| get_active_source(c)`,
         // which clippy flags as a redundant closure. They aren't —
         // the closure is required to fix the generic `BoseIo` type
         // parameter to `UnixStream`. Suppress the lint for this
@@ -2604,10 +2608,10 @@ mod tests {
             );
         }
 
-        // ---- get_active_device ----
+        // ---- get_active_source ----
 
         #[test]
-        fn get_active_device_returns_bt_address() {
+        fn get_active_source_returns_bt_address() {
             // Live capture: sent `05 01 01 00`, received
             // `05 01 03 09 00 02 01 d4 6d 6d 17 4d a4`
             // (active source = D4:6D:6D:17:4D:A4).
@@ -2621,20 +2625,20 @@ mod tests {
                         ],
                     )
                 },
-                move |c| get_active_device(c),
+                move |c| get_active_source(c),
             );
-            let addr = result.expect("get_active_device failed");
+            let addr = result.expect("get_active_source failed");
             assert_eq!(
                 addr,
-                BdAddr {
+                Some(BdAddr {
                     b: [0xd4, 0x6d, 0x6d, 0x17, 0x4d, 0xa4]
-                },
+                }),
                 "got {addr:?}"
             );
         }
 
         #[test]
-        fn get_active_device_without_its_reply_is_an_error() {
+        fn get_active_source_without_its_reply_is_an_error() {
             let result = drive(
                 move |s| {
                     reply(
@@ -2645,7 +2649,7 @@ mod tests {
                         ],
                     )
                 },
-                move |c| get_active_device(c),
+                move |c| get_active_source(c),
             );
             assert!(
                 matches!(result, Err(BoseError::ShortRead { .. })),
@@ -2763,11 +2767,11 @@ mod tests {
                         ],
                     )
                 },
-                move |c| get_active_device(c),
+                move |c| get_active_source(c),
             );
             assert!(
                 start.elapsed() < BUDGET,
-                "get_active_device took {:?}",
+                "get_active_source took {:?}",
                 start.elapsed()
             );
 
