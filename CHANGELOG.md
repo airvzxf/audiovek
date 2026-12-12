@@ -6,6 +6,20 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Breaking changes (library API)
+
+* `BoseError` is `#[non_exhaustive]`: a `match` on it outside the
+  library needs a wildcard arm (`_ =>`). New errors can then come in a
+  release that is not a breaking one; `Unreachable` broke such matches
+  in 0.15.0.
+
+### Deprecated
+
+* `get_active_device` and `BoseDevice::active_device`: use
+  `get_active_source` and `BoseDevice::active_source`. They return
+  `None` when the device has no active source, where the old ones
+  return `BoseError::AckMismatch`, the same error as a malformed reply.
+
 ## [0.15.2][] - 2026-12-11
 
 ### Fixed

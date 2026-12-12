@@ -8,7 +8,11 @@
 use std::fmt;
 
 /// All errors that can be returned by this crate.
+///
+/// New variants may come in a release that is not a breaking one, so
+/// a `match` on it outside this crate needs a wildcard arm (`_ =>`).
 #[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
 pub enum BoseError {
     /// The Bluetooth address string was malformed (failed `bachk`).
     #[error("invalid bluetooth address: {0}")]

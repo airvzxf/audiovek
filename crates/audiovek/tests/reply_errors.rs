@@ -1,7 +1,7 @@
 //! Story S1: every reply is read from its `block, function, operator,
 //! length` header by one reader.
 //!
-//! `set_volume`, `send_media_key`, `get_active_device` and
+//! `set_volume`, `send_media_key`, `get_active_source` and
 //! `get_device_bd_addr` turn an ERROR packet into
 //! `BoseError::DeviceError`, reject payloads of the wrong length, and
 //! consume exactly their reply, so the next request on the same
@@ -17,8 +17,7 @@ use std::thread;
 use std::time::Duration;
 
 use audiovek::protocol::{
-    get_active_device, get_active_source, get_battery_level, get_device_bd_addr, send_media_key,
-    set_volume,
+    get_active_source, get_battery_level, get_device_bd_addr, send_media_key, set_volume,
 };
 use audiovek::{BdAddr, BoseError, MediaKey};
 
@@ -159,10 +158,10 @@ fn a_volume_reply_with_a_one_byte_payload_is_rejected_and_consumed() {
     assert_eq!(battery.expect("battery after the bad reply"), 80);
 }
 
-// ---- get_active_device ----
+// ---- get_active_source ----
 
 #[test]
-fn an_error_reply_to_get_active_device_is_a_device_error_and_consumed() {
+fn an_error_reply_to_get_active_source_is_a_device_error_and_consumed() {
     let (active, battery) = run_against_device(
         |d| {
             expect_request(d, ACTIVE_DEVICE_REQUEST);
@@ -170,14 +169,14 @@ fn an_error_reply_to_get_active_device_is_a_device_error_and_consumed() {
             expect_request(d, BATTERY_REQUEST);
             answer(d, &BATTERY_REPLY_80);
         },
-        |c| (get_active_device(c), get_battery_level(c)),
+        |c| (get_active_source(c), get_battery_level(c)),
     );
     assert!(is_device_error(&active, 0x05, 0x01, 0x05), "got {active:?}");
     assert_eq!(battery.expect("battery after the error"), 80);
 }
 
 #[test]
-fn an_active_device_payload_that_is_not_nine_bytes_is_rejected() {
+fn an_active_source_payload_without_its_two_leading_bytes_is_rejected() {
     let result = run_against_device(
         |d| {
             expect_request(d, ACTIVE_DEVICE_REQUEST);
@@ -186,7 +185,7 @@ fn an_active_device_payload_that_is_not_nine_bytes_is_rejected() {
                 &[0x05, 0x01, 0x03, 0x06, 0xd4, 0x6d, 0x6d, 0x17, 0x4d, 0xa4],
             );
         },
-        get_active_device::<UnixStream>,
+        get_active_source::<UnixStream>,
     );
     assert!(
         matches!(result, Err(BoseError::AckMismatch)),
@@ -195,6 +194,7 @@ fn an_active_device_payload_that_is_not_nine_bytes_is_rejected() {
 }
 
 #[test]
+#[allow(deprecated)] // `get_active_device` keeps its old answer until it goes
 fn a_qc_ultra_nothing_has_played_through_has_no_active_source() {
     // Capture, QC Ultra firmware 1.6.7, switched on and connected to
     // this computer only, before anything played.
@@ -210,7 +210,7 @@ fn a_qc_ultra_nothing_has_played_through_has_no_active_source() {
         |c| {
             (
                 get_active_source(c),
-                get_active_device(c),
+                audiovek::protocol::get_active_device(c),
                 get_battery_level(c),
             )
         },
@@ -273,7 +273,7 @@ fn an_active_source_payload_of_the_wrong_shape_is_rejected() {
 }
 
 #[test]
-fn the_active_device_is_the_last_six_payload_bytes() {
+fn the_active_source_is_the_last_six_payload_bytes() {
     // Capture, SoundLink Color II firmware 4.0.1.
     let result = run_against_device(
         |d| {
@@ -285,7 +285,32 @@ fn the_active_device_is_the_last_six_payload_bytes() {
                 ],
             );
         },
-        get_active_device::<UnixStream>,
+        get_active_source::<UnixStream>,
+    );
+    assert_eq!(
+        result.expect("get_active_source"),
+        Some(BdAddr {
+            b: [0xd4, 0x6d, 0x6d, 0x17, 0x4d, 0xa4]
+        })
+    );
+}
+
+#[test]
+#[allow(deprecated)] // `get_active_device` keeps its old answer until it goes
+fn get_active_device_still_returns_the_active_source() {
+    // Capture, SoundLink Color II firmware 4.0.1. Called through the
+    // crate root, where it stays exported while deprecated.
+    let result = run_against_device(
+        |d| {
+            expect_request(d, ACTIVE_DEVICE_REQUEST);
+            answer(
+                d,
+                &[
+                    0x05, 0x01, 0x03, 0x09, 0x00, 0x02, 0x01, 0xd4, 0x6d, 0x6d, 0x17, 0x4d, 0xa4,
+                ],
+            );
+        },
+        audiovek::get_active_device::<UnixStream>,
     );
     assert_eq!(
         result.expect("get_active_device"),
