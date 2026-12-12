@@ -80,7 +80,7 @@ dependencies = [
 
 [[package]]
 name = "audiovek"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "cbindgen",
  "libc",
@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "audiovek-cli"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "audiovek",
@@ -100,7 +100,7 @@ dependencies = [
 
 [[package]]
 name = "audiovek-gui"
-version = "0.15.2"
+version = "0.16.0"
 dependencies = [
  "anyhow",
  "audiovek",
