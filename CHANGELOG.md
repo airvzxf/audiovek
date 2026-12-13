@@ -8,6 +8,12 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* `make install` puts the desktop file, the metainfo and the icons
+  under the application id (`io.github.airvzxf.audiovek`), as the
+  packages do. It installed them as `audiovek-gui`, so the launcher
+  entry (`Icon=io.github.airvzxf.audiovek`) had no icon and did not
+  match the metainfo or the notifications. `make uninstall` also
+  removes the files of the old names.
 * The SoundLink Color II notes: switching the speaker off with its
   power button (on charge) does not reset its count of 9 connections,
   the phone's Bose Connect app connections count too, and the 9th

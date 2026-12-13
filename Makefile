@@ -19,12 +19,17 @@ PROFILE_DIR        := $(if $(filter release,$(BUILD)),release,debug)
 TARGET_DIR         := target/$(PROFILE_DIR)
 BINARY_NAME        := audiovek-gui
 BINARY_PATH        := $(TARGET_DIR)/$(BINARY_NAME)
+# The application id: the desktop file, the metainfo and the icons are
+# installed under this name, as in every package (deb, AUR, RPM,
+# Flatpak). The desktop file's `Icon=` and the notifications' desktop
+# entry use it.
+APP_ID             := io.github.airvzxf.audiovek
 
 CRATE_TOP          := crates/audiovek-gui
 RESOURCE_DIR       := $(CRATE_TOP)/resources
 PACKAGING_LINUX    := packaging/linux
 DESKTOP_FILE       := $(PACKAGING_LINUX)/desktop/$(BINARY_NAME).desktop
-METAINFO_FILE      := $(PACKAGING_LINUX)/metainfo/io.github.airvzxf.audiovek.metainfo.xml
+METAINFO_FILE      := $(PACKAGING_LINUX)/metainfo/$(APP_ID).metainfo.xml
 BASH_COMPLETION    := $(PACKAGING_LINUX)/bash-completion/$(BINARY_NAME)
 ICON_SCALABLE      := $(PACKAGING_LINUX)/icons/hicolor/scalable/apps/$(BINARY_NAME).svg
 ICON_SYMBOLIC      := $(PACKAGING_LINUX)/icons/hicolor/symbolic/apps/$(BINARY_NAME).svg
@@ -69,11 +74,18 @@ DEST_MAN_DIR       := $(DESTDIR)$(MANDIR)/man1
 # source of truth so the install / uninstall pair stay in lockstep.
 INSTALLED_FILES := \
     $(DEST_BINDIR)/$(BINARY_NAME) \
+    $(DEST_APPS_DIR)/$(APP_ID).desktop \
+    $(DEST_METAINFO_DIR)/$(APP_ID).metainfo.xml \
+    $(DEST_ICON_SCAL_DIR)/$(APP_ID).svg \
+    $(DEST_ICON_SYM_DIR)/$(APP_ID)-symbolic.svg \
+    $(DEST_BASH_COMP_DIR)/$(BINARY_NAME) \
+
+# Names `install` used up to 0.16.0, whose `Icon=` pointed at an icon
+# that was not installed. `uninstall` removes them too.
+LEGACY_FILES := \
     $(DEST_APPS_DIR)/$(BINARY_NAME).desktop \
-    $(DEST_METAINFO_DIR)/io.github.airvzxf.audiovek.metainfo.xml \
     $(DEST_ICON_SCAL_DIR)/$(BINARY_NAME).svg \
     $(DEST_ICON_SYM_DIR)/$(BINARY_NAME).svg \
-    $(DEST_BASH_COMP_DIR)/$(BINARY_NAME) \
 
 # --- Tooling discovery -----------------------------------------------------
 # Each helper is checked at runtime so `make install` on a host
@@ -206,13 +218,13 @@ install: ## Install binary, .desktop, icons, bash completion, metainfo
 	@mkdir -p $(DEST_ICON_SYM_DIR)
 	@mkdir -p $(DEST_BASH_COMP_DIR)
 	install -m 0755 $(BINARY_PATH)  $(DEST_BINDIR)/$(BINARY_NAME)
-	install -m 0644 $(DESKTOP_FILE)   $(DEST_APPS_DIR)/$(BINARY_NAME).desktop
-	install -m 0644 $(METAINFO_FILE) $(DEST_METAINFO_DIR)/io.github.airvzxf.audiovek.metainfo.xml
-	install -m 0644 $(ICON_SCALABLE) $(DEST_ICON_SCAL_DIR)/$(BINARY_NAME).svg
-	install -m 0644 $(ICON_SYMBOLIC) $(DEST_ICON_SYM_DIR)/$(BINARY_NAME).svg
+	install -m 0644 $(DESKTOP_FILE)   $(DEST_APPS_DIR)/$(APP_ID).desktop
+	install -m 0644 $(METAINFO_FILE) $(DEST_METAINFO_DIR)/$(APP_ID).metainfo.xml
+	install -m 0644 $(ICON_SCALABLE) $(DEST_ICON_SCAL_DIR)/$(APP_ID).svg
+	install -m 0644 $(ICON_SYMBOLIC) $(DEST_ICON_SYM_DIR)/$(APP_ID)-symbolic.svg
 	install -m 0644 $(BASH_COMPLETION) $(DEST_BASH_COMP_DIR)/$(BINARY_NAME)
 	@echo "  ↳ binary           $(BINARY_NAME) → $(DEST_BINDIR)/$(BINARY_NAME)"
-	@echo "  ↳ .desktop         $(DESKTOP_FILE) → $(DEST_APPS_DIR)/$(BINARY_NAME).desktop"
+	@echo "  ↳ .desktop         $(DESKTOP_FILE) → $(DEST_APPS_DIR)/$(APP_ID).desktop"
 	@echo "  ↳ icons (2 sizes)  → $(ICON_DIR)/{{scalable,symbolic}}/apps/"
 	@echo "  ↳ metainfo         $(METAINFO_FILE) → $(DEST_METAINFO_DIR)/"
 	@echo "  ↳ bash-completion  → $(BASH_COMP_DIR)/$(BINARY_NAME)"
@@ -231,7 +243,7 @@ endif
 
 .PHONY: uninstall
 uninstall: ## Remove everything `install` created
-	@for f in $(INSTALLED_FILES); do \
+	@for f in $(INSTALLED_FILES) $(LEGACY_FILES); do \
 	    if [ -e "$$f" ]; then \
 	        echo "  - $$f"; \
 	        rm -f "$$f"; \
