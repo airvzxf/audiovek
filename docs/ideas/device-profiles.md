@@ -21,7 +21,7 @@ fw 1.6.7) and SoundLink Color II (`0x400d`, fw 4.0.1).
 | Volume scale byte   | 25, accepted  | 31, clamps over | 100, max is 99     |
 | Media keys          | work          | rejected (`0c`) | work               |
 | Audio modes         | no            | yes             | no                 |
-| Connection limit    | none seen     | none seen       | off after the 9th  |
+| Connection limit    | none seen     | none seen       | off at 9th or 10th |
 
 The library today mostly assumes one behaviour and patches differences
 in place (`has_noise_cancelling(device_id)`, "refused on the QC Ultra"
@@ -54,7 +54,7 @@ implementation.
    * **parameters**: values that differ (RFCOMM channel, how the volume
      scale byte is interpreted, payload layouts already decoded);
    * **quirks**: behaviour clients must respect (for example, "keep one
-     connection open; it switches off after 9 connections").
+     connection open; it switches off after 9 or 10 connections").
 
    Anything a profile does not mention falls back to the common
    behaviour.
@@ -186,10 +186,10 @@ Answers to the open questions:
   the GUI already does it first in every snapshot.
 * **Connection quirks in the CLI.** The CLI opens one connection per
   run and reads the id only when a command needs it. The SoundLink
-  Color II limit (off after the 9th connection) is a reason to batch
-  requests, not to change the CLI: one run is one connection. The quirk
-  belongs in the profile as data for clients that reconnect, such as
-  the GUI.
+  Color II limit (off at the 9th or 10th connection) is a reason to
+  batch requests, not to change the CLI: one run is one connection.
+  The quirk belongs in the profile as data for clients that reconnect,
+  such as the GUI.
 * **Probing unknown features.** Not by default: a probe costs a
   request and can upset a fragile device. An explicit command could do
   it and print the result as evidence for a profile.
