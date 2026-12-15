@@ -135,11 +135,16 @@ the doc comment which device and firmware a response layout was
 observed on; do not describe them as translated from C.
 
 When testing against a SoundLink Color II, remember it switches
-itself off at its 9th RFCOMM connection, counting the phone's Bose
-Connect app connections too; its power button does not reset the
-count (see "SoundLink Color II" in `docs/protocol.md`). Batch requests
-in one connection and count connections, or an unrelated packet
-will look like the one that crashed it.
+itself off at its 10th RFCOMM connection to channel 8, or at its 9th
+while its PBAP and AVRCP channels are open: every opening and every
+closing uses one of 19 places, the phone's Bose Connect app
+connections too, and each of those open channels, and music playing
+with AVRCP open, takes one of them while it lasts. When it dies on an
+opening, the connection opens but no request gets a reply. Its power
+button does not reset the count (see "SoundLink Color II" in
+`docs/protocol.md`). Batch requests in one connection and count
+connections, or an unrelated packet will look like the one that
+crashed it.
 
 ## Bluetooth address byte order
 

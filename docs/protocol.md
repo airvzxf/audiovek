@@ -146,9 +146,11 @@ Limits observed:
 
 * The QC Ultra refuses a new connection for about a second after the
   previous one closed.
-* The SoundLink Color II switches itself off at its 9th connection,
-  whichever device opens it; its power button does not reset the
-  count. See [SoundLink Color II](#soundlink-color-ii).
+* The SoundLink Color II switches itself off at its 10th connection to
+  channel 8, whichever device opens it, or at its 9th while its
+  phonebook (PBAP) and remote control (AVRCP) channels are open; its
+  power button does not reset the count. See
+  [SoundLink Color II](#soundlink-color-ii).
 * A SoundLink Color II keeps at most two connections. Asking it to
   connect a third source drops one of the others, the laptop included.
 
@@ -1607,34 +1609,83 @@ QC Ultra (see `01 07`, `01 09`, `01 0b`). Play/pause never completes (see block
 Product `400d`, firmware 4.0.1. Verified on two speakers with a raw
 RFCOMM client that reads every byte of each reply.
 
-**The speaker switches itself off at its 9th RFCOMM connection.** A
-few seconds after the 9th connection to channel 8 opens, the speaker
-stops answering and switches itself off, whether that connection is
-still open or already closed; it has to be put on charge to power on
-again. With the 9th connection held open and nothing sent, the phone
-lost its link to the speaker 4.6 s after that connection opened.
-Sometimes the speaker beeps before it goes off, sometimes it is silent.
-Reproduced seven times. It does not depend on what is sent (read-only
-battery queries are enough, and connections that get no reply count
-too), on the spacing between connections (7 s and 30 s both fail at
-the 9th), or on the Bluetooth link: disconnecting and reconnecting the
-speaker does not reset the count. Switching it off and on with its
-power button while on charge does not reset it either: after 3
-connections and a power-off and power-on with the button, the 6th
-connection switched it off. After the speaker has switched itself off
-at the 9th connection, the count starts again from zero (seen twice).
-These three findings come from one speaker (2026-12-12). A single
-connection kept open for minutes with many requests is fine.
+**The speaker switches itself off at its 10th RFCOMM connection to
+channel 8, or at its 9th while other channels are open.** On one
+speaker, every count seen fits this rule. Every opening and every
+closing of a connection to channel 8 uses one of 19 places for good,
+so each connection uses two. A few other channels each take one of the
+places while they are open and give it back when they close:
 
-BlueZ's own RFCOMM connections do not count. After a fresh
-power-on with the phone's Bluetooth off, BlueZ opened 13 Bluetooth
-links and 24 RFCOMM channels of its own (hands-free profile and the
-like) and the speaker stayed on (2026-10-29). Neither do the
-connections the speaker opens to the phone on every Bluetooth link
-(the phone's channel 19): after four such links, the laptop's 9th
-connection was still the one that switched it off (one speaker,
-2026-12-12). After a disconnect the speaker may not answer a new
-connection (Page Timeout) for 10 to 30 s.
+* the phonebook (PBAP) channel the speaker opens to the computer
+  after the hands-free link comes up, when the computer offers PBAP
+  (BlueZ does while `obexd` runs);
+* the remote control (AVRCP) channel;
+* music playing while the AVRCP channel is open.
+
+The hands-free (HFP) link, an open A2DP stream (playing or not) while
+AVRCP is closed, and SDP queries take no place. Opening a new AVRCP or
+A2DP channel needs a free place at that moment, even though an open
+A2DP stream then takes none; a request the speaker refuses needs none.
+The speaker switches itself off at the first request that needs a
+place when none is left: an opening or a closing on channel 8, or a
+new AVRCP or A2DP channel it would accept. AVRCP and music playing
+were only tested with the PBAP channel open.
+
+Verified on one SoundLink Color II (firmware 4.0.1, 2026-12-12 to
+2026-12-15), with the phone's Bluetooth off and the laptop opening one
+connection after another, each row seen at least twice:
+
+| Open during the laptop's connections             | The speaker switches off at |
+| ------------------------------------------------ | --------------------------- |
+| nothing, HFP only, or an A2DP stream not playing | the closing of the 10th     |
+| PBAP (with HFP), with or without music playing   | the opening of the 10th     |
+| PBAP and AVRCP, no music playing                 | the closing of the 9th      |
+| PBAP and AVRCP, music playing                    | the opening of the 9th      |
+
+The older observations further down that ended at the 9th connection
+did not record which of these channels were open.
+
+On a closing, the speaker acknowledges the RFCOMM DISC frame at the
+baseband but never answers it (no UA). On an opening, it accepts the
+connection but answers no request on it. In the recorded tests it then
+beeped once (a low tone, then a higher one) 2 to 5 s later and
+switched itself off with every light dark. The link dropped at its
+supervision timeout: 20 s when the laptop was the central, 5 s when the
+speaker was (with the phone connected). It has to be put on charge to
+power on again. The last connection, with nothing else open:
+
+```text
+# 10th connection: its opening takes the 19th and last place
+> 00 01 01 00
+< 00 01 03 05 31 2e 30 2e 34
+> 02 02 01 00
+< 02 02 03 01 64
+# the laptop closes it: no place left, no UA, one beep, it goes off
+```
+
+What is sent does not matter: the handshake and a battery query are
+enough, and a connection that gets no reply counts too. An attempt
+that never connects (Page Timeout, `EHOSTDOWN`) does not. Neither does
+the spacing between connections (from 2 s to 30 s). Disconnecting and
+reconnecting the speaker does not reset the count. Switching it off and
+on with its power button while on charge does not reset it either:
+after 3 connections and a power-off and power-on with the button, the
+6th connection switched it off. Nor does switching itself off when idle
+and being switched on again (seen once). After the speaker has switched
+itself off at the limit, the count starts again from zero: every test
+above started from there. A single connection kept open for minutes
+with many requests is fine.
+
+The hands-free connections the computer opens use no place, whether
+they stay open or close. After a fresh power-on with the phone's
+Bluetooth off, BlueZ opened 13 Bluetooth links and 24 RFCOMM channels
+of its own (hands-free profile and the like) and the speaker stayed on
+(2026-10-29). The connections the speaker opens to the phone on every
+Bluetooth link (the phone's channel 19) leave nothing behind once
+closed: after four such links, the laptop's 9th connection was still
+the one that switched it off (one speaker, 2026-12-12). After a
+disconnect the speaker may not answer a new connection (Page Timeout)
+for 10 to 30 s.
 
 Every connection to channel 8 counts, whoever opens it, so a few
 launches of the phone's app leave room for only a few CLI connections.

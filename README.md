@@ -522,10 +522,14 @@ tests (details in [`docs/protocol.md`](docs/protocol.md)):
    pactl suspend-sink "$SINK" 1 && pactl suspend-sink "$SINK" 0
    ```
 
-Each command opens one connection, and the speaker switches itself off
-at its 9th connection, the phone's Bose Connect app connections included;
-switching it off with its power button does not reset the count. See the
-speaker's notes in `docs/protocol.md`.
+Each command opens and closes one connection, so plan on at most 8
+commands: the speaker switches itself off at its 10th connection, or
+already at its 9th while its phonebook (PBAP) and remote control
+(AVRCP) channels to the computer are open. The phone's Bose Connect app
+connections count too, and neither its power button nor its own idle
+switch-off resets the count. Once it has switched itself off, put it on
+charge to power it on again. See the speaker's notes in
+`docs/protocol.md`.
 
 ### Swapping left and right
 
