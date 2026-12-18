@@ -9,20 +9,6 @@ history; the captures behind each protocol item are in
 - [ ] macOS and Windows: only `connection.rs` (the BlueZ RFCOMM
       socket) and the BlueZ audio state need a platform shim.
 
-## Ideas (not decisions)
-
-- [x] Device profiles: spike
-      [`docs/ideas/device-profiles.md`](docs/ideas/device-profiles.md):
-      the `profile` module holds the feature table.
-- [x] Device profiles: the CLI uses the three states (`--experimental`
-      for unknown features, a clear message for unsupported ones).
-- [x] Device profiles: the GUI uses the three states (an "experimental"
-      preference, off by default, shows unknown features in their own
-      group; unsupported ones stay hidden).
-- [x] Device profiles: move the other per-product differences (media
-      keys, audio-mode slot count, volume notifications, local media
-      player, speaker icon) into the profile.
-
 ## Decisions
 
 - The GUI redraws the whole page when the device snapshot changes,
