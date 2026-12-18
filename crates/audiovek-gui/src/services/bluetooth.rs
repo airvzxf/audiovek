@@ -630,8 +630,13 @@ pub fn is_connected(address: &str) -> Option<bool> {
 }
 
 /// True when `obexd` owns its name on the session bus, or when the
-/// session bus cannot tell (a Flatpak sandbox may not see the name).
+/// session bus cannot tell. A Flatpak sandbox sees only the names it
+/// may talk to: its bus proxy answers `false` for `org.bluez.obex` even
+/// while `obexd` runs on the host, so there it is always counted.
 fn obexd_runs() -> bool {
+    if crate::services::sandbox::is_flatpak() {
+        return true;
+    }
     let has_owner = || -> Option<bool> {
         let conn =
             gtk::gio::bus_get_sync(gtk::gio::BusType::Session, None::<&gtk::gio::Cancellable>)
