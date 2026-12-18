@@ -6,6 +6,8 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+## [0.17.0][] - 2026-12-18
+
 ### Added
 
 * The session count of the SoundLink Color II, which switches itself
@@ -852,7 +854,8 @@ First Rust release: a port of the original C implementation, with the
 `bose-connect` library, the `bose-connect-app-linux` CLI and a C FFI
 (`bose_connect.h`).
 
-[Unreleased]: https://github.com/airvzxf/audiovek/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/airvzxf/audiovek/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/airvzxf/audiovek/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/airvzxf/audiovek/compare/v0.15.2...v0.16.0
 [0.15.2]: https://github.com/airvzxf/audiovek/compare/v0.15.1...v0.15.2
 [0.15.1]: https://github.com/airvzxf/audiovek/compare/v0.15.0...v0.15.1

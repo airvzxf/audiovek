@@ -71,6 +71,11 @@
     <binary>audiovek-gui</binary>
   </provides>
   <releases>
+    <release version="0.17.0" date="2026-12-18" urgency="low">
+      <description>
+        <p>The SoundLink Color II switches itself off after about nine sessions. Its page and the command line now say how many sessions are left, refuse the one that would switch the speaker off unless you insist, and can reset the count.</p>
+      </description>
+    </release>
     <release version="0.16.0" date="2026-12-11" urgency="low">
       <description>
         <p>The window and the command line work as before. For programs that use the audiovek library, a match on its errors needs a catch-all case, so later releases can add errors without breaking them, and the functions that read the active device are replaced by ones that report when there is none.</p>
