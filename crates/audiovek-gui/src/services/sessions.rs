@@ -134,7 +134,10 @@ pub fn stop() {
     STOP.store(true, Ordering::Relaxed);
 }
 
-/// Start a reset: clear the request to stop.
+/// Start a reset: clear the request to stop. The window calls it when
+/// it asks for the reset, before the device thread runs it, so that a
+/// stop asked in between is heard and an earlier reset's end is not
+/// shown.
 pub fn begin() {
     STOP.store(false, Ordering::Relaxed);
     set_state(ResetState::Running {
@@ -143,7 +146,22 @@ pub fn begin() {
     });
 }
 
-/// Run a reset on `counter`, recording how it goes. `just_closed`: the
+/// Wait `time` in short steps, so that a request to stop is heard
+/// soon; false when one came.
+pub fn pause(time: Duration) -> bool {
+    let step = Duration::from_millis(200);
+    let mut waited = Duration::ZERO;
+    while waited < time {
+        if STOP.load(Ordering::Relaxed) {
+            return false;
+        }
+        std::thread::sleep(step.min(time - waited));
+        waited += step;
+    }
+    !STOP.load(Ordering::Relaxed)
+}
+
+/// Run a reset on `counter`, recording how it goes; [`begin`] first. `just_closed`: the
 /// window has just closed its own connection to the speaker.
 pub fn run(
     counter: &SessionCounter,
@@ -177,18 +195,8 @@ impl ResetHost for WindowHost<'_> {
             .ok_or_else(|| std::io::Error::other("BlueZ is not reachable over the system bus"))
     }
 
-    fn wait(&mut self, pause: Duration) -> bool {
-        // In short steps, so that a request to stop is heard soon.
-        let step = Duration::from_millis(200);
-        let mut waited = Duration::ZERO;
-        while waited < pause {
-            if STOP.load(Ordering::Relaxed) {
-                return false;
-            }
-            std::thread::sleep(step);
-            waited += step;
-        }
-        !STOP.load(Ordering::Relaxed)
+    fn wait(&mut self, time: Duration) -> bool {
+        pause(time)
     }
 
     fn report(&mut self, event: ResetEvent<'_>) {
