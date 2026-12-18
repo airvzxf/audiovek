@@ -64,7 +64,9 @@ pub fn count(address: &str) -> Option<SessionCount> {
 
 /// The count file the command-line tool shares. Inside a Flatpak
 /// sandbox `XDG_STATE_HOME` is the application's own folder, so the
-/// host's is used, which the manifest lets the sandbox reach.
+/// host's is used: `HOST_XDG_STATE_HOME`, which Flatpak sets only when
+/// the host sets `XDG_STATE_HOME`, or else `~/.local/state`, the folder
+/// the manifest lets the sandbox reach.
 fn store() -> Option<SessionStore> {
     if crate::services::sandbox::is_flatpak() {
         let state = std::env::var_os("HOST_XDG_STATE_HOME")
