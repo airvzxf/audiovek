@@ -67,6 +67,12 @@ pub fn count(address: &str) -> Option<SessionCount> {
 /// host's is used: `HOST_XDG_STATE_HOME`, which Flatpak sets only when
 /// the host sets `XDG_STATE_HOME`, or else `~/.local/state`, the folder
 /// the manifest lets the sandbox reach.
+///
+/// Outside the folders it shares, the sandbox's home is a throwaway
+/// one: a count written there would vanish with the window and differ
+/// from the tool's. The manifest creates the default folder, so a
+/// missing folder is one the sandbox does not share, and then nothing
+/// is counted.
 fn store() -> Option<SessionStore> {
     if crate::services::sandbox::is_flatpak() {
         let state = std::env::var_os("HOST_XDG_STATE_HOME")
@@ -75,11 +81,22 @@ fn store() -> Option<SessionStore> {
             .or_else(|| {
                 std::env::var_os("HOME")
                     .map(std::path::PathBuf::from)
+                    .filter(|p| p.is_absolute())
                     .map(|home| home.join(".local/state"))
             })?;
-        return Some(SessionStore::new(
-            state.join("audiovek").join("session-count"),
-        ));
+        let folder = state.join("audiovek");
+        if !folder.is_dir() {
+            static HINT: std::sync::Once = std::sync::Once::new();
+            HINT.call_once(|| {
+                tracing::warn!(
+                    target: "sessions",
+                    "{0} is not shared with the sandbox; share it with: flatpak override --user --filesystem=\"{0}:create\" io.github.airvzxf.audiovek",
+                    folder.display()
+                );
+            });
+            return None;
+        }
+        return Some(SessionStore::new(folder.join("session-count")));
     }
     SessionStore::open_default()
 }
