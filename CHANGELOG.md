@@ -33,6 +33,13 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* `make install` puts the desktop file, the metainfo and the icons
+  under the application id (`io.github.airvzxf.audiovek`), as the
+  packages do. It installed them as `audiovek-gui`, so the launcher
+  entry (`Icon=io.github.airvzxf.audiovek`) had no icon and did not
+  match the metainfo or the notifications. `make install` and `make
+  uninstall` also remove the files of the old names, so an update over
+  an earlier install leaves no second launcher entry.
 * The SoundLink Color II notes: the speaker switches itself off at its
   10th connection, or at its 9th while its phonebook (PBAP) and remote
   control (AVRCP) channels are open. Every opening and every closing
