@@ -23,6 +23,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
+use audiovek::session_count::OpenChannels;
 use gtk::glib::prelude::{FromVariant, ToVariant};
 use gtk::glib::VariantDict;
 use parking_lot::Mutex;
@@ -73,6 +74,7 @@ const OBJECT_MANAGER_OBJECT_PATH: &str = "/";
 const BLUEZ_DEVICE_INTERFACE: &str = "org.bluez.Device1";
 const BLUEZ_TRANSPORT_INTERFACE: &str = "org.bluez.MediaTransport1";
 const BLUEZ_ADAPTER_INTERFACE: &str = "org.bluez.Adapter1";
+const BLUEZ_MEDIA_CONTROL_INTERFACE: &str = "org.bluez.MediaControl1";
 
 /// Manager for `org.bluez` device discovery. Holds the system-bus
 /// connection so the GUI can call into BlueZ from the glib main
@@ -551,6 +553,105 @@ pub fn audio_state(address: &str) -> Option<audiovek::AudioState> {
         })
         .collect();
     Some(audiovek::AudioState::classify(Some(connected), &transports))
+}
+
+/// The `org.bluez.Device1` properties and object path of the device at
+/// `address`, from `entries`.
+fn device_entry<'a>(
+    entries: &'a [(String, gtk::glib::Variant)],
+    address: &str,
+) -> Option<(&'a str, VariantDict, &'a gtk::glib::Variant)> {
+    entries.iter().find_map(|(path, ifaces)| {
+        let props = VariantDict::new(Some(&interface_props(ifaces, BLUEZ_DEVICE_INTERFACE)?));
+        let addr: String = props.lookup("Address").ok().flatten()?;
+        addr.eq_ignore_ascii_case(address)
+            .then_some((path.as_str(), props, ifaces))
+    })
+}
+
+/// The channels that take a place on the SoundLink Color II at
+/// `address` (see [`audiovek::session_count`]). `Some(None)` when BlueZ
+/// does not list it as one, by its `Modalias`; `None` when BlueZ is not
+/// reachable. Blocking; does not touch the device.
+///
+/// The remote control channel is `org.bluez.MediaControl1.Connected`,
+/// music an `active` media transport. BlueZ does not show the phonebook
+/// channel, which the speaker opens once its hands-free link is up when
+/// this computer offers PBAP: it is counted while the device is
+/// connected and `obexd` runs, or when that cannot be told (fewer
+/// sessions left, the safe side).
+pub fn soundlink_color_ii_channels(address: &str) -> Option<Option<OpenChannels>> {
+    let entries = managed_objects()?;
+    let Some((path, props, ifaces)) = device_entry(&entries, address) else {
+        return Some(None);
+    };
+    let modalias: String = props.lookup("Modalias").ok().flatten().unwrap_or_default();
+    if !audiovek::session_count::is_soundlink_color_ii(&modalias) {
+        return Some(None);
+    }
+    let connected: bool = props.lookup("Connected").ok().flatten().unwrap_or(false);
+    let remote_control = interface_props(ifaces, BLUEZ_MEDIA_CONTROL_INTERFACE)
+        .and_then(|p| {
+            VariantDict::new(Some(&p))
+                .lookup::<bool>("Connected")
+                .ok()
+                .flatten()
+        })
+        .unwrap_or(false);
+    let music = entries.iter().any(|(_, ifaces)| {
+        interface_props(ifaces, BLUEZ_TRANSPORT_INTERFACE).is_some_and(|p| {
+            let p = VariantDict::new(Some(&p));
+            p.lookup_value("Device", None)
+                .and_then(|d| d.str().map(str::to_owned))
+                == Some(path.to_owned())
+                && p.lookup::<String>("State").ok().flatten().as_deref() == Some("active")
+        })
+    });
+    Some(Some(OpenChannels {
+        phonebook: connected && obexd_runs(),
+        remote_control,
+        music,
+    }))
+}
+
+/// True when BlueZ reports the device at `address` connected; `None`
+/// when BlueZ is not reachable. Blocking.
+pub fn is_connected(address: &str) -> Option<bool> {
+    let entries = managed_objects()?;
+    Some(
+        device_entry(&entries, address).is_some_and(|(_, props, _)| {
+            props
+                .lookup::<bool>("Connected")
+                .ok()
+                .flatten()
+                .unwrap_or(false)
+        }),
+    )
+}
+
+/// True when `obexd` owns its name on the session bus, or when the
+/// session bus cannot tell (a Flatpak sandbox may not see the name).
+fn obexd_runs() -> bool {
+    let has_owner = || -> Option<bool> {
+        let conn =
+            gtk::gio::bus_get_sync(gtk::gio::BusType::Session, None::<&gtk::gio::Cancellable>)
+                .ok()?;
+        let reply = conn
+            .call_sync(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                "org.freedesktop.DBus",
+                "NameHasOwner",
+                Some(&("org.bluez.obex",).to_variant()),
+                None,
+                gtk::gio::DBusCallFlags::NONE,
+                1_500,
+                None::<&gtk::gio::Cancellable>,
+            )
+            .ok()?;
+        reply.try_child_value(0)?.get::<bool>()
+    };
+    has_owner().unwrap_or(true)
 }
 
 /// Audio profiles this computer drops before a party-mode join with

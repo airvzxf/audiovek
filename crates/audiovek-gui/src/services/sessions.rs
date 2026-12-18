@@ -1,0 +1,251 @@
+//! The session count of a SoundLink Color II in the window.
+//!
+//! The speaker switches itself off after about 9 sessions (see
+//! [`audiovek::session_count`]). The window keeps one connection open,
+//! one session, and opens another only after a connection is lost. The
+//! device page shows the sessions left, and a reset opens sessions
+//! until the speaker switches itself off, so that its count starts from
+//! zero; it runs in one call on the device thread, and the window reads
+//! how it goes from [`state`].
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
+use std::time::Duration;
+
+use audiovek::session_count::{
+    sessions_left, OpenChannels, ResetEnd, ResetError, ResetEvent, ResetHost, SessionCounter,
+    SessionStore,
+};
+use audiovek::{BdAddr, BoseDevice, BoseResult};
+
+/// What the device page shows about the session count.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionCount {
+    /// Places used, `None` when the count is unknown.
+    pub used: Option<u32>,
+    /// Places the open channels take.
+    pub open_places: u32,
+}
+
+impl SessionCount {
+    /// Sessions left after the open connection, `None` when unknown.
+    pub fn left(&self) -> Option<u32> {
+        let open = OpenChannels::default();
+        self.used
+            .map(|used| sessions_left(used.saturating_add(self.open_places), open))
+    }
+}
+
+/// The counter of the SoundLink Color II at `address`, or `None` when
+/// BlueZ does not list it as one (or cannot be asked). Blocking.
+pub fn counter(address: &str) -> Option<SessionCounter> {
+    let parsed = BdAddr::from_canonical(address)?;
+    let open = crate::services::bluetooth::soundlink_color_ii_channels(address)??;
+    let store = store();
+    if store.is_none() {
+        tracing::warn!(target: "sessions", "no state folder: sessions are not counted");
+    }
+    Some(SessionCounter::new(store, parsed, open))
+}
+
+/// What the device page shows for the speaker at `address`; `None`
+/// unless it is a SoundLink Color II. Blocking.
+pub fn count(address: &str) -> Option<SessionCount> {
+    let counter = counter(address)?;
+    let used = counter.used().unwrap_or_else(|e| {
+        tracing::warn!(target: "sessions", "cannot read the session count: {e}");
+        None
+    });
+    Some(SessionCount {
+        used,
+        open_places: counter.open_channels().places(),
+    })
+}
+
+/// The count file the command-line tool shares. Inside a Flatpak
+/// sandbox `XDG_STATE_HOME` is the application's own folder, so the
+/// host's is used, which the manifest lets the sandbox reach.
+fn store() -> Option<SessionStore> {
+    if crate::services::sandbox::is_flatpak() {
+        let state = std::env::var_os("HOST_XDG_STATE_HOME")
+            .map(std::path::PathBuf::from)
+            .filter(|p| p.is_absolute())
+            .or_else(|| {
+                std::env::var_os("HOME")
+                    .map(std::path::PathBuf::from)
+                    .map(|home| home.join(".local/state"))
+            })?;
+        return Some(SessionStore::new(
+            state.join("audiovek").join("session-count"),
+        ));
+    }
+    SessionStore::open_default()
+}
+
+/// How a reset goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResetState {
+    /// Running: the sessions that reached the speaker so far, and
+    /// whether the last opening did not reach it.
+    Running { sessions: u32, waiting: bool },
+    /// It ended.
+    Done(Result<ResetEnd, ResetFailure>),
+}
+
+/// Why a reset stopped before the speaker switched itself off.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResetFailure {
+    NotAnswering,
+    StillConnected,
+    DidNotSwitchOff,
+    Stopped,
+    Other(String),
+}
+
+impl From<ResetError> for ResetFailure {
+    fn from(e: ResetError) -> Self {
+        match e {
+            ResetError::NotAnswering(_) => Self::NotAnswering,
+            ResetError::StillConnected => Self::StillConnected,
+            ResetError::DidNotSwitchOff => Self::DidNotSwitchOff,
+            ResetError::Cancelled => Self::Stopped,
+            other => Self::Other(other.to_string()),
+        }
+    }
+}
+
+static STATE: Mutex<Option<ResetState>> = Mutex::new(None);
+static STOP: AtomicBool = AtomicBool::new(false);
+
+/// How the last reset goes or went; `None` before the first one.
+pub fn state() -> Option<ResetState> {
+    STATE.lock().ok().and_then(|s| s.clone())
+}
+
+/// Record how the reset goes.
+pub fn set_state(state: ResetState) {
+    if let Ok(mut s) = STATE.lock() {
+        *s = Some(state);
+    }
+}
+
+/// Ask the reset in progress to stop at its next pause.
+pub fn stop() {
+    STOP.store(true, Ordering::Relaxed);
+}
+
+/// Start a reset: clear the request to stop.
+pub fn begin() {
+    STOP.store(false, Ordering::Relaxed);
+    set_state(ResetState::Running {
+        sessions: 0,
+        waiting: false,
+    });
+}
+
+/// Run a reset on `counter`, recording how it goes. `just_closed`: the
+/// window has just closed its own connection to the speaker.
+pub fn run(
+    counter: &SessionCounter,
+    address: &str,
+    just_closed: bool,
+) -> Result<ResetEnd, ResetFailure> {
+    let mut host = WindowHost {
+        address,
+        sessions: 0,
+    };
+    let result = counter
+        .reset(&mut host, just_closed)
+        .map_err(ResetFailure::from);
+    set_state(ResetState::Done(result.clone()));
+    result
+}
+
+/// A reset run from the window.
+struct WindowHost<'a> {
+    address: &'a str,
+    sessions: u32,
+}
+
+impl ResetHost for WindowHost<'_> {
+    fn session(&mut self) -> BoseResult<()> {
+        BoseDevice::open(self.address).map(drop)
+    }
+
+    fn is_connected(&mut self) -> std::io::Result<bool> {
+        crate::services::bluetooth::is_connected(self.address)
+            .ok_or_else(|| std::io::Error::other("BlueZ is not reachable over the system bus"))
+    }
+
+    fn wait(&mut self, pause: Duration) -> bool {
+        // In short steps, so that a request to stop is heard soon.
+        let step = Duration::from_millis(200);
+        let mut waited = Duration::ZERO;
+        while waited < pause {
+            if STOP.load(Ordering::Relaxed) {
+                return false;
+            }
+            std::thread::sleep(step);
+            waited += step;
+        }
+        !STOP.load(Ordering::Relaxed)
+    }
+
+    fn report(&mut self, event: ResetEvent<'_>) {
+        match event {
+            ResetEvent::Session { number, no_reply } => {
+                self.sessions = number;
+                match no_reply {
+                    Some(e) => {
+                        tracing::info!(target: "sessions", "session {number}: no reply ({e})")
+                    }
+                    None => {
+                        tracing::info!(target: "sessions", "session {number}: opened and closed")
+                    }
+                }
+                set_state(ResetState::Running {
+                    sessions: number,
+                    waiting: false,
+                });
+            }
+            ResetEvent::Unanswered { error, .. } => {
+                tracing::info!(target: "sessions", "the speaker does not answer yet: {error}");
+                set_state(ResetState::Running {
+                    sessions: self.sessions,
+                    waiting: true,
+                });
+            }
+            ResetEvent::Store(e) => {
+                tracing::warn!(target: "sessions", "cannot update the session count: {e}");
+            }
+            _ => {}
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_sessions_left_count_the_open_channels() {
+        let count = SessionCount {
+            used: Some(2),
+            open_places: 2,
+        };
+        assert_eq!(count.left(), Some(7));
+        let unknown = SessionCount {
+            used: None,
+            open_places: 0,
+        };
+        assert_eq!(unknown.left(), None);
+    }
+
+    #[test]
+    fn a_stopped_reset_says_so() {
+        assert_eq!(
+            ResetFailure::from(ResetError::Cancelled),
+            ResetFailure::Stopped
+        );
+    }
+}
