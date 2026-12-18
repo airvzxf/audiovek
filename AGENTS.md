@@ -23,7 +23,7 @@ libadwaita 1.9 and GLib 2.88. CI runs them on `ubuntu-latest` with
 separately in an Arch Linux container (the `gui` job).
 
 The CI uses `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1`
-(v7.0.1) and `dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8`
+(v7.0.1) and `dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31`
 (master) pinned to SHAs; do not bump without a green CI run on
 the new versions.
 
