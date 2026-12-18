@@ -6,6 +6,23 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Added
+
+* The session count of the SoundLink Color II, which switches itself
+  off after about 9 sessions (connections opened and closed). The
+  library has `session_count`: the model (19 places, two per session,
+  one more for each open phonebook or remote control channel and for
+  music playing with remote control open), and `SessionStore`, a count
+  per speaker in `~/.local/state/audiovek/session-count` that every
+  program on the computer shares. `BoseError::reached_device` tells
+  whether a failed open still used a session. The CLI recognises the
+  speaker from BlueZ without connecting, says before every command how
+  many sessions are left after it, and refuses the one that would
+  switch the speaker off unless `--force` is given. `--sessions` prints
+  the count without connecting, and `--reset-sessions` opens sessions
+  until the speaker switches itself off, so that its count starts from
+  zero.
+
 ### Fixed
 
 * The SoundLink Color II notes: the speaker switches itself off at its

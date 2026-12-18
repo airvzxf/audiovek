@@ -121,6 +121,24 @@ pub enum BoseError {
 }
 
 impl BoseError {
+    /// False when the error came before a connection to the device
+    /// was open: a malformed address, a socket that could not be set
+    /// up, or a `connect()` that failed or got no answer. True for
+    /// every other error, such as a handshake that got no reply: the
+    /// connection was open, so it was also closed. On a SoundLink
+    /// Color II such a connection uses two places (see
+    /// [`crate::session_count`]); one that never opened uses none.
+    pub fn reached_device(&self) -> bool {
+        !matches!(
+            self,
+            BoseError::InvalidAddress(_)
+                | BoseError::SocketOpen(_)
+                | BoseError::SocketTimeout { .. }
+                | BoseError::Connect { .. }
+                | BoseError::Unreachable { .. }
+        )
+    }
+
     /// Integer error code for the C FFI. Stable across versions;
     /// new variants append.
     #[doc(hidden)]
@@ -169,5 +187,42 @@ pub(crate) fn unconfirmed(sent: impl fmt::Display, got: impl fmt::Display) -> Bo
     BoseError::UnconfirmedValue {
         sent: sent.to_string(),
         got: got.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_errors_after_the_connection_opened_reached_the_device() {
+        let address = || "AA:BB:CC:DD:EE:FF".to_string();
+        let os = || std::io::Error::from_raw_os_error(libc::EHOSTDOWN);
+        for error in [
+            BoseError::InvalidAddress(address()),
+            BoseError::SocketOpen(os()),
+            BoseError::SocketTimeout {
+                which: "SO_SNDTIMEO",
+                source: os(),
+            },
+            BoseError::Connect {
+                address: address(),
+                source: os(),
+            },
+            BoseError::Unreachable { address: address() },
+        ] {
+            assert!(!error.reached_device(), "{error:?}");
+        }
+        for error in [
+            BoseError::InitFailed,
+            BoseError::ShortRead {
+                expected: 4,
+                actual: 0,
+            },
+            BoseError::Io(std::io::Error::from(std::io::ErrorKind::WouldBlock)),
+            BoseError::AckMismatch,
+        ] {
+            assert!(error.reached_device(), "{error:?}");
+        }
     }
 }

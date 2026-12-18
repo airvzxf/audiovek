@@ -58,6 +58,7 @@ pub mod error;
 pub mod io;
 pub mod profile;
 pub mod protocol;
+pub mod session_count;
 pub mod types;
 pub mod util;
 
