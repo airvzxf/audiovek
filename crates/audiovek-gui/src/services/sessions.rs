@@ -64,9 +64,7 @@ pub fn count(address: &str) -> Option<SessionCount> {
 
 /// The count file the command-line tool shares. Inside a Flatpak
 /// sandbox `XDG_STATE_HOME` is the application's own folder, so the
-/// host's is used: `HOST_XDG_STATE_HOME`, which Flatpak sets only when
-/// the host sets `XDG_STATE_HOME`, or else `~/.local/state`, the folder
-/// the manifest lets the sandbox reach.
+/// host's is used (see [`host_state_dir`]).
 ///
 /// Outside the folders it shares, the sandbox's home is a throwaway
 /// one: a count written there would vanish with the window and differ
@@ -75,15 +73,10 @@ pub fn count(address: &str) -> Option<SessionCount> {
 /// is counted.
 fn store() -> Option<SessionStore> {
     if crate::services::sandbox::is_flatpak() {
-        let state = std::env::var_os("HOST_XDG_STATE_HOME")
-            .map(std::path::PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(std::path::PathBuf::from)
-                    .filter(|p| p.is_absolute())
-                    .map(|home| home.join(".local/state"))
-            })?;
+        let state = host_state_dir(
+            std::env::var_os("HOST_XDG_STATE_HOME"),
+            std::env::var_os("HOME"),
+        )?;
         let folder = state.join("audiovek");
         if !folder.is_dir() {
             static HINT: std::sync::Once = std::sync::Once::new();
@@ -101,6 +94,26 @@ fn store() -> Option<SessionStore> {
         return Some(SessionStore::new(folder.join("session-count")));
     }
     SessionStore::open_default()
+}
+
+/// The host's state folder seen from a Flatpak sandbox, from its
+/// `HOST_XDG_STATE_HOME` and `HOME`: `HOST_XDG_STATE_HOME`, which
+/// Flatpak sets only when the host sets `XDG_STATE_HOME`, or else
+/// `~/.local/state`, the folder the manifest lets the sandbox reach.
+/// A relative path is ignored, as the XDG base directory
+/// specification asks; with no absolute one there is none.
+fn host_state_dir(
+    host_state: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Option<std::path::PathBuf> {
+    host_state
+        .map(std::path::PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| {
+            home.map(std::path::PathBuf::from)
+                .filter(|p| p.is_absolute())
+                .map(|home| home.join(".local/state"))
+        })
 }
 
 /// How a reset goes.
@@ -291,6 +304,28 @@ mod tests {
             open_places: 0,
         };
         assert_eq!(unknown.left(), None);
+    }
+
+    #[test]
+    fn the_flatpak_state_folder_needs_an_absolute_path() {
+        use std::path::PathBuf;
+        let dir = |host: Option<&str>, home: Option<&str>| {
+            host_state_dir(host.map(Into::into), home.map(Into::into))
+        };
+        assert_eq!(
+            dir(Some("/srv/state"), Some("/home/u")),
+            Some(PathBuf::from("/srv/state"))
+        );
+        assert_eq!(
+            dir(Some("state"), Some("/home/u")),
+            Some(PathBuf::from("/home/u/.local/state"))
+        );
+        assert_eq!(
+            dir(None, Some("/home/u")),
+            Some(PathBuf::from("/home/u/.local/state"))
+        );
+        assert_eq!(dir(Some("state"), Some("home/u")), None);
+        assert_eq!(dir(None, None), None);
     }
 
     #[test]
