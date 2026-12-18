@@ -9,11 +9,12 @@
 //! speaker switches itself off, so that its count starts from zero.
 
 use std::io::{BufRead, IsTerminal, Write};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
-use anyhow::{bail, Context, Result};
+use anyhow::{bail, Result};
 use audiovek::session_count::{
-    sessions_left, OpenChannels, SessionStore, PLACES, PLACES_PER_SESSION,
+    sessions_left, OpenChannels, OpenError, ResetEvent, ResetHost, SessionCounter, SessionStore,
+    PLACES, RESET_MAX_SESSIONS, RESET_RETRY,
 };
 use audiovek::{BdAddr, BoseDevice, BoseError, BoseResult};
 
@@ -25,31 +26,11 @@ each time an audiovek command, the AudioVek app or the phone's Bose Connect app 
 controls. Switching it off with its button does not reset the count; only that switch-off \
 does, and it then has to be put on charge to power on again.";
 
-/// Sessions after which `--reset-sessions` gives up: more than the 10th,
-/// the latest one seen to switch a speaker off. It opens one more to
-/// tell whether the last of them did.
-const RESET_MAX_SESSIONS: u32 = 12;
-/// Pause between two sessions of `--reset-sessions`.
-const RESET_PAUSE: Duration = Duration::from_secs(2);
-/// Pause before trying again an opening that did not reach the speaker.
-/// Without audio profiles about half of the openings fail that way.
-const RESET_RETRY: Duration = Duration::from_secs(3);
-/// How long the speaker stays unreachable after its last session before
-/// `--reset-sessions` takes it as switched off. One that is on answers a
-/// new connection within 30 s of a disconnect.
-const RESET_GONE_AFTER: Duration = Duration::from_secs(90);
-/// How long `--reset-sessions` keeps trying while BlueZ still reports
-/// the speaker connected but no opening reaches it, as when another
-/// program holds its controls.
-const RESET_GIVE_UP_AFTER: Duration = Duration::from_secs(270);
-
 /// The session count of one SoundLink Color II.
 pub struct Counter {
-    address: BdAddr,
+    counter: SessionCounter,
     /// The address as the user wrote it.
     text: String,
-    store: Option<SessionStore>,
-    open: OpenChannels,
     /// `--force`: open the session that switches the speaker off.
     force: bool,
 }
@@ -75,21 +56,26 @@ impl Counter {
             eprintln!("warning: neither XDG_STATE_HOME nor HOME is set: sessions are not counted");
         }
         Some(Self {
-            address: parsed,
+            counter: SessionCounter::new(store, parsed, open),
             text: address.to_string(),
-            store,
-            open,
             force: false,
         })
     }
 
+    /// Path of the count file, for warnings.
+    fn path(&self) -> String {
+        self.counter
+            .store()
+            .map(|s| s.path().display().to_string())
+            .unwrap_or_default()
+    }
+
     /// Places used, or `None` when the count is unknown.
     fn used(&self) -> Option<u32> {
-        let store = self.store.as_ref()?;
-        store.used(self.address).unwrap_or_else(|e| {
+        self.counter.used().unwrap_or_else(|e| {
             eprintln!(
                 "warning: cannot read the session count in {}: {e}",
-                store.path().display()
+                self.path()
             );
             None
         })
@@ -97,19 +83,8 @@ impl Counter {
 
     /// Sessions left, or `None` when the count is unknown.
     fn left(&self) -> Option<u32> {
-        self.used().map(|used| sessions_left(used, self.open))
-    }
-
-    /// Apply `change` to the stored count, warning when that fails.
-    fn change<T>(&self, change: impl FnOnce(&SessionStore, BdAddr) -> std::io::Result<T>) {
-        if let Some(store) = &self.store {
-            if let Err(e) = change(store, self.address) {
-                eprintln!(
-                    "warning: cannot update the session count in {}: {e}",
-                    store.path().display()
-                );
-            }
-        }
+        self.used()
+            .map(|used| sessions_left(used, self.counter.open_channels()))
     }
 
     /// Before a command's session: refuse it when the count says it
@@ -141,56 +116,37 @@ impl Counter {
         Ok(())
     }
 
-    /// Run `open` and count its session: both places are counted before
-    /// the connection exists, and given back when it never opened.
+    /// Run `open` and count its session (see [`SessionCounter::open`]).
     /// Refuses, without `--force`, when the count says the session
-    /// switches the speaker off; the check and the count are one change
-    /// of the file, so two programs cannot both take the last session.
+    /// switches the speaker off.
     pub fn open<F>(&self, open: F) -> BoseResult<BoseDevice>
     where
         F: FnOnce() -> BoseResult<BoseDevice>,
     {
-        self.count_open(open, !self.force)
-    }
-
-    fn count_open<F>(&self, open: F, refuse_last: bool) -> BoseResult<BoseDevice>
-    where
-        F: FnOnce() -> BoseResult<BoseDevice>,
-    {
-        let mut refused = false;
-        self.change(|store, address| {
-            store.update(address, |used| match used {
-                Some(n) if refuse_last && sessions_left(n, self.open) == 0 => {
-                    refused = true;
-                    Some(n)
-                }
-                used => used.map(|n| n.saturating_add(PLACES_PER_SESSION)),
+        let path = self.path();
+        self.counter
+            .open(!self.force, open, |e| {
+                eprintln!("warning: cannot update the session count in {path}: {e}")
             })
-        });
-        if refused {
-            return Err(BoseError::InvalidArgument(
-                "this SoundLink Color II has no sessions left: the next one switches it off \
-                 (see --sessions; --force opens it anyway)"
-                    .to_string(),
-            ));
-        }
-        let result = open();
-        if let Err(e) = &result {
-            if !e.reached_device() {
-                self.change(SessionStore::release_session);
-            }
-        }
-        result
+            .map_err(|e| match e {
+                OpenError::Device(e) => e,
+                OpenError::NoSessionsLeft => BoseError::InvalidArgument(
+                    "this SoundLink Color II has no sessions left: the next one switches it off \
+                     (see --sessions; --force opens it anyway)"
+                        .to_string(),
+                ),
+            })
     }
 
     /// `--sessions`: print the count.
     pub fn print(&self) {
+        let open = self.counter.open_channels();
         match self.used() {
             Some(used) => println!(
                 "Sessions left: at most {} before it switches itself off ({used} of {PLACES} \
                  places used, {} taken by open channels)",
-                sessions_left(used, self.open),
-                self.open.places()
+                sessions_left(used, open),
+                open.places()
             ),
             None => println!(
                 "Sessions left: unknown; `audiovek {} --reset-sessions` starts the count from \
@@ -202,71 +158,33 @@ impl Counter {
     }
 
     /// `--reset-sessions`: open sessions until the speaker switches
-    /// itself off, then start its count from zero.
-    ///
-    /// The speaker has switched itself off when no opening reaches it
-    /// for [`RESET_GONE_AFTER`] after its last session and BlueZ no
-    /// longer reports it connected; that last session was the one that
-    /// did it, at its opening or at its closing. A session whose
-    /// handshake got no reply still counts, and is only the last one if
-    /// nothing reaches the speaker after it. Every session is counted
-    /// as it runs, so a reset cut short leaves the count right.
+    /// itself off, then start its count from zero (see
+    /// [`SessionCounter::reset`]).
     pub fn reset<F>(&self, yes: bool, open: F) -> Result<()>
     where
         F: Fn() -> BoseResult<BoseDevice>,
     {
         self.confirm(yes)?;
-        let predicted = self.left();
-        let mut reached = 0;
-        let mut last_seen = Instant::now();
-        loop {
-            match self.count_open(&open, false) {
-                Ok(device) => {
-                    drop(device);
-                    reached += 1;
-                    eprintln!("session {reached}: opened and closed");
-                }
-                Err(e) if e.reached_device() => {
-                    reached += 1;
-                    eprintln!("session {reached}: no reply ({e})");
-                }
-                Err(e) if is_unanswered(&e) => {
-                    let unanswered = last_seen.elapsed();
-                    let mut still = "";
-                    if unanswered >= RESET_GONE_AFTER {
-                        let connected = bluez::is_connected(&self.text)
-                            .context("cannot ask BlueZ whether the speaker is still connected")?;
-                        if !connected {
-                            if reached == 0 {
-                                bail!("the speaker does not answer ({e}): is it on and in range?");
-                            }
-                            return self.finish(reached - 1, predicted);
-                        }
-                        if unanswered >= RESET_GIVE_UP_AFTER {
-                            bail!(
-                                "no session has reached the speaker for {} s, yet BlueZ still \
-                                 reports it connected: is another program using its controls? \
-                                 Its count was not reset.",
-                                RESET_GIVE_UP_AFTER.as_secs()
-                            );
-                        }
-                        still = ", although BlueZ still reports it connected";
-                    }
-                    eprintln!(
-                        "the speaker does not answer yet ({e}){still}; trying again in {} s",
-                        RESET_RETRY.as_secs()
-                    );
-                    std::thread::sleep(RESET_RETRY);
-                    continue;
-                }
-                Err(e) => bail!("cannot open a session: {e}"),
-            }
-            if reached > RESET_MAX_SESSIONS {
-                bail!("the speaker did not switch itself off after {RESET_MAX_SESSIONS} sessions");
-            }
-            last_seen = Instant::now();
-            std::thread::sleep(RESET_PAUSE);
-        }
+        let mut host = CliHost {
+            open,
+            address: &self.text,
+            path: self.path(),
+        };
+        let end = self.counter.reset(&mut host, false)?;
+        let predicted = match end.predicted {
+            Some(p) => format!(" (the count here said at most {p})"),
+            None => String::new(),
+        };
+        println!(
+            "The speaker switched itself off: it had {} sessions left{predicted}.",
+            end.left
+        );
+        println!(
+            "Put it on charge and switch it on with its button: its count starts from zero, at \
+             most {} sessions.",
+            sessions_left(0, OpenChannels::default())
+        );
+        Ok(())
     }
 
     /// Ask before `--reset-sessions` switches the speaker off, unless
@@ -293,43 +211,61 @@ impl Counter {
         }
         Ok(())
     }
-
-    /// The speaker switched itself off with `left` sessions left before
-    /// the one that did it: start its count from zero.
-    fn finish(&self, left: u32, predicted: Option<u32>) -> Result<()> {
-        self.change(SessionStore::reset);
-        let predicted = match predicted {
-            Some(p) => format!(" (the count here said at most {p})"),
-            None => String::new(),
-        };
-        println!("The speaker switched itself off: it had {left} sessions left{predicted}.");
-        println!(
-            "Put it on charge and switch it on with its button: its count starts from zero, at \
-             most {} sessions.",
-            sessions_left(0, OpenChannels::default())
-        );
-        Ok(())
-    }
 }
 
-/// True when an opening failed because the speaker did not answer, or
-/// because its link was being set up or torn down: what a speaker that
-/// is off, or not answering for a moment, makes `connect()` return.
-/// Anything else, such as a Bluetooth adapter that is switched off,
-/// stops `--reset-sessions`.
-fn is_unanswered(error: &BoseError) -> bool {
-    match error {
-        BoseError::Unreachable { .. } => true,
-        BoseError::Connect { source, .. } => matches!(
-            source.raw_os_error(),
-            Some(
-                libc::ECONNREFUSED
-                    | libc::EBUSY
-                    | libc::EALREADY
-                    | libc::ECONNRESET
-                    | libc::ECONNABORTED
-            )
-        ),
-        _ => false,
+/// `--reset-sessions` on a terminal.
+struct CliHost<'a, F> {
+    open: F,
+    address: &'a str,
+    path: String,
+}
+
+impl<F> ResetHost for CliHost<'_, F>
+where
+    F: Fn() -> BoseResult<BoseDevice>,
+{
+    fn session(&mut self) -> BoseResult<()> {
+        (self.open)().map(drop)
+    }
+
+    fn is_connected(&mut self) -> std::io::Result<bool> {
+        bluez::is_connected(self.address).map_err(|e| std::io::Error::other(format!("{e:#}")))
+    }
+
+    fn wait(&mut self, pause: Duration) -> bool {
+        std::thread::sleep(pause);
+        true
+    }
+
+    fn report(&mut self, event: ResetEvent<'_>) {
+        match event {
+            ResetEvent::Session {
+                number,
+                no_reply: None,
+            } => eprintln!("session {number}: opened and closed"),
+            ResetEvent::Session {
+                number,
+                no_reply: Some(e),
+            } => eprintln!("session {number}: no reply ({e})"),
+            ResetEvent::Unanswered {
+                error,
+                still_connected,
+            } => {
+                let still = if still_connected {
+                    ", although BlueZ still reports it connected"
+                } else {
+                    ""
+                };
+                eprintln!(
+                    "the speaker does not answer yet ({error}){still}; trying again in {} s",
+                    RESET_RETRY.as_secs()
+                );
+            }
+            ResetEvent::Store(e) => eprintln!(
+                "warning: cannot update the session count in {}: {e}",
+                self.path
+            ),
+            _ => {}
+        }
     }
 }

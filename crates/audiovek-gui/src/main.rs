@@ -9,6 +9,7 @@ use gtk::glib;
 use gtk::prelude::*;
 use once_cell::sync::OnceCell;
 
+use audiovek::session_count::OpenError;
 use audiovek_gui::app::model::{
     AppModel, AppMsg, ConnectionState, LostDevice, Page, TICK_INTERVAL_MS,
 };
@@ -18,6 +19,7 @@ use audiovek_gui::services::device::{
     DeviceService, DeviceSnapshot, MockScenario, MockService, RealService,
 };
 use audiovek_gui::services::notifications::{NotificationLevel, Notifications};
+use audiovek_gui::services::sessions::{self, ResetFailure, ResetState};
 use audiovek_gui::t;
 use audiovek_gui::transport;
 
@@ -524,7 +526,10 @@ fn activate(
             let reload_after = !skip
                 && matches!(
                     msg,
-                    AppMsg::Connect(_) | AppMsg::Disconnect | AppMsg::Refresh
+                    AppMsg::Connect(_)
+                        | AppMsg::Disconnect
+                        | AppMsg::Refresh
+                        | AppMsg::ResetSessions
                 );
             let playback_after = matches!(msg, AppMsg::Playback { .. } | AppMsg::SendMediaKey(_));
             let connect_after = matches!(msg, AppMsg::Connect(_));
@@ -1106,7 +1111,16 @@ fn before_call(model: &mut AppModel, msg: &AppMsg) -> bool {
             model.snapshot = None;
             model.history.clear();
             model.modes_error = None;
+            model.last_session_refused = None;
             model.connection = ConnectionState::Connecting(address.clone());
+            true
+        }
+        AppMsg::ResetSessions => {
+            // Here, not on the device thread: a stop asked before the
+            // reset starts is heard, and an earlier reset's end is not
+            // shown.
+            sessions::begin();
+            model.sessions_resetting = true;
             true
         }
         AppMsg::JoinParty { .. }
@@ -1233,10 +1247,22 @@ fn lose_device(model: &mut AppModel, address: Option<String>) {
 /// library's message, or a translated one when the device did not
 /// answer.
 fn connect_error_text(e: &anyhow::Error) -> String {
+    if is_no_sessions_left(e) {
+        return t!("hero-no-sessions-left");
+    }
     match e.downcast_ref::<audiovek::BoseError>() {
         Some(audiovek::BoseError::Unreachable { .. }) => t!("hero-failed-unreachable"),
         _ => e.to_string(),
     }
+}
+
+/// The window refused the connection: the session would switch a
+/// SoundLink Color II off.
+fn is_no_sessions_left(e: &anyhow::Error) -> bool {
+    matches!(
+        e.downcast_ref::<OpenError>(),
+        Some(OpenError::NoSessionsLeft)
+    )
 }
 
 /// Whether BlueZ's view of a lost device says it is time to open the
@@ -1276,6 +1302,8 @@ struct Shown {
     modes_error: Option<String>,
     device_busy: bool,
     avrcp_player_busy: bool,
+    sessions_resetting: bool,
+    last_session_refused: Option<String>,
     /// What plays, without the position: the window advances that by
     /// itself, so a new position alone does not redraw the page.
     music: Option<audiovek_gui::services::NowPlaying>,
@@ -1293,6 +1321,8 @@ impl Shown {
             modes_error: model.modes_error.clone(),
             device_busy: model.device_busy,
             avrcp_player_busy: model.avrcp_player_busy,
+            sessions_resetting: model.sessions_resetting,
+            last_session_refused: model.last_session_refused.clone(),
             music: model.music.clone().map(|mut m| {
                 m.position = None;
                 m
@@ -1426,6 +1456,21 @@ fn call_service(service: &Arc<dyn DeviceService>, msg: &AppMsg, quiet_mode: bool
         M::Connect(address) => snap(service.connect(address)),
         M::Disconnect => {
             service.disconnect();
+            Outcome::None
+        }
+        M::AllowLastSession => {
+            service.allow_last_session();
+            Outcome::None
+        }
+        M::ResetSessions => {
+            if let Err(e) = service.reset_sessions() {
+                tracing::warn!(target: "sessions", "reset: {e}");
+                // It failed before it ran: the progress dialog waits for
+                // an end.
+                if matches!(sessions::state(), Some(ResetState::Running { .. })) {
+                    sessions::set_state(ResetState::Done(Err(ResetFailure::Other(e.to_string()))));
+                }
+            }
             Outcome::None
         }
         M::ReloadDevices => Outcome::Devices {
@@ -1573,7 +1618,12 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                 tracing::warn!(target: "device", "connect {address}: {e}");
                 model.log_error(format!("connect {address}: {e}"));
                 model.snapshot = None;
-                model.connection = if model.auto_reconnect.take().as_deref() == Some(&address) {
+                model.connection = if is_no_sessions_left(&e) {
+                    // Never by itself: the card offers to connect anyway.
+                    model.auto_reconnect = None;
+                    model.last_session_refused = Some(address);
+                    ConnectionState::Error(connect_error_text(&e))
+                } else if model.auto_reconnect.take().as_deref() == Some(&address) {
                     // Still not answering: wait for the link again.
                     let mut lost = LostDevice::new(address);
                     lost.link_dropped = true;
@@ -1583,6 +1633,31 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                 };
             }
         },
+        M::AllowLastSession => {
+            model.log_info("the next connection may switch the speaker off");
+        }
+        M::ResetSessions => {
+            model.sessions_resetting = false;
+            match sessions::state() {
+                Some(ResetState::Done(Ok(end))) => {
+                    // Its count starts from zero; the page shows it
+                    // until the window sees the speaker go.
+                    if let Some(count) = model.snapshot.as_mut().and_then(|s| s.sessions.as_mut()) {
+                        count.used = Some(0);
+                        // Switched off: no channel is open.
+                        count.open_places = 0;
+                    }
+                    model.log_success(format!(
+                        "session count reset: the speaker had {} sessions left",
+                        end.left
+                    ))
+                }
+                Some(ResetState::Done(Err(failure))) => {
+                    model.log_error(format!("session count reset: {failure:?}"))
+                }
+                _ => {}
+            }
+        }
         M::Disconnect => {
             if let Some(snap) = model.snapshot.take() {
                 tracing::info!(target: "device", "disconnected from {}", snap.name);
@@ -2160,6 +2235,26 @@ mod tests {
         assert!(
             matches!(&m.connection, ConnectionState::Error(e) if *e == t!("hero-failed-unreachable"))
         );
+    }
+
+    #[test]
+    fn a_refused_last_session_is_not_tried_again_by_itself() {
+        let mut m = model();
+        m.auto_reconnect = Some(LOST.to_owned());
+        before_call(&mut m, &AppMsg::Connect(LOST.to_owned()));
+        apply(
+            &mut m,
+            AppMsg::Connect(LOST.to_owned()),
+            Outcome::Snapshot(Err(OpenError::NoSessionsLeft.into())),
+        );
+        assert!(
+            matches!(&m.connection, ConnectionState::Error(e) if *e == t!("hero-no-sessions-left"))
+        );
+        assert_eq!(m.auto_reconnect, None);
+        assert_eq!(m.last_session_refused.as_deref(), Some(LOST));
+        // Connecting anyway clears it.
+        before_call(&mut m, &AppMsg::Connect(LOST.to_owned()));
+        assert_eq!(m.last_session_refused, None);
     }
 
     #[test]

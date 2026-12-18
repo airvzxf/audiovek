@@ -189,6 +189,12 @@ pub struct AppModel {
     /// The window is opening the connection to a lost device again by
     /// itself; if that fails, the device stays lost.
     pub auto_reconnect: Option<String>,
+    /// A reset of the session count runs.
+    pub sessions_resetting: bool,
+    /// The SoundLink Color II whose connection the window refused: its
+    /// next session switches it off. The device card offers to connect
+    /// anyway.
+    pub last_session_refused: Option<String>,
     /// What plays now, and when it was read (to advance the position
     /// shown while it plays).
     pub music: Option<NowPlaying>,
@@ -226,6 +232,8 @@ impl AppModel {
             command_error: None,
             avrcp_player_busy: false,
             auto_reconnect: None,
+            sessions_resetting: false,
+            last_session_refused: None,
             music: None,
             music_read_at: None,
             log: vec![LogEntry {
@@ -397,6 +405,13 @@ pub enum AppMsg {
 
     /// Close the connection to the current device.
     Disconnect,
+
+    /// Let the next `Connect` take the session that switches a
+    /// SoundLink Color II off, which the window refuses otherwise.
+    AllowLastSession,
+    /// Open sessions until the SoundLink Color II switches itself off,
+    /// so that its session count starts from zero. Takes minutes.
+    ResetSessions,
 
     /// Re-read the Bose devices paired with this computer.
     ReloadDevices,

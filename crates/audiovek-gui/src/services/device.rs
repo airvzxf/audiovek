@@ -18,6 +18,9 @@ use std::time::Duration;
 use anyhow::{anyhow, bail, Result};
 use parking_lot::Mutex;
 
+use audiovek::session_count::{
+    sessions_left, OpenChannels, OpenError, ResetEnd, PLACES_PER_SESSION,
+};
 use audiovek::types::Device as DeviceInfo;
 use audiovek::{
     AudioModeSettings, AudioModeSlot, AutoOff as AutoOffWire, BdAddr, BoseDevice, BoseError,
@@ -27,6 +30,7 @@ use audiovek::{
 
 use crate::services::audio::QUIET_BEFORE_JOIN;
 use crate::services::bluetooth::PairedBose;
+use crate::services::sessions::{self, ResetFailure, ResetState, SessionCount};
 use crate::services::swap::{self, MovedTo, SwapStage};
 use crate::transport::{self, MockHandle};
 
@@ -155,6 +159,9 @@ pub struct DeviceSnapshot {
     /// with BlueZ; `None` unless the device is a SoundLink Color II
     /// and this computer is its active source.
     pub avrcp_player: Option<crate::services::mpris::AvrcpPlayer>,
+    /// The session count; `None` unless the device is a SoundLink
+    /// Color II.
+    pub sessions: Option<SessionCount>,
 }
 
 /// Concrete boxed service.
@@ -248,6 +255,20 @@ pub trait DeviceService: Send + Sync + 'static {
     /// `None` when it is not known.
     fn audio_state(&self) -> Option<audiovek::AudioState> {
         None
+    }
+
+    /// Let the next connection take the session that switches a
+    /// SoundLink Color II off, which is refused otherwise
+    /// ([`OpenError::NoSessionsLeft`]). Only the next
+    /// [`DeviceService::connect`] can use it.
+    fn allow_last_session(&self) {}
+
+    /// Open sessions until the SoundLink Color II switches itself off,
+    /// so that its count starts from zero, recording how it goes in
+    /// [`sessions::state`]; call [`sessions::begin`] first. Closes the
+    /// connection, and blocks for minutes.
+    fn reset_sessions(&self) -> Result<ResetEnd> {
+        bail!("this device has no session count")
     }
 
     fn set_name(&self, name: &str) -> Result<DeviceSnapshot>;
@@ -375,6 +396,10 @@ pub struct MockService {
     handle: MockHandle,
     scenario: MockScenario,
     experimental: AtomicBool,
+    /// Places the simulated SoundLink Color II has used.
+    sessions_used: Mutex<Option<u32>>,
+    /// See [`DeviceService::allow_last_session`].
+    allow_last: AtomicBool,
 }
 
 impl MockService {
@@ -387,6 +412,28 @@ impl MockService {
             handle,
             scenario,
             experimental: AtomicBool::new(false),
+            // Three sessions left, two once the window connects.
+            sessions_used: Mutex::new(Some(12)),
+            allow_last: AtomicBool::new(false),
+        }
+    }
+
+    /// Count a simulated session like [`audiovek::session_count::SessionCounter::admit`].
+    fn admit_session(&self) -> Result<()> {
+        let refuse_last = !self.allow_last.swap(false, Ordering::Relaxed);
+        if self.scenario != MockScenario::Speaker {
+            return Ok(());
+        }
+        let mut used = self.sessions_used.lock();
+        match *used {
+            Some(n) if refuse_last && sessions_left(n, OpenChannels::default()) == 0 => {
+                Err(OpenError::NoSessionsLeft.into())
+            }
+            Some(n) => {
+                *used = Some(n + PLACES_PER_SESSION);
+                Ok(())
+            }
+            None => Ok(()),
         }
     }
 
@@ -469,6 +516,10 @@ impl MockService {
                 .then(|| state.audio_modes.clone()),
             audio_rate: None,
             avrcp_player: None,
+            sessions: (self.scenario == MockScenario::Speaker).then(|| SessionCount {
+                used: *self.sessions_used.lock(),
+                open_places: 0,
+            }),
         }
     }
 }
@@ -485,6 +536,7 @@ impl DeviceService for MockService {
             }
             .into());
         }
+        self.admit_session()?;
         let mut state = self.handle.write();
         state.connected = true;
         Ok(self.snapshot_from(&state))
@@ -492,6 +544,38 @@ impl DeviceService for MockService {
 
     fn disconnect(&self) {
         self.handle.write().connected = false;
+    }
+
+    fn allow_last_session(&self) {
+        self.allow_last.store(true, Ordering::Relaxed);
+    }
+
+    fn reset_sessions(&self) -> Result<ResetEnd> {
+        if self.scenario != MockScenario::Speaker {
+            bail!("this device has no session count");
+        }
+        let used = self.sessions_used.lock().unwrap_or(0);
+        // Closing the window's connection is session 1, and the one
+        // after the sessions left switches the speaker off. The end
+        // counts the sessions left after the window's, as `run` does.
+        let left = sessions_left(used, OpenChannels::default());
+        for number in 1..=left + 2 {
+            if number > 1 && !sessions::pause(Duration::from_secs(1)) {
+                sessions::set_state(ResetState::Done(Err(ResetFailure::Stopped)));
+                bail!("the reset was stopped (simulated)");
+            }
+            sessions::set_state(ResetState::Running {
+                sessions: number,
+                waiting: false,
+            });
+        }
+        *self.sessions_used.lock() = Some(0);
+        let end = ResetEnd {
+            left,
+            predicted: Some(left),
+        };
+        sessions::set_state(ResetState::Done(Ok(end)));
+        Ok(end)
     }
 
     fn known_devices(&self) -> Result<Vec<PairedBose>> {
@@ -784,6 +868,10 @@ pub struct RealService {
     inner: Mutex<RealInner>,
     /// The "experimental features" preference.
     experimental: AtomicBool,
+    /// See [`DeviceService::allow_last_session`].
+    allow_last: AtomicBool,
+    /// A reset of the session count runs: no connection may open.
+    resetting: AtomicBool,
 }
 
 #[derive(Default)]
@@ -812,6 +900,8 @@ impl RealService {
         Self {
             inner: Mutex::new(RealInner::default()),
             experimental: AtomicBool::new(false),
+            allow_last: AtomicBool::new(false),
+            resetting: AtomicBool::new(false),
         }
     }
 
@@ -822,11 +912,15 @@ impl RealService {
     fn with_device<T>(&self, f: impl FnOnce(&mut BoseDevice) -> BoseResult<T>) -> Result<T> {
         let mut inner = self.inner.lock();
         if inner.device.is_none() {
+            if self.resetting.load(Ordering::Relaxed) {
+                bail!("the session count of the device is being reset");
+            }
             let address = inner
                 .address
                 .clone()
                 .ok_or_else(|| anyhow!("no device address; connect first"))?;
-            let mut device = BoseDevice::open(&address)?;
+            let refuse_last = !self.allow_last.swap(false, Ordering::Relaxed);
+            let mut device = open_counted(&address, refuse_last)?;
             subscribe_to_volume(&mut device);
             inner.device = Some(device);
         }
@@ -856,13 +950,13 @@ impl RealService {
 
     /// Every getter a snapshot needs, over one connection.
     fn read_snapshot(&self) -> Result<DeviceSnapshot> {
-        let address = self.inner.lock().address.clone().unwrap_or_default();
-        let audio = crate::services::bluetooth::audio_state(&address);
-        let audio_rate = crate::services::bluetooth::audio_sample_rate(&address);
-        let address = BdAddr::from_canonical(&address).unwrap_or(BdAddr::ANY);
+        let text = self.inner.lock().address.clone().unwrap_or_default();
+        let audio = crate::services::bluetooth::audio_state(&text);
+        let audio_rate = crate::services::bluetooth::audio_sample_rate(&text);
+        let address = BdAddr::from_canonical(&text).unwrap_or(BdAddr::ANY);
         let mut local_source_max = None;
         let experimental = self.experimental.load(Ordering::Relaxed);
-        let snapshot = self.with_device(|dev| {
+        let mut snapshot = self.with_device(|dev| {
             let (device_id, _index) = dev.device_id()?;
             let status = dev.device_status()?;
             let firmware = dev.firmware_version()?;
@@ -927,8 +1021,11 @@ impl RealService {
                 audio_modes,
                 audio_rate,
                 avrcp_player,
+                sessions: None,
             })
         })?;
+        // After the opening, which counts a session.
+        snapshot.sessions = sessions::count(&text);
         self.inner.lock().local_source_max = local_source_max;
         Ok(snapshot)
     }
@@ -941,6 +1038,25 @@ impl RealService {
         self.with_device(f)?;
         self.read_snapshot()
     }
+}
+
+/// Open the connection to `address`, counting it when the device is a
+/// SoundLink Color II; with `refuse_last`, refuse the session that
+/// switches it off ([`OpenError::NoSessionsLeft`]). Blocking.
+fn open_counted(address: &str, refuse_last: bool) -> Result<BoseDevice> {
+    let Some(counter) = sessions::counter(address) else {
+        return Ok(BoseDevice::open(address)?);
+    };
+    let warn = |e: &std::io::Error| {
+        tracing::warn!(target: "sessions", "cannot update the session count: {e}");
+    };
+    counter
+        .open(refuse_last, || BoseDevice::open(address), warn)
+        .map_err(|e| match e {
+            // The callers look for the device's own errors.
+            OpenError::Device(e) => anyhow::Error::from(e),
+            e => anyhow::Error::from(e),
+        })
 }
 
 /// Errors after which the socket can no longer be trusted.
@@ -1071,7 +1187,9 @@ impl DeviceService for RealService {
                 inner.address = Some(address.to_string());
             }
         }
-        self.read_snapshot()
+        let snapshot = self.read_snapshot();
+        self.allow_last.store(false, Ordering::Relaxed);
+        snapshot
     }
 
     fn refresh(&self) -> Result<DeviceSnapshot> {
@@ -1097,6 +1215,31 @@ impl DeviceService for RealService {
     fn audio_state(&self) -> Option<audiovek::AudioState> {
         let address = self.inner.lock().address.clone()?;
         crate::services::bluetooth::audio_state(&address)
+    }
+
+    fn allow_last_session(&self) {
+        self.allow_last.store(true, Ordering::Relaxed);
+    }
+
+    fn reset_sessions(&self) -> Result<ResetEnd> {
+        let address = self
+            .inner
+            .lock()
+            .address
+            .clone()
+            .ok_or_else(|| anyhow!("no device address; connect first"))?;
+        let counter = sessions::counter(&address)
+            .ok_or_else(|| anyhow!("{address} is not a SoundLink Color II"))?;
+        let just_closed = {
+            let mut inner = self.inner.lock();
+            self.resetting.store(true, Ordering::Relaxed);
+            // Dropping the device closes the socket.
+            inner.device.take().is_some()
+        };
+        // Without the lock: the reset takes minutes.
+        let result = sessions::run(&counter, &address, just_closed);
+        self.resetting.store(false, Ordering::Relaxed);
+        result.map_err(|e| anyhow!("the reset stopped: {e:?}"))
     }
 
     fn set_name(&self, name: &str) -> Result<DeviceSnapshot> {
@@ -1715,6 +1858,41 @@ mod tests {
             Some(MockScenario::Connected)
         );
         assert_eq!(MockScenario::from_env_value("0"), None);
+    }
+
+    #[test]
+    fn the_simulated_speaker_refuses_its_last_session_and_resets() {
+        let handle = mock_service().handle.clone();
+        let svc = MockService::with_scenario(handle, MockScenario::Speaker);
+        let left = |svc: &MockService| {
+            let snapshot = svc.connect(transport::demo::DEVICE).expect("connect");
+            snapshot.sessions.and_then(|s| s.left())
+        };
+        // 12 places used, then 2 for each connection.
+        assert_eq!(left(&svc), Some(2));
+        assert_eq!(left(&svc), Some(1));
+        assert_eq!(left(&svc), Some(0));
+        let refused = svc
+            .connect(transport::demo::DEVICE)
+            .expect_err("the last session");
+        assert!(matches!(
+            refused.downcast_ref::<OpenError>(),
+            Some(OpenError::NoSessionsLeft)
+        ));
+        svc.allow_last_session();
+        assert_eq!(left(&svc), Some(0));
+
+        sessions::begin();
+        let end = svc.reset_sessions().expect("reset");
+        assert_eq!(
+            end,
+            ResetEnd {
+                left: 0,
+                predicted: Some(0)
+            }
+        );
+        assert_eq!(sessions::state(), Some(ResetState::Done(Ok(end))));
+        assert_eq!(svc.snapshot().sessions.and_then(|s| s.used), Some(0));
     }
 
     #[test]
