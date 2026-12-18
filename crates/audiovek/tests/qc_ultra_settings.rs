@@ -3,8 +3,11 @@
 //! Bose app showed the new value; every reply is the captured one.
 //! QC35 requests marked "C" are the bytes of the original `based.c`.
 
+// `MemoryStream` needs `test-util`; see the dev-dependencies in Cargo.toml.
+#![cfg(feature = "test-util")]
+
+use audiovek::test_util::MemoryStream;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -28,10 +31,10 @@ const HANG_LIMIT: Duration = Duration::from_secs(5);
 fn run_against_device<R, C, D>(device: D, client: C) -> R
 where
     R: Send + 'static,
-    C: FnOnce(&mut UnixStream) -> R + Send + 'static,
-    D: FnOnce(&mut UnixStream) + Send + 'static,
+    C: FnOnce(&mut MemoryStream) -> R + Send + 'static,
+    D: FnOnce(&mut MemoryStream) + Send + 'static,
 {
-    let (mut client_end, mut device_end) = UnixStream::pair().expect("UnixStream::pair");
+    let (mut client_end, mut device_end) = MemoryStream::pair();
     let device_thread = thread::spawn(move || device(&mut device_end));
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -54,19 +57,19 @@ fn bytes(hex: &str) -> Vec<u8> {
 }
 
 /// Read one request on the device side and check it.
-fn expect_request(device: &mut UnixStream, hex: &str) {
+fn expect_request(device: &mut MemoryStream, hex: &str) {
     let expected = bytes(hex);
     let mut got = vec![0u8; expected.len()];
     device.read_exact(&mut got).expect("read request");
     assert_eq!(got, expected, "unexpected request bytes");
 }
 
-fn answer(device: &mut UnixStream, hex: &str) {
+fn answer(device: &mut MemoryStream, hex: &str) {
     device.write_all(&bytes(hex)).expect("write reply");
 }
 
 /// The client sent nothing more and closed the connection.
-fn expect_nothing_more(device: &mut UnixStream) {
+fn expect_nothing_more(device: &mut MemoryStream) {
     let mut buf = [0u8; 16];
     let n = device.read(&mut buf).expect("read");
     assert_eq!(n, 0, "unexpected extra request {:02x?}", &buf[..n]);
@@ -155,7 +158,7 @@ fn the_battery_prompt_is_the_last_byte_of_the_language_payload() {
             expect_request(d, "01 03 01 00");
             answer(d, "01 03 03 07 a6 00 01 81 5e 01 01");
         },
-        get_battery_prompt::<UnixStream>,
+        get_battery_prompt::<MemoryStream>,
     );
     assert!(on.expect("get_battery_prompt"));
 }
@@ -234,7 +237,7 @@ fn the_equalizer_reports_three_bands_with_their_range() {
             expect_request(d, "01 07 01 00");
             answer(d, "01 07 03 0c f6 0a 05 00 f6 0a 00 01 f6 0a fd 02");
         },
-        get_equalizer::<UnixStream>,
+        get_equalizer::<MemoryStream>,
     )
     .expect("get_equalizer");
     assert_eq!(
@@ -303,7 +306,7 @@ fn immersive_audio_reads_motion() {
             expect_request(d, "05 0f 01 00");
             answer(d, "05 0f 03 01 02");
         },
-        get_immersive_audio::<UnixStream>,
+        get_immersive_audio::<MemoryStream>,
     );
     assert_eq!(
         setting.expect("get_immersive_audio"),
@@ -365,7 +368,7 @@ fn the_shortcut_reads_battery_level() {
             expect_request(d, "01 09 01 00");
             answer(d, "01 09 03 07 80 09 03 00 09 40 0a");
         },
-        get_shortcut::<UnixStream>,
+        get_shortcut::<MemoryStream>,
     );
     assert_eq!(action.expect("get_shortcut"), ShortcutAction::BatteryLevel);
 }

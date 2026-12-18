@@ -59,6 +59,8 @@ pub mod io;
 pub mod profile;
 pub mod protocol;
 pub mod session_count;
+#[cfg(any(test, feature = "test-util"))]
+pub mod test_util;
 pub mod types;
 pub mod util;
 

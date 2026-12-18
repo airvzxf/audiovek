@@ -5,8 +5,11 @@
 //! the library talks to, the "Black" one (2C:41:A1:0B:7C:82) is joined
 //! to it, and the laptop D4:6D:6D:17:4D:A4 is the music source.
 
+// `MemoryStream` needs `test-util`; see the dev-dependencies in Cargo.toml.
+#![cfg(feature = "test-util")]
+
+use audiovek::test_util::MemoryStream;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -40,10 +43,10 @@ const PROMPTS_ON: [u8; 9] = [0x01, 0x03, 0x03, 0x05, 0xa6, 0x00, 0x04, 0xcf, 0xd
 fn run_against_device<R, C, D>(device: D, client: C) -> R
 where
     R: Send + 'static,
-    C: FnOnce(&mut UnixStream) -> R + Send + 'static,
-    D: FnOnce(&mut UnixStream) + Send + 'static,
+    C: FnOnce(&mut MemoryStream) -> R + Send + 'static,
+    D: FnOnce(&mut MemoryStream) + Send + 'static,
 {
-    let (mut client_end, mut device_end) = UnixStream::pair().expect("UnixStream::pair");
+    let (mut client_end, mut device_end) = MemoryStream::pair();
     client_end
         .set_read_timeout(Some(RECEIVE_TIMEOUT))
         .expect("set_read_timeout");
@@ -60,13 +63,13 @@ where
 }
 
 /// Read one request on the device side and check it.
-fn expect_request(device: &mut UnixStream, expected: &[u8]) {
+fn expect_request(device: &mut MemoryStream, expected: &[u8]) {
     let mut got = vec![0u8; expected.len()];
     device.read_exact(&mut got).expect("read request");
     assert_eq!(got, expected, "unexpected request bytes");
 }
 
-fn answer(device: &mut UnixStream, reply: &[u8]) {
+fn answer(device: &mut MemoryStream, reply: &[u8]) {
     device.write_all(reply).expect("write reply");
 }
 

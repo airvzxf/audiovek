@@ -15,9 +15,9 @@
 //!
 //! The protocol functions are **generic** over [`crate::io::BoseIo`]:
 //! production code passes a `Connection` (RFCOMM socket) and tests
-//! pass a `UnixStream` pair. This keeps the byte-level guarantees
-//! in one place while making the protocol layer headlessly
-//! testable.
+//! pass the in-memory `test_util::MemoryStream` pair. This keeps the
+//! byte-level guarantees in one place while making the protocol layer
+//! headlessly testable.
 //!
 //! ## Byte-order guarantee
 //!
@@ -459,7 +459,7 @@ pub fn has_party_mode(device_id: u16) -> bool {
 /// deviation from the C source: it made `--send-packet` block for
 /// at least one full `SO_RCVTIMEO` (1 s on `Connection`) after the
 /// device finished sending, and it caused infinite hangs in
-/// `UnixStream`-driven tests that don't set a receive timeout
+/// tests that drive it over a stream pair with no receive timeout
 /// (see `tests/send_packet_timeout.rs`). Reverted to a single
 /// `read()` to match `based.c` byte-for-byte.
 pub fn send_packet<I: BoseIo>(io: &mut I, send: &[u8]) -> BoseResult<Vec<u8>> {
@@ -2388,7 +2388,7 @@ mod tests {
     // live captures against two SoundLink Color II speakers and from
     // DEVELOPMENT.md.
     //
-    // These tests are hermetic: they use `UnixStream` to drive the
+    // These tests are hermetic: they use `MemoryStream` to drive the
     // protocol side and verify the byte sequence is correct *regardless*
     // of whether the real Bose firmware still emits the same bytes in
     // the future. If a future firmware revision changes a header byte
@@ -2399,29 +2399,29 @@ mod tests {
         // The closures below look like `|c| get_active_source(c)`,
         // which clippy flags as a redundant closure. They aren't —
         // the closure is required to fix the generic `BoseIo` type
-        // parameter to `UnixStream`. Suppress the lint for this
+        // parameter to `MemoryStream`. Suppress the lint for this
         // module.
         #![allow(clippy::redundant_closure)]
 
         use super::*;
+        use crate::test_util::MemoryStream;
         use crate::types::MediaKey;
         use std::io::{Read, Write};
-        use std::os::unix::net::UnixStream;
         use std::sync::mpsc;
         use std::thread;
         use std::time::{Duration, Instant};
 
-        /// Drive `client_op` on a fresh `UnixStream` pair, with
+        /// Drive `client_op` on a fresh `MemoryStream` pair, with
         /// `device_side` simulating the Bose device in a background
         /// thread. `device_side` runs with a 5-second hard timeout so
         /// a buggy client can't hang the test forever.
         fn drive<F, G, R>(device_side: G, client_op: F) -> R
         where
-            F: FnOnce(&mut UnixStream) -> R + Send + 'static,
-            G: FnOnce(&mut UnixStream) + Send + 'static,
+            F: FnOnce(&mut MemoryStream) -> R + Send + 'static,
+            G: FnOnce(&mut MemoryStream) + Send + 'static,
             R: Send + 'static,
         {
-            let (mut client, mut server) = UnixStream::pair().expect("UnixStream::pair");
+            let (mut client, mut server) = MemoryStream::pair();
             let (tx, rx) = mpsc::channel();
 
             let server_handle = thread::spawn(move || {
@@ -2446,7 +2446,7 @@ mod tests {
         /// Drain whatever the client sent, then write `reply` back.
         /// The drain reads up to 64 bytes, which is enough for every
         /// command in this module (longest send is 5 bytes).
-        fn reply(server: &mut UnixStream, reply: &[u8]) {
+        fn reply(server: &mut MemoryStream, reply: &[u8]) {
             let mut buf = [0u8; 64];
             let _ = server.read(&mut buf);
             if !reply.is_empty() {
@@ -2702,7 +2702,7 @@ mod tests {
 
         #[test]
         fn take_volume_change_returns_the_newest_level_without_waiting() {
-            let (mut client, mut server) = UnixStream::pair().unwrap();
+            let (mut client, mut server) = MemoryStream::pair();
             let start = Instant::now();
             assert_eq!(take_volume_change(&mut client).unwrap(), None);
             assert!(start.elapsed() < Duration::from_millis(100));

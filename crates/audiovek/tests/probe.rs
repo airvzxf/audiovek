@@ -5,8 +5,11 @@
 //! The replies are synthetic, in the shape of the captures in
 //! `docs/protocol.md`.
 
+// `MemoryStream` needs `test-util`; see the dev-dependencies in Cargo.toml.
+#![cfg(feature = "test-util")]
+
+use audiovek::test_util::MemoryStream;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::thread;
 
 use audiovek::profile::Feature;
@@ -15,7 +18,7 @@ use audiovek::protocol::probe;
 /// Probe `block.function` against a fake device that checks the request
 /// and answers `reply`.
 fn probe_with_reply(block: u8, function: u8, reply: &'static [u8]) -> Vec<u8> {
-    let (mut client, mut device) = UnixStream::pair().expect("UnixStream::pair");
+    let (mut client, mut device) = MemoryStream::pair();
     let fake = thread::spawn(move || {
         let mut request = [0u8; 4];
         device.read_exact(&mut request).expect("read request");
@@ -55,7 +58,7 @@ fn notifications_and_processing_packets_are_skipped() {
 
 #[test]
 fn no_answer_is_an_error() {
-    let (mut client, device) = UnixStream::pair().expect("UnixStream::pair");
+    let (mut client, device) = MemoryStream::pair();
     drop(device);
     assert!(probe(&mut client, 0x01, 0x0b).is_err());
 }

@@ -1,6 +1,6 @@
 //! Integration tests for the protocol layer.
 //!
-//! These tests build a `UnixStream` pair and use one end as a fake
+//! These tests build a `MemoryStream` pair and use one end as a fake
 //! Bose device: the test thread drives the protocol module against
 //! the other end, and a mock-side routine reads what the protocol
 //! sent, then writes the device's expected reply. We assert
@@ -16,8 +16,11 @@
 //! No Bluetooth hardware required; runs in CI on the standard
 //! GitHub-hosted Ubuntu runner.
 
+// `MemoryStream` needs `test-util`; see the dev-dependencies in Cargo.toml.
+#![cfg(feature = "test-util")]
+
+use audiovek::test_util::MemoryStream;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::thread;
 use std::time::Duration;
 
@@ -33,11 +36,11 @@ use audiovek::{
     SelfVoice, ShortcutAction, Volume, VP_ENABLE_BIT,
 };
 
-/// Helper: create a `UnixStream` pair and hand back (client, server)
+/// Helper: create a `MemoryStream` pair and hand back (client, server)
 /// streams. The `client` end is what the protocol module sees; the
 /// `server` end is driven by the mock-device thread.
-fn mock_pair() -> (UnixStream, UnixStream) {
-    UnixStream::pair().expect("UnixStream::pair")
+fn mock_pair() -> (MemoryStream, MemoryStream) {
+    MemoryStream::pair()
 }
 
 /// Run `client_op` in a thread and let the server end simulate the
@@ -46,8 +49,8 @@ fn mock_pair() -> (UnixStream, UnixStream) {
 /// device's expected response.
 fn with_mock_device<F, G, R>(client_op: F, server_op: G) -> R
 where
-    F: FnOnce(&mut UnixStream) -> R + Send + 'static,
-    G: FnOnce(&mut UnixStream) + Send + 'static,
+    F: FnOnce(&mut MemoryStream) -> R + Send + 'static,
+    G: FnOnce(&mut MemoryStream) + Send + 'static,
     R: Send + 'static,
 {
     let (mut client, mut server) = mock_pair();
@@ -63,7 +66,7 @@ where
 
 // ---------------------------------------------------------------------------
 // Each test below does the same dance:
-//   1. Open a UnixStream pair.
+//   1. Open a MemoryStream pair.
 //   2. Spawn a thread that pretends to be the Bose device — it
 //      reads what the protocol sent, then writes the canned reply.
 //   3. Call the protocol function under test against the client
@@ -535,7 +538,7 @@ fn short_read_surfaces_as_error() {
 #[test]
 fn set_name_too_long_rejected_early() {
     // set_name must reject names >= MAX_NAME_LEN before sending
-    // anything on the wire. We use a UnixStream pair to detect any
+    // anything on the wire. We use a MemoryStream pair to detect any
     // accidental write.
     let (mut client, server) = mock_pair();
     let long = "x".repeat(64);
@@ -565,7 +568,7 @@ const _: u8 = audiovek::VP_MASK;
 // ---------------------------------------------------------------------------
 
 /// Read a request of `N` bytes from the mock device side and check it.
-fn expect_request<const N: usize>(server: &mut UnixStream, expected: [u8; N]) {
+fn expect_request<const N: usize>(server: &mut MemoryStream, expected: [u8; N]) {
     let mut buf = [0u8; N];
     server.read_exact(&mut buf).unwrap();
     assert_eq!(buf, expected);

@@ -27,6 +27,16 @@ default = ["ffi"]
 # build step (skips `libbluetooth-dev` probe during `cargo doc`, etc.).
 ffi = []
 
+# In-memory transport, `audiovek::test_util::MemoryStream`, to test code
+# that drives the protocol functions without a socket or a headset, on
+# any platform. The crate's own tests turn it on through the
+# dev-dependency on itself below.
+test-util = []
+
+[package.metadata.docs.rs]
+# Document the test transport of `test-util` as well.
+features = ["test-util"]
+
 [dependencies]
 thiserror = { workspace = true }
 
@@ -45,6 +55,11 @@ name = "audiovek"
 crate-type = ["rlib", "cdylib"]
 
 [dev-dependencies]
+# The crate itself with `test-util`, so the integration tests in `tests/`
+# get the in-memory transport. A dev-dependency with only a path is left
+# out of the published crate, so those tests are behind
+# `#![cfg(feature = "test-util")]`.
+audiovek = { path = ".", default-features = false, features = ["test-util"] }
 proptest = { version = "1", default-features = false, features = ["std"] }
 
 [[bin]]
