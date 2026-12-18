@@ -53,6 +53,7 @@ device-busy = Esperando al dispositivo…
 command-failed = { $what }: no funcionó ({ $error })
 hero-failed = No se pudo conectar
 hero-failed-unreachable = Está apagado o fuera de alcance.
+hero-no-sessions-left = No se conectó: la próxima sesión apagaría la bocina, y entonces necesitaría su cargador para encender.
 hero-none = Ningún dispositivo conectado
 hero-pick = Elige un dispositivo para controlarlo
 hero-rename = Renombrar dispositivo

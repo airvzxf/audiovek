@@ -54,6 +54,7 @@ device-busy = Waiting for the device…
 command-failed = { $what }: it did not work ({ $error })
 hero-failed = Could not connect
 hero-failed-unreachable = Switched off or out of range.
+hero-no-sessions-left = Not connected: the next session would switch the speaker off, and it would then need its charger to power on.
 hero-none = No device connected
 hero-pick = Pick a device to control it
 hero-rename = Rename device
