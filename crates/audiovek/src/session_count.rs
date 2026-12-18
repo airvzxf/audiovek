@@ -631,19 +631,11 @@ pub enum ResetError {
 /// because its link was being set up or torn down: what a speaker that
 /// is off, or not answering for a moment, makes `connect()` return.
 fn is_unanswered(error: &BoseError) -> bool {
-    match error {
-        BoseError::Unreachable { .. } => true,
-        BoseError::Connect { source, .. } => matches!(
-            source.raw_os_error(),
-            Some(
-                libc::ECONNREFUSED
-                    | libc::EBUSY
-                    | libc::EALREADY
-                    | libc::ECONNRESET
-                    | libc::ECONNABORTED
-            )
-        ),
-        _ => false,
+    use crate::connection::ConnectFailure::{self, *};
+    // Every variant is named, so a new one needs a decision here.
+    match ConnectFailure::of(error) {
+        Some(Unreachable | Refused | Busy | Transient | Reset | Aborted) => true,
+        Some(AdapterOff) | None => false,
     }
 }
 
@@ -1056,5 +1048,37 @@ mod tests {
         let no_reply = counter.open(false, || Err::<(), _>(BoseError::InitFailed), warn);
         assert!(matches!(no_reply, Err(OpenError::Device(_))));
         assert_eq!(counter.used().unwrap(), Some(20));
+    }
+
+    // It makes the errors of `connect()` from Linux `errno` values.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn an_unanswered_opening_is_one_the_speaker_did_not_answer_or_its_link_was_changing() {
+        let address = || "04:52:C7:BA:68:0D".to_string();
+        let connect = |code| BoseError::Connect {
+            address: address(),
+            source: io::Error::from_raw_os_error(code),
+        };
+        assert!(is_unanswered(&BoseError::Unreachable {
+            address: address()
+        }));
+        for code in [
+            libc::ECONNREFUSED,
+            libc::EBUSY,
+            libc::EALREADY,
+            libc::ECONNRESET,
+            libc::ECONNABORTED,
+        ] {
+            assert!(is_unanswered(&connect(code)), "os error {code}");
+        }
+        // A Bluetooth adapter that is switched off, or any other error.
+        for code in [libc::EHOSTUNREACH, libc::EACCES, libc::EBADE] {
+            assert!(!is_unanswered(&connect(code)), "os error {code}");
+        }
+        assert!(!is_unanswered(&BoseError::Connect {
+            address: address(),
+            source: io::Error::other("no errno"),
+        }));
+        assert!(!is_unanswered(&BoseError::InitFailed));
     }
 }
