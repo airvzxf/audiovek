@@ -22,6 +22,14 @@ the project uses [Semantic Versioning](https://semver.org/).
   the count without connecting, and `--reset-sessions` opens sessions
   until the speaker switches itself off, so that its count starts from
   zero.
+* The session count in the desktop app. The page of a SoundLink Color
+  II says how many sessions are left (only a short note while the
+  count is unknown) and can reset the count, after a confirmation, in
+  a dialog that shows how the reset goes and can stop it. The window
+  keeps one connection open, one session; it refuses the session that
+  would switch the speaker off and offers "Connect anyway" instead.
+  The Flatpak reaches the count file that the CLI keeps in
+  `~/.local/state/audiovek`.
 
 ### Fixed
 

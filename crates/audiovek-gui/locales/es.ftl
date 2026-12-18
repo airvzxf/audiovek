@@ -53,6 +53,7 @@ device-busy = Esperando al dispositivo…
 command-failed = { $what }: no funcionó ({ $error })
 hero-failed = No se pudo conectar
 hero-failed-unreachable = Está apagado o fuera de alcance.
+hero-no-sessions-left = No se conectó: la próxima sesión apagaría la bocina, y entonces necesitaría su cargador para encender.
 hero-none = Ningún dispositivo conectado
 hero-pick = Elige un dispositivo para controlarlo
 hero-rename = Renombrar dispositivo
@@ -287,3 +288,50 @@ modes-wind-subtitle = Solo con la cancelación de ruido en 10
 modes-delete-title = ¿Borrar modo de audio?
 modes-delete-body = “{ $name }” se borra de los auriculares.
 modes-delete-confirm = Borrar
+
+# Session count (SoundLink Color II)
+sessions-title = Cuenta de sesiones
+sessions-legend = Esta bocina se apaga sola tras unas 9 sesiones: una cada vez que esta app, un comando de audiovek o la app Bose Connect del teléfono abren sus controles. Su botón de encendido no reinicia la cuenta.
+sessions-left = { $left ->
+    [one] Queda como máximo 1 sesión
+   *[other] Quedan como máximo { $left } sesiones
+}
+sessions-none-left = No quedan sesiones: la próxima la apaga
+sessions-places = Estimación: { $used } de { $places } lugares usados, { $open ->
+    [one] 1 ocupado por un canal abierto
+   *[other] { $open } ocupados por canales abiertos
+}.
+sessions-reset-title = Empezar la cuenta desde cero
+sessions-reset-subtitle = Abre sesiones hasta que la bocina se apague sola; después necesita su cargador para encender.
+sessions-reset-button = Reiniciar
+sessions-reset-dialog-title = ¿Reiniciar la cuenta de sesiones?
+sessions-reset-dialog-body = AudioVek abre sesiones en “{ $name }” hasta que se apague sola (se rinde tras { $max }), para que su cuenta empiece desde cero. Después hay que ponerla a cargar y encenderla con su botón. Tarda unos minutos.
+sessions-reset-confirm = Reiniciar
+sessions-progress-title = Reiniciando la cuenta de sesiones
+sessions-progress-starting = Cerrando la conexión de esta ventana y abriendo la primera sesión…
+sessions-progress-running = { $sessions ->
+    [one] 1 sesión ha llegado a la bocina. Se apaga sola en la última.
+   *[other] { $sessions } sesiones han llegado a la bocina. Se apaga sola en la última.
+}
+sessions-progress-waiting = { $sessions ->
+    [0] Ninguna apertura ha llegado a la bocina todavía; reintentando…
+    [one] La última apertura no llegó a la bocina; reintentando… (1 sesión hasta ahora)
+   *[other] La última apertura no llegó a la bocina; reintentando… ({ $sessions } sesiones hasta ahora)
+}
+sessions-progress-stop = Detener
+sessions-progress-stopping = Deteniendo…
+sessions-progress-close = Cerrar
+sessions-end = { $left ->
+    [one] La bocina se apagó sola: le quedaba 1 sesión.
+   *[other] La bocina se apagó sola: le quedaban { $left } sesiones.
+}
+sessions-end-predicted = La cuenta de aquí decía como máximo { $predicted }.
+sessions-end-charge = Ponla a cargar y enciéndela con su botón: su cuenta empieza desde cero, con { $max } sesiones como máximo.
+sessions-failed-not-answering = La bocina nunca respondió: ¿está encendida y al alcance?
+sessions-failed-still-connected = Nada llegó a la bocina en varios minutos, y aun así Bluetooth la reporta conectada.
+sessions-failed-still-on = La bocina seguía encendida tras { $max } sesiones.
+sessions-failed-stopped = Detenido.
+sessions-failed-other = El reinicio falló: { $error }
+sessions-failed-count-kept = La cuenta guardó cada sesión que corrió.
+sessions-connect-anyway = Conectar de todos modos
+sessions-connect-anyway-tooltip = Abre la sesión que probablemente apagará la bocina.

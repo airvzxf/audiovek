@@ -9,6 +9,7 @@ pub mod media_player;
 pub mod mpris;
 pub mod notifications;
 pub mod sandbox;
+pub mod sessions;
 pub mod state;
 pub mod swap;
 pub mod tray;

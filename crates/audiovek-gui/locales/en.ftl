@@ -54,6 +54,7 @@ device-busy = Waiting for the device…
 command-failed = { $what }: it did not work ({ $error })
 hero-failed = Could not connect
 hero-failed-unreachable = Switched off or out of range.
+hero-no-sessions-left = Not connected: the next session would switch the speaker off, and it would then need its charger to power on.
 hero-none = No device connected
 hero-pick = Pick a device to control it
 hero-rename = Rename device
@@ -288,3 +289,50 @@ modes-wind-subtitle = Only with noise cancelling at 10
 modes-delete-title = Delete audio mode?
 modes-delete-body = “{ $name }” is deleted from the headphones.
 modes-delete-confirm = Delete
+
+# Session count (SoundLink Color II)
+sessions-title = Session count
+sessions-legend = This speaker switches itself off after about 9 sessions: one each time this app, an audiovek command or the phone's Bose Connect app opens its controls. Its power button does not reset the count.
+sessions-left = { $left ->
+    [one] At most 1 session left
+   *[other] At most { $left } sessions left
+}
+sessions-none-left = No sessions left: the next one switches it off
+sessions-places = An estimate: { $used } of { $places } places used, { $open ->
+    [one] 1 taken by an open channel
+   *[other] { $open } taken by open channels
+}.
+sessions-reset-title = Start the count from zero
+sessions-reset-subtitle = Opens sessions until the speaker switches itself off; it then needs its charger to power on.
+sessions-reset-button = Reset
+sessions-reset-dialog-title = Reset the session count?
+sessions-reset-dialog-body = AudioVek opens sessions on “{ $name }” until it switches itself off (it gives up after { $max }), so that its count starts from zero. It then has to be put on charge and switched on with its button. This takes a few minutes.
+sessions-reset-confirm = Reset
+sessions-progress-title = Resetting the session count
+sessions-progress-starting = Closing this window's connection and opening the first session…
+sessions-progress-running = { $sessions ->
+    [one] 1 session has reached the speaker. It switches itself off at its last one.
+   *[other] { $sessions } sessions have reached the speaker. It switches itself off at its last one.
+}
+sessions-progress-waiting = { $sessions ->
+    [0] No opening has reached the speaker yet; trying again…
+    [one] The last opening did not reach the speaker; trying again… (1 session so far)
+   *[other] The last opening did not reach the speaker; trying again… ({ $sessions } sessions so far)
+}
+sessions-progress-stop = Stop
+sessions-progress-stopping = Stopping…
+sessions-progress-close = Close
+sessions-end = { $left ->
+    [one] The speaker switched itself off: it had 1 session left.
+   *[other] The speaker switched itself off: it had { $left } sessions left.
+}
+sessions-end-predicted = The count here said at most { $predicted }.
+sessions-end-charge = Put it on charge and switch it on with its button: its count starts from zero, at most { $max } sessions.
+sessions-failed-not-answering = The speaker never answered: is it switched on and in range?
+sessions-failed-still-connected = Nothing reached the speaker for several minutes, yet Bluetooth still reports it connected.
+sessions-failed-still-on = The speaker was still on after { $max } sessions.
+sessions-failed-stopped = Stopped.
+sessions-failed-other = The reset failed: { $error }
+sessions-failed-count-kept = The count kept every session that ran.
+sessions-connect-anyway = Connect anyway
+sessions-connect-anyway-tooltip = Open the session that will probably switch the speaker off.

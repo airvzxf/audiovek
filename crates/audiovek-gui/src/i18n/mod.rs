@@ -278,4 +278,36 @@ mod tests {
         );
         assert_eq!(format(&chain, "no-such-message", &[]), None);
     }
+
+    #[test]
+    fn open_places_agree_in_number() {
+        let places = |lang: &str, open: u32| {
+            format(
+                &[bundle(lang)],
+                "sessions-places",
+                &[
+                    ("used", FluentValue::from(2)),
+                    ("places", FluentValue::from(19)),
+                    ("open", FluentValue::from(open)),
+                ],
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            places("es", 1),
+            "Estimación: 2 de 19 lugares usados, 1 ocupado por un canal abierto."
+        );
+        assert_eq!(
+            places("es", 2),
+            "Estimación: 2 de 19 lugares usados, 2 ocupados por canales abiertos."
+        );
+        assert_eq!(
+            places("en", 1),
+            "An estimate: 2 of 19 places used, 1 taken by an open channel."
+        );
+        assert_eq!(
+            places("en", 0),
+            "An estimate: 2 of 19 places used, 0 taken by open channels."
+        );
+    }
 }
