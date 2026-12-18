@@ -298,7 +298,10 @@ sessions-left = { $left ->
    *[other] At most { $left } sessions left
 }
 sessions-none-left = No sessions left: the next one switches it off
-sessions-places = An estimate: { $used } of { $places } places used, { $open } taken by open channels.
+sessions-places = An estimate: { $used } of { $places } places used, { $open ->
+    [one] 1 taken by an open channel
+   *[other] { $open } taken by open channels
+}.
 sessions-reset-title = Start the count from zero
 sessions-reset-subtitle = Opens sessions until the speaker switches itself off; it then needs its charger to power on.
 sessions-reset-button = Reset
