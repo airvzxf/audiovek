@@ -1644,6 +1644,8 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                     // until the window sees the speaker go.
                     if let Some(count) = model.snapshot.as_mut().and_then(|s| s.sessions.as_mut()) {
                         count.used = Some(0);
+                        // Switched off: no channel is open.
+                        count.open_places = 0;
                     }
                     model.log_success(format!(
                         "session count reset: the speaker had {} sessions left",

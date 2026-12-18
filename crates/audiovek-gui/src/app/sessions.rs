@@ -109,8 +109,13 @@ fn open_progress(root: Option<&gtk::Window>, started: u64) {
     dialog.set_can_close(false);
     let stop = Button::with_label(&t!("sessions-progress-stop"));
     stop.set_halign(gtk::Align::Center);
-    stop.connect_clicked(|b| {
+    // Until the window starts the reset: starting it clears a stop.
+    stop.set_sensitive(false);
+    let stopping = std::rc::Rc::new(std::cell::Cell::new(false));
+    let asked = stopping.clone();
+    stop.connect_clicked(move |b| {
         tracing::info!(target: "sessions", "stopping the reset, as asked");
+        asked.set(true);
         sessions::stop();
         b.set_label(&t!("sessions-progress-stopping"));
         b.set_sensitive(false);
@@ -124,6 +129,9 @@ fn open_progress(root: Option<&gtk::Window>, started: u64) {
         }
         match sessions::state() {
             Some(ResetState::Running { sessions, waiting }) => {
+                if !stopping.get() {
+                    stop.set_sensitive(true);
+                }
                 dialog.set_body(&running_text(sessions, waiting));
                 glib::ControlFlow::Continue
             }
@@ -132,6 +140,7 @@ fn open_progress(root: Option<&gtk::Window>, started: u64) {
                 stop.set_visible(false);
                 dialog.set_can_close(true);
                 dialog.add_response("close", &t!("sessions-progress-close"));
+                dialog.set_default_response(Some("close"));
                 dialog.set_close_response("close");
                 glib::ControlFlow::Break
             }
@@ -193,7 +202,9 @@ pub fn connect_anyway_button(address: &str, sender: &flume::Sender<AppMsg>) -> B
     button.set_tooltip_text(Some(&t!("sessions-connect-anyway-tooltip")));
     let address = address.to_owned();
     let sender = sender.clone();
-    button.connect_clicked(move |_| {
+    button.connect_clicked(move |b| {
+        // Once: a second click would open one more session.
+        b.set_sensitive(false);
         tracing::info!(target: "sessions", "connecting to {address} anyway, as asked");
         // In this order: both go to the device thread's queue.
         sender.send_app(AppMsg::AllowLastSession);
