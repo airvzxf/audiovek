@@ -297,7 +297,10 @@ sessions-left = { $left ->
    *[other] Quedan como máximo { $left } sesiones
 }
 sessions-none-left = No quedan sesiones: la próxima la apaga
-sessions-places = Estimación: { $used } de { $places } lugares usados, { $open } ocupados por canales abiertos.
+sessions-places = Estimación: { $used } de { $places } lugares usados, { $open ->
+    [one] 1 ocupado
+   *[other] { $open } ocupados
+} por canales abiertos.
 sessions-reset-title = Empezar la cuenta desde cero
 sessions-reset-subtitle = Abre sesiones hasta que la bocina se apague sola; después necesita su cargador para encender.
 sessions-reset-button = Reiniciar
