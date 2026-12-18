@@ -200,13 +200,18 @@ mod tests {
         assert_eq!(DESKTOP_ENTRY, APP_ID);
         for file in [
             "$(DEST_APPS_DIR)/$(APP_ID).desktop",
+            "$(DEST_METAINFO_DIR)/$(APP_ID).metainfo.xml",
             "$(DEST_ICON_SCAL_DIR)/$(APP_ID).svg",
+            "$(DEST_ICON_SYM_DIR)/$(APP_ID)-symbolic.svg",
         ] {
             let installs = |line: &str| {
                 let line = line.trim();
                 line.starts_with("install ") && line.ends_with(file)
             };
             assert!(make.lines().any(installs), "make install: {file}");
+            // Listed for `make uninstall` too.
+            let listed = |line: &str| line.trim() == format!("{file} \\");
+            assert!(make.lines().any(listed), "INSTALLED_FILES: {file}");
         }
     }
 

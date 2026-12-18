@@ -81,7 +81,9 @@ INSTALLED_FILES := \
     $(DEST_BASH_COMP_DIR)/$(BINARY_NAME) \
 
 # Names `install` used up to 0.16.0, whose `Icon=` pointed at an icon
-# that was not installed. `uninstall` removes them too.
+# that was not installed. `install` removes them, so an update over an
+# earlier install leaves no second launcher entry, and so does
+# `uninstall`.
 LEGACY_FILES := \
     $(DEST_APPS_DIR)/$(BINARY_NAME).desktop \
     $(DEST_ICON_SCAL_DIR)/$(BINARY_NAME).svg \
@@ -217,6 +219,12 @@ install: ## Install binary, .desktop, icons, bash completion, metainfo
 	@mkdir -p $(DEST_ICON_SCAL_DIR)
 	@mkdir -p $(DEST_ICON_SYM_DIR)
 	@mkdir -p $(DEST_BASH_COMP_DIR)
+	@for f in $(LEGACY_FILES); do \
+	    if [ -e "$$f" ]; then \
+	        echo "  - $$f (old name)"; \
+	        rm -f "$$f"; \
+	    fi; \
+	done
 	install -m 0755 $(BINARY_PATH)  $(DEST_BINDIR)/$(BINARY_NAME)
 	install -m 0644 $(DESKTOP_FILE)   $(DEST_APPS_DIR)/$(APP_ID).desktop
 	install -m 0644 $(METAINFO_FILE) $(DEST_METAINFO_DIR)/$(APP_ID).metainfo.xml
