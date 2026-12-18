@@ -6,8 +6,9 @@ history; the captures behind each protocol item are in
 
 ## Portability
 
-- [ ] macOS and Windows: only `connection.rs` (the BlueZ RFCOMM
-      socket) and the BlueZ audio state need a platform shim.
+- [ ] macOS and Windows: only a backend in `connection/sys/` (the
+      RFCOMM socket; Linux has the only one) and the BlueZ audio state
+      need a platform shim.
 
 ## Decisions
 

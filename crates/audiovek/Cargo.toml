@@ -28,8 +28,10 @@ default = ["ffi"]
 ffi = []
 
 [dependencies]
-libc = { workspace = true }
 thiserror = { workspace = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = { workspace = true }
 
 [build-dependencies]
 cbindgen = { workspace = true }

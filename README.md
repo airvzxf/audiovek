@@ -34,7 +34,8 @@ in the [`main`][main-branch] branch's history
 │   ├── audiovek/         # library crate (Rust API + C FFI)
 │   │   ├── src/
 │   │   │   ├── lib.rs        # public Rust API
-│   │   │   ├── connection.rs # RFCOMM socket layer
+│   │   │   ├── connection.rs # RFCOMM connection: channels, retries
+│   │   │   ├── connection/   # socket calls per platform (sys/linux.rs)
 │   │   │   ├── protocol.rs   # Bose Connect protocol commands
 │   │   │   ├── io.rs         # transport-agnostic IO trait
 │   │   │   ├── types.rs      # enums + BdAddr + Device

@@ -1,11 +1,13 @@
-//! Bluetooth RFCOMM socket layer.
+//! Bluetooth RFCOMM connection to a Bose device.
 //!
-//! Wraps the POSIX socket / `connect` / `read` / `write` calls needed
-//! to talk to a Bose headphone over RFCOMM channel
-//! [`crate::types::BOSE_CHANNEL`]. The Bose protocol commands
-//! themselves live in [`crate::protocol`]; this module only handles
-//! the transport, mirroring the role of `main.c::get_socket` and
-//! `library/based.c::init_connection` in the original C code.
+//! The Bose protocol commands themselves live in [`crate::protocol`];
+//! this module only handles the transport, mirroring the role of
+//! `main.c::get_socket` and `library/based.c::init_connection` in the
+//! original C code. The socket calls live in one backend per platform
+//! (`sys`, only Linux so far); what does not depend on the platform
+//! stays here: the channel fallback, the connection retries, the
+//! meaning of a failed `connect()` (`ConnectFailure`) and the
+//! handshake.
 //!
 //! The critical guarantee here is that the **byte sequence on the
 //! wire** matches the original C implementation exactly: same time
@@ -14,23 +16,18 @@
 //! to evolve; this layer must not.
 
 use std::io::{Read, Write};
-use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
 use std::time::Duration;
 
 use crate::error::{BoseError, BoseResult};
 use crate::types::{BdAddr, BOSE_CHANNEL, BOSE_FALLBACK_CHANNELS};
 
-/// `BTPROTO_RFCOMM` is `3` on Linux/glibc. The `libc` crate does
-/// not export it (it's only available with the `extra_traits`
-/// feature on a Bluetooth-specific build, which stable Rust does
-/// not support). We hard-code the value here and document the
-/// source: `include/net/bluetooth/rfcomm.h` defines
-/// `#define BTPROTO_RFCOMM 3`.
-const BTPROTO_RFCOMM: libc::c_int = 3;
+mod sys;
 
-/// `SO_SNDTIMEO` for the RFCOMM socket. Mirrors the C `send_timeout`.
+/// Send timeout of the RFCOMM socket (`SO_SNDTIMEO` on Linux). Mirrors
+/// the C `send_timeout`.
 pub(crate) const SEND_TIMEOUT: Duration = Duration::from_secs(5);
-/// `SO_RCVTIMEO` for the RFCOMM socket. Mirrors the C `receive_timeout`.
+/// Receive timeout of the RFCOMM socket (`SO_RCVTIMEO` on Linux).
+/// Mirrors the C `receive_timeout`.
 pub(crate) const RECEIVE_TIMEOUT: Duration = Duration::from_secs(1);
 
 /// Number of times a connection is attempted before giving up.
@@ -38,56 +35,24 @@ pub(crate) const CONNECT_ATTEMPTS: usize = 3;
 /// Delay between two connection attempts.
 pub(crate) const CONNECT_RETRY_DELAY: Duration = Duration::from_secs(1);
 
-/// `AF_BLUETOOTH` (Linux = 31). We define this here because the
-/// `libc` crate does not export AF_BLUETOOTH on every target — only
-/// Linux glibc targets get it under feature `extra_traits`, and the
-/// `nix` crate does not expose it either.
-pub(crate) const AF_BLUETOOTH: libc::sa_family_t = 31;
-
-/// `struct sockaddr_rc` layout from `<bluetooth/rfcomm.h>`. The
-/// field order on Linux/BlueZ is **NOT** what the Bose protocol
-/// uses internally — BlueZ defines it as:
-///
-/// ```c
-/// struct sockaddr_rc {
-///     sa_family_t    rc_family;   // u16 on Linux
-///     bdaddr_t       rc_bdaddr;   // { uint8_t b[6]; }
-///     uint8_t        rc_channel;
-/// };
-/// ```
-///
-/// Total: 10 bytes on x86_64 glibc (family 2 + bdaddr 6 + channel 1,
-/// padded by 1 byte for alignment). Note that `rc_bdaddr` comes
-/// **before** `rc_channel` — getting this wrong produces an
-/// `EINVAL` from `connect()` because the kernel reads `rc_channel`
-/// from the byte at offset 8, not offset 2 as one might guess
-/// from the Bose protocol's internal packet layouts.
-///
-/// We define the struct manually because `libc` does not expose
-/// `sockaddr_rc` on stable Rust. `#[repr(C)]` keeps the field
-/// order stable so the layout matches what `connect()` expects.
-#[repr(C)]
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct SockaddrRc {
-    pub rc_family: libc::sa_family_t,
-    pub rc_bdaddr: BdAddr,
-    pub rc_channel: u8,
-}
-
 /// A connected RFCOMM socket to a Bose headphone.
 ///
 /// Drop the value to close the socket; for explicit error-aware
 /// close use [`Connection::close`].
 #[derive(Debug)]
 pub struct Connection {
-    /// Owned file descriptor wrapping the RFCOMM socket. We
-    /// intentionally use `OwnedFd` (not a `std::net::TcpStream` or
-    /// `File`) because the BlueZ socket type is not exposed as a
-    /// standard Rust `Read`/`Write`-implementing type.
-    fd: OwnedFd,
+    /// The platform's RFCOMM socket.
+    socket: sys::Socket,
     /// Address of the connected device, retained for diagnostics.
     addr: BdAddr,
 }
+
+// `Connection` is `Send` and `Sync`, which is public API: every
+// backend's socket has to keep it so.
+const _: () = {
+    const fn assert_send_sync<T: Send + Sync>() {}
+    assert_send_sync::<Connection>();
+};
 
 impl Connection {
     /// Open a connection to `address` (canonical
@@ -119,46 +84,29 @@ impl Connection {
         // 1. Parse the address. Mirrors `str2ba` validation.
         let addr = crate::address::parse_bdaddr_strict(address)?;
 
-        // 2. Open the RFCOMM socket. We call `libc::socket`
-        //    directly because nix's `socket()` with `protocol =
-        //    None` can pass a value the kernel doesn't expect for
-        //    AF_BLUETOOTH, leading to a confusing `EINVAL` from
-        //    `connect()` even though the socket itself opens
-        //    fine. Hard-coding BTPROTO_RFCOMM (3) is the safe
-        //    path; AF_BLUETOOTH (31) is also passed directly so
-        //    future glibc renumbering is picked up automatically.
-        let raw_fd: RawFd =
-            unsafe { libc::socket(libc::AF_BLUETOOTH, libc::SOCK_STREAM, BTPROTO_RFCOMM) };
-        if raw_fd < 0 {
-            return Err(BoseError::SocketOpen(std::io::Error::last_os_error()));
-        }
-        let fd: OwnedFd = unsafe { OwnedFd::from_raw_fd(raw_fd) };
+        // 2. Open the RFCOMM socket.
+        let mut socket = sys::Socket::open().map_err(BoseError::SocketOpen)?;
 
         // 3. Set per-IO timeouts. Mirrors the C `setsockopt` calls.
-        set_timeout(&fd, SEND_TIMEOUT, "SO_SNDTIMEO")?;
-        set_timeout(&fd, RECEIVE_TIMEOUT, "SO_RCVTIMEO")?;
+        socket
+            .set_send_timeout(SEND_TIMEOUT)
+            .map_err(|source| BoseError::SocketTimeout {
+                which: "SO_SNDTIMEO",
+                source,
+            })?;
+        socket
+            .set_receive_timeout(RECEIVE_TIMEOUT)
+            .map_err(|source| BoseError::SocketTimeout {
+                which: "SO_RCVTIMEO",
+                source,
+            })?;
 
-        // 4. Build the sockaddr_rc and connect. We construct it by
-        //    hand and call `libc::connect` directly because the
-        //    `nix` crate's high-level `connect` expects a trait
-        //    object implementing `SockaddrLike`, and that trait's
-        //    AF_BLUETOOTH implementation is gated behind unstable
-        //    features on stable Rust. Byte-level control is also
-        //    what the kernel expects (matters: the exact byte
-        //    order of `sockaddr_rc`).
-        let sockaddr = build_sockaddr_rc(addr, channel);
-        let res = unsafe {
-            libc::connect(
-                fd.as_raw_fd(),
-                &sockaddr as *const SockaddrRc as *const libc::sockaddr,
-                std::mem::size_of::<SockaddrRc>() as libc::socklen_t,
-            )
-        };
-        if res < 0 {
-            return Err(connect_error(address, std::io::Error::last_os_error()));
-        }
+        // 4. Connect.
+        socket
+            .connect(addr, channel)
+            .map_err(|source| connect_error(address, source))?;
 
-        let mut conn = Connection { fd, addr };
+        let mut conn = Connection { socket, addr };
 
         // 5. Run the init handshake.
         conn.init_connection()?;
@@ -193,19 +141,10 @@ impl Connection {
         Ok(())
     }
 
-    /// Read `buf.len()` bytes from the socket. Returns
-    /// [`BoseError::ShortRead`] if EOF or a partial read happens.
-    /// Mirrors the C `if (status != receive_n) return ...` pattern.
-    #[allow(dead_code)]
-    pub(crate) fn as_raw_fd_for_test(&self) -> std::os::fd::RawFd {
-        self.fd.as_raw_fd()
-    }
-
     /// Close the socket. Idempotent.
     pub fn close(self) -> std::io::Result<()> {
-        // OwnedFd's drop calls close(2) for us; we consume self to
-        // make the call site explicit.
-        drop(self);
+        // `self` is dropped when this returns, which closes the
+        // socket; we consume self to make the call site explicit.
         Ok(())
     }
 
@@ -213,7 +152,7 @@ impl Connection {
     /// track this with a flag so the FFI layer can detect "use after
     /// close" cleanly.
     pub fn is_open(&self) -> bool {
-        // OwnedFd only knows "valid"; for a synchronous
+        // The socket only knows "valid"; for a synchronous
         // single-threaded API the only way to become closed is to
         // be dropped, which moves self out, so `is_open` always
         // returns true here. The FFI uses a separate guard.
@@ -222,48 +161,23 @@ impl Connection {
 }
 
 impl Connection {
-    /// One `recv(MSG_DONTWAIT)`: like [`Read::read`], but returns
+    /// One read that does not wait: like [`Read::read`], but returns
     /// `WouldBlock` at once instead of waiting for the receive timeout
     /// when nothing is waiting.
     pub(crate) fn recv_nonblocking(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let fd = self.fd.as_raw_fd();
-        let n = unsafe {
-            libc::recv(
-                fd,
-                buf.as_mut_ptr() as *mut _,
-                buf.len(),
-                libc::MSG_DONTWAIT,
-            )
-        };
-        if n < 0 {
-            Err(std::io::Error::last_os_error())
-        } else {
-            Ok(n as usize)
-        }
+        self.socket.recv_nonblocking(buf)
     }
 }
 
 impl Read for Connection {
     fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
-        let fd = self.fd.as_raw_fd();
-        let n = unsafe { libc::read(fd, buf.as_mut_ptr() as *mut _, buf.len()) };
-        if n < 0 {
-            Err(std::io::Error::last_os_error())
-        } else {
-            Ok(n as usize)
-        }
+        self.socket.read(buf)
     }
 }
 
 impl Write for Connection {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        let fd = self.fd.as_raw_fd();
-        let n = unsafe { libc::write(fd, buf.as_ptr() as *const _, buf.len()) };
-        if n < 0 {
-            Err(std::io::Error::last_os_error())
-        } else {
-            Ok(n as usize)
-        }
+        self.socket.write(buf)
     }
 
     fn flush(&mut self) -> std::io::Result<()> {
@@ -272,15 +186,58 @@ impl Write for Connection {
     }
 }
 
+/// What a failed `connect()` means, whatever code the platform gave
+/// it. Each backend translates its own codes (`errno` on Linux); the
+/// channel fallback, the connection retries and
+/// [`crate::session_count`] decide on this alone, never on the codes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+// Only the Linux backend makes most of these so far.
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+pub(crate) enum ConnectFailure {
+    /// The device did not answer at all: it is switched off, out of
+    /// range, or too busy to answer within [`SEND_TIMEOUT`]. Reported
+    /// as [`BoseError::Unreachable`].
+    Unreachable,
+    /// The device does not serve the channel, or another device holds
+    /// it (the phone's Bose app on a QC Ultra).
+    Refused,
+    /// Another connection from this computer holds the channel, or it
+    /// closed a moment ago. Linux reports a busy channel for 0.16 s
+    /// after a close on a QC35 II and 0.26 s on a QC Ultra
+    /// (2026-12-11).
+    Busy,
+    /// The Bluetooth link was being set up or torn down at the same
+    /// moment. A QC35 II answered this to 11 of 96 connections opened
+    /// 0.4 s after a close (2026-12-11).
+    Transient,
+    /// The device ended the Bluetooth link.
+    Reset,
+    /// This computer ended the Bluetooth link.
+    Aborted,
+    /// No Bluetooth adapter is on to reach the device: it is switched
+    /// off, or there is none. No later attempt fixes it.
+    AdapterOff,
+}
+
+impl ConnectFailure {
+    /// What `error` says about a failed `connect()`: `None` for an
+    /// error that did not come from one, or that has no meaning of its
+    /// own.
+    pub(crate) fn of(error: &BoseError) -> Option<Self> {
+        match error {
+            BoseError::Unreachable { .. } => Some(ConnectFailure::Unreachable),
+            BoseError::Connect { source, .. } => sys::connect_failure(source),
+            _ => None,
+        }
+    }
+}
+
 /// The error for a failed `connect()`: [`BoseError::Unreachable`]
 /// when the device did not answer at all, [`BoseError::Connect`]
 /// otherwise.
 fn connect_error(address: &str, source: std::io::Error) -> BoseError {
-    match source.raw_os_error() {
-        // EHOSTDOWN: the page timed out. ETIMEDOUT: the link timed
-        // out. EINPROGRESS: no answer within SEND_TIMEOUT, which
-        // SO_SNDTIMEO applies to a blocking connect too.
-        Some(libc::EHOSTDOWN | libc::ETIMEDOUT | libc::EINPROGRESS) => BoseError::Unreachable {
+    match sys::connect_failure(&source) {
+        Some(ConnectFailure::Unreachable) => BoseError::Unreachable {
             address: address.to_string(),
         },
         _ => BoseError::Connect {
@@ -290,40 +247,28 @@ fn connect_error(address: &str, source: std::io::Error) -> BoseError {
     }
 }
 
-/// The `errno` of a failed `connect()`, if `error` is one.
-fn connect_errno(error: &BoseError) -> Option<i32> {
-    match error {
-        BoseError::Connect { source, .. } => source.raw_os_error(),
-        _ => None,
-    }
-}
-
 /// True when `connect()` was refused or found the channel busy: the
 /// two failures that another channel can fix.
-///
-/// * `ECONNREFUSED`: the device does not serve the channel, or
-///   another device holds it (the phone's Bose app on a QC Ultra).
-/// * `EBUSY`: another connection from this computer holds the channel,
-///   or it closed a moment ago. The kernel reports `EBUSY` for 0.16 s
-///   after a close on a QC35 II and 0.26 s on a QC Ultra (2026-12-11).
 fn is_refused_or_busy(error: &BoseError) -> bool {
-    matches!(connect_errno(error), Some(libc::ECONNREFUSED | libc::EBUSY))
+    use ConnectFailure::*;
+    // Every variant is named, so a new one needs a decision here.
+    match ConnectFailure::of(error) {
+        Some(Refused | Busy) => true,
+        Some(Unreachable | Transient | Reset | Aborted | AdapterOff) | None => false,
+    }
 }
 
 /// True when a later attempt can fix `error`: a refused or busy
 /// channel, a device that did not answer, or a Bluetooth link that was
-/// being set up or torn down at the same moment. The kernel reports
-/// that last case as `EALREADY` (the link already exists), `ECONNRESET`
-/// (the device ended the link) or `ECONNABORTED` (this computer ended
-/// it); a QC35 II answered `EALREADY` to 11 of 96 connections opened
-/// 0.4 s after a close (2026-12-11).
+/// being set up or torn down at the same moment. Anything else fails
+/// at once, such as a Bluetooth adapter that is switched off.
 fn is_worth_retrying(error: &BoseError) -> bool {
-    is_refused_or_busy(error)
-        || matches!(error, BoseError::Unreachable { .. })
-        || matches!(
-            connect_errno(error),
-            Some(libc::EALREADY | libc::ECONNRESET | libc::ECONNABORTED)
-        )
+    use ConnectFailure::*;
+    // Every variant is named, so a new one needs a decision here.
+    match ConnectFailure::of(error) {
+        Some(Refused | Busy | Unreachable | Transient | Reset | Aborted) => true,
+        Some(AdapterOff) | None => false,
+    }
 }
 
 /// Run `connect` on [`BOSE_CHANNEL`], then on each of
@@ -341,7 +286,7 @@ where
     for &channel in &BOSE_FALLBACK_CHANNELS {
         match result {
             Err(error) if is_refused_or_busy(&error) => {
-                if busy.is_none() && connect_errno(&error) == Some(libc::EBUSY) {
+                if busy.is_none() && ConnectFailure::of(&error) == Some(ConnectFailure::Busy) {
                     busy = Some(error);
                 }
                 result = connect(channel);
@@ -379,79 +324,11 @@ where
     }
 }
 
-fn set_timeout(fd: &OwnedFd, dur: Duration, which: &'static str) -> BoseResult<()> {
-    let secs = dur.as_secs() as libc::time_t;
-    let usecs = dur.subsec_micros() as libc::suseconds_t;
-    let tv = libc::timeval {
-        tv_sec: secs,
-        tv_usec: usecs,
-    };
-    // Use libc's named constants rather than hard-coded numbers.
-    // Earlier versions of this code hard-coded 0x21 / 0x20 thinking
-    // those were SO_SNDTIMEO / SO_RCVTIMEO — they are actually
-    // SO_RCVBUFFORCE / SO_SNDBUFFORCE on Linux/glibc, which
-    // require CAP_NET_ADMIN. The kernel responds with EPERM to
-    // a normal user, which manifests as "Operation not permitted"
-    // and makes the whole connection fail. The libc constants
-    // (SO_SNDTIMEO = 21 = 0x15, SO_RCVTIMEO = 20 = 0x14) are
-    // general socket options and need no privileges.
-    let optname = match which {
-        "SO_SNDTIMEO" => libc::SO_SNDTIMEO,
-        "SO_RCVTIMEO" => libc::SO_RCVTIMEO,
-        _ => unreachable!("which must be SO_SNDTIMEO or SO_RCVTIMEO"),
-    };
-    let res = unsafe {
-        libc::setsockopt(
-            fd.as_raw_fd(),
-            libc::SOL_SOCKET,
-            optname,
-            &tv as *const _ as *const _,
-            std::mem::size_of::<libc::timeval>() as libc::socklen_t,
-        )
-    };
-    if res < 0 {
-        Err(BoseError::SocketTimeout {
-            which,
-            source: std::io::Error::last_os_error(),
-        })
-    } else {
-        Ok(())
-    }
-}
-
-/// Build a `sockaddr_rc` for the given Bluetooth address.
-///
-/// **Byte order quirk.** Our internal [`BdAddr`] stores the
-/// address in **MSB-first** (canonical) order — that matches the
-/// Bose protocol, which emits and accepts addresses in MSB-first
-/// form on the wire. The Linux kernel's `sockaddr_rc.rc_bdaddr`,
-/// however, expects the bytes in **LSB-first** order, because
-/// libbluetooth's `str2ba()` reverses them on the way in (so
-/// `ba->b[0]` is the LSB on x86). The original C code calls
-/// `str2ba()` before `connect()`, which produces the LSB-first
-/// byte order the kernel wants.
-///
-/// We mirror that behaviour by reversing the bytes here so the
-/// kernel sees the same wire representation the original C
-/// produced. The Bose protocol is unaffected: it operates on
-/// the MSB-first `BdAddr` directly, never touching this struct.
-fn build_sockaddr_rc(addr: BdAddr, channel: u8) -> SockaddrRc {
-    let mut reversed = BdAddr::ANY;
-    for i in 0..6 {
-        // addr.b[0] is the MSB of the canonical address; we want
-        // it to land in sockaddr_rc.rc_bdaddr.b[5] so the kernel
-        // sees LSB-first.
-        reversed.b[i] = addr.b[5 - i];
-    }
-    SockaddrRc {
-        rc_family: AF_BLUETOOTH,
-        rc_bdaddr: reversed,
-        rc_channel: channel,
-    }
-}
-
-#[cfg(test)]
+// The tests make the errors of `connect()` from Linux `errno` values.
+#[cfg(all(test, target_os = "linux"))]
 mod tests {
+    use std::os::fd::OwnedFd;
+
     use super::*;
 
     fn os_error(code: i32) -> BoseError {
@@ -520,7 +397,7 @@ mod tests {
     fn connection() -> Connection {
         let (socket, _) = std::os::unix::net::UnixStream::pair().unwrap();
         Connection {
-            fd: OwnedFd::from(socket),
+            socket: sys::Socket::from(OwnedFd::from(socket)),
             addr: BdAddr::ANY,
         }
     }
@@ -546,6 +423,14 @@ mod tests {
     fn fallback_error(errors: [fn() -> BoseError; 3]) -> BoseError {
         let mut errors = errors.into_iter();
         with_channel_fallback(|_| Err(errors.next().unwrap()())).unwrap_err()
+    }
+
+    /// The `errno` of a failed `connect()`, if `error` is one.
+    fn connect_errno(error: &BoseError) -> Option<i32> {
+        match error {
+            BoseError::Connect { source, .. } => source.raw_os_error(),
+            _ => None,
+        }
     }
 
     /// The `errno` of [`fallback_error`] for `connect()` errors `codes`.
