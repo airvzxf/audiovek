@@ -88,9 +88,11 @@ fn store() -> Option<SessionStore> {
         if !folder.is_dir() {
             static HINT: std::sync::Once = std::sync::Once::new();
             HINT.call_once(|| {
+                let app = std::env::var("FLATPAK_ID")
+                    .unwrap_or_else(|_| crate::services::APP_ID.to_owned());
                 tracing::warn!(
                     target: "sessions",
-                    "{0} is not shared with the sandbox; share it with: flatpak override --user --filesystem=\"{0}:create\" io.github.airvzxf.audiovek",
+                    "{0} is not shared with the sandbox; share it with: flatpak override --user --filesystem='{0}:create' {app}",
                     folder.display()
                 );
             });
