@@ -190,6 +190,24 @@ mod tests {
             assert!(recipe.contains(&format!("applications/{DESKTOP_ENTRY}.desktop")));
             assert!(recipe.contains(&format!("scalable/apps/{APP_ID}.svg")));
         }
+        // `make install` names its files after its own APP_ID.
+        let make = include_str!("../../../../Makefile");
+        let assigned = |line: &str| {
+            line.split_once(":=")
+                .is_some_and(|(name, value)| name.trim() == "APP_ID" && value.trim() == APP_ID)
+        };
+        assert!(make.lines().any(assigned));
+        assert_eq!(DESKTOP_ENTRY, APP_ID);
+        for file in [
+            "$(DEST_APPS_DIR)/$(APP_ID).desktop",
+            "$(DEST_ICON_SCAL_DIR)/$(APP_ID).svg",
+        ] {
+            let installs = |line: &str| {
+                let line = line.trim();
+                line.starts_with("install ") && line.ends_with(file)
+            };
+            assert!(make.lines().any(installs), "make install: {file}");
+        }
     }
 
     #[test]
