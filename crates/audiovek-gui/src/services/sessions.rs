@@ -8,7 +8,7 @@
 //! zero; it runs in one call on the device thread, and the window reads
 //! how it goes from [`state`].
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -116,6 +116,13 @@ impl From<ResetError> for ResetFailure {
 
 static STATE: Mutex<Option<ResetState>> = Mutex::new(None);
 static STOP: AtomicBool = AtomicBool::new(false);
+static STARTED: AtomicU64 = AtomicU64::new(0);
+
+/// How many resets [`begin`] has started: a change tells the window
+/// that [`state`] is about the reset it asked for.
+pub fn started() -> u64 {
+    STARTED.load(Ordering::Relaxed)
+}
 
 /// How the last reset goes or went; `None` before the first one.
 pub fn state() -> Option<ResetState> {
@@ -144,6 +151,7 @@ pub fn begin() {
         sessions: 0,
         waiting: false,
     });
+    STARTED.fetch_add(1, Ordering::Relaxed);
 }
 
 /// Wait `time` in short steps, so that a request to stop is heard
@@ -163,6 +171,9 @@ pub fn pause(time: Duration) -> bool {
 
 /// Run a reset on `counter`, recording how it goes; [`begin`] first. `just_closed`: the
 /// window has just closed its own connection to the speaker.
+///
+/// The end counts the sessions left after the window's own one, as the
+/// device page shows them: the reset counts that session as its first.
 pub fn run(
     counter: &SessionCounter,
     address: &str,
@@ -174,9 +185,21 @@ pub fn run(
     };
     let result = counter
         .reset(&mut host, just_closed)
+        .map(|end| after_own_session(end, just_closed))
         .map_err(ResetFailure::from);
     set_state(ResetState::Done(result.clone()));
     result
+}
+
+/// `end` without the window's own session, when the reset counted it.
+fn after_own_session(end: ResetEnd, just_closed: bool) -> ResetEnd {
+    if !just_closed {
+        return end;
+    }
+    ResetEnd {
+        left: end.left.saturating_sub(1),
+        predicted: end.predicted.map(|p| p.saturating_sub(1)),
+    }
 }
 
 /// A reset run from the window.
@@ -255,5 +278,28 @@ mod tests {
             ResetFailure::from(ResetError::Cancelled),
             ResetFailure::Stopped
         );
+    }
+
+    #[test]
+    fn the_end_leaves_out_the_window_s_own_session() {
+        let end = ResetEnd {
+            left: 3,
+            predicted: Some(3),
+        };
+        // The window's session was the reset's first: the page said 2.
+        assert_eq!(
+            after_own_session(end, true),
+            ResetEnd {
+                left: 2,
+                predicted: Some(2)
+            }
+        );
+        assert_eq!(after_own_session(end, false), end);
+        // Its own closing switched the speaker off.
+        let first = ResetEnd {
+            left: 0,
+            predicted: None,
+        };
+        assert_eq!(after_own_session(first, true), first);
     }
 }

@@ -1639,10 +1639,17 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
         M::ResetSessions => {
             model.sessions_resetting = false;
             match sessions::state() {
-                Some(ResetState::Done(Ok(end))) => model.log_success(format!(
-                    "session count reset: the speaker had {} sessions left",
-                    end.left
-                )),
+                Some(ResetState::Done(Ok(end))) => {
+                    // Its count starts from zero; the page shows it
+                    // until the window sees the speaker go.
+                    if let Some(count) = model.snapshot.as_mut().and_then(|s| s.sessions.as_mut()) {
+                        count.used = Some(0);
+                    }
+                    model.log_success(format!(
+                        "session count reset: the speaker had {} sessions left",
+                        end.left
+                    ))
+                }
                 Some(ResetState::Done(Err(failure))) => {
                     model.log_error(format!("session count reset: {failure:?}"))
                 }

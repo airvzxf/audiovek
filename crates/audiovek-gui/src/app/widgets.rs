@@ -558,6 +558,18 @@ impl HeroCard {
         pills_box.append(&status_pill);
         mid.append(&pills_box);
 
+        // The window refused the session that switches a SoundLink
+        // Color II off: offer to take it anyway.
+        if let (None, ConnectionState::Error(_), Some(refused)) = (
+            &model.snapshot,
+            &model.connection,
+            &model.last_session_refused,
+        ) {
+            mid.append(&crate::app::sessions::connect_anyway_button(
+                refused, sender,
+            ));
+        }
+
         card.append(&mid);
         if model.snapshot.is_none() {
             return card.upcast::<gtk::Widget>();
@@ -884,6 +896,11 @@ impl OverviewPage {
         if model.snapshot.is_none() {
             page.append(&connect_group(model, sender));
             return page.upcast::<gtk::Widget>();
+        }
+
+        // The sessions a SoundLink Color II has left.
+        if let Some(group) = crate::app::sessions::group(model, sender) {
+            page.append(&group);
         }
 
         // 2. Audio y Reproducción (Media & Volume)

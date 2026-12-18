@@ -556,12 +556,10 @@ impl DeviceService for MockService {
         }
         let used = self.sessions_used.lock().unwrap_or(0);
         // Closing the window's connection is session 1, and the one
-        // after the sessions left switches the speaker off.
-        let left = sessions_left(
-            used.saturating_sub(PLACES_PER_SESSION),
-            OpenChannels::default(),
-        );
-        for number in 1..=left + 1 {
+        // after the sessions left switches the speaker off. The end
+        // counts the sessions left after the window's, as `run` does.
+        let left = sessions_left(used, OpenChannels::default());
+        for number in 1..=left + 2 {
             if number > 1 && !sessions::pause(Duration::from_secs(1)) {
                 sessions::set_state(ResetState::Done(Err(ResetFailure::Stopped)));
                 bail!("the reset was stopped (simulated)");

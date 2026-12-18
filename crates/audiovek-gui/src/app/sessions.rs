@@ -1,0 +1,230 @@
+//! The session count of a SoundLink Color II on the device page: the
+//! sessions it has left before it switches itself off, the reset that
+//! starts its count from zero, and the button that connects anyway
+//! when the window refused the last session (see
+//! [`crate::services::sessions`]).
+
+use std::time::Duration;
+
+use adw::prelude::*;
+use audiovek::session_count::{sessions_left, OpenChannels, PLACES, RESET_MAX_SESSIONS};
+use gtk::{glib, Button, Image};
+
+use crate::app::model::{AppModel, AppMsg};
+use crate::app::widgets::SenderExt;
+use crate::services::sessions::{self, ResetFailure, ResetState, SessionCount};
+use crate::t;
+
+/// The "Session count" group of the connected device, or `None`
+/// unless it is a SoundLink Color II. When its count is unknown, the
+/// group holds only the legend and the reset.
+pub fn group(model: &AppModel, sender: &flume::Sender<AppMsg>) -> Option<adw::PreferencesGroup> {
+    let snapshot = model.snapshot.as_ref()?;
+    let count = snapshot.sessions?;
+    let group = adw::PreferencesGroup::new();
+    group.set_title(&t!("sessions-title"));
+    group.set_description(Some(&t!("sessions-legend")));
+    if let Some(row) = count_row(count) {
+        group.add(&row);
+    }
+    group.add(&reset_row(model, &snapshot.name, sender));
+    Some(group)
+}
+
+/// "At most N sessions left", or `None` when the count is unknown.
+fn count_row(count: SessionCount) -> Option<adw::ActionRow> {
+    let used = count.used?;
+    let left = count.left()?;
+    let row = adw::ActionRow::new();
+    if left == 0 {
+        row.set_title(&t!("sessions-none-left"));
+        row.add_prefix(&Image::from_icon_name("dialog-warning-symbolic"));
+    } else {
+        row.set_title(&t!("sessions-left", left = left));
+        row.add_prefix(&Image::from_icon_name("system-shutdown-symbolic"));
+    }
+    // Past the limit when the window took the last session anyway.
+    row.set_subtitle(&t!(
+        "sessions-places",
+        used = used.min(PLACES),
+        places = PLACES,
+        open = count.open_places
+    ));
+    Some(row)
+}
+
+fn reset_row(model: &AppModel, name: &str, sender: &flume::Sender<AppMsg>) -> adw::ActionRow {
+    let row = adw::ActionRow::new();
+    row.set_title(&t!("sessions-reset-title"));
+    row.set_subtitle(&t!("sessions-reset-subtitle"));
+    row.add_prefix(&Image::from_icon_name("view-refresh-symbolic"));
+    let button = Button::with_label(&t!("sessions-reset-button"));
+    button.set_valign(gtk::Align::Center);
+    button.add_css_class("destructive-action");
+    button.set_sensitive(!model.sessions_resetting);
+    let name = name.to_owned();
+    let sender = sender.clone();
+    button.connect_clicked(move |b| open_reset_dialog(b, &name, &sender));
+    row.add_suffix(&button);
+    row
+}
+
+/// Ask before the reset switches the speaker off; then run it and show
+/// how it goes.
+fn open_reset_dialog(parent: &Button, name: &str, sender: &flume::Sender<AppMsg>) {
+    let root = parent.root().and_then(|r| r.downcast::<gtk::Window>().ok());
+    let dialog = adw::AlertDialog::new(
+        Some(&t!("sessions-reset-dialog-title")),
+        Some(&t!(
+            "sessions-reset-dialog-body",
+            name = name,
+            max = RESET_MAX_SESSIONS
+        )),
+    );
+    dialog.add_response("cancel", &t!("dialog-cancel"));
+    dialog.add_response("reset", &t!("sessions-reset-confirm"));
+    dialog.set_response_appearance("reset", adw::ResponseAppearance::Destructive);
+    dialog.set_close_response("cancel");
+    let sender = sender.clone();
+    let window = root.clone();
+    dialog.choose(root.as_ref(), None::<&gtk::gio::Cancellable>, move |r| {
+        if r != "reset" {
+            return;
+        }
+        tracing::info!(target: "sessions", "resetting the session count, as asked");
+        let started = sessions::started();
+        sender.send_app(AppMsg::ResetSessions);
+        open_progress(window.as_ref(), started);
+    });
+}
+
+/// How the reset goes, until it ends. The device thread is busy with
+/// it until then, so the dialog stays open; "Stop" ends it at its next
+/// pause. It shows nothing of a reset that started before `started`.
+fn open_progress(root: Option<&gtk::Window>, started: u64) {
+    let dialog = adw::AlertDialog::new(
+        Some(&t!("sessions-progress-title")),
+        Some(&running_text(0, false)),
+    );
+    dialog.set_can_close(false);
+    let stop = Button::with_label(&t!("sessions-progress-stop"));
+    stop.set_halign(gtk::Align::Center);
+    stop.connect_clicked(|b| {
+        tracing::info!(target: "sessions", "stopping the reset, as asked");
+        sessions::stop();
+        b.set_label(&t!("sessions-progress-stopping"));
+        b.set_sensitive(false);
+    });
+    dialog.set_extra_child(Some(&stop));
+    dialog.present(root);
+    glib::timeout_add_local(Duration::from_millis(500), move || {
+        if sessions::started() == started {
+            // The window has not started it yet.
+            return glib::ControlFlow::Continue;
+        }
+        match sessions::state() {
+            Some(ResetState::Running { sessions, waiting }) => {
+                dialog.set_body(&running_text(sessions, waiting));
+                glib::ControlFlow::Continue
+            }
+            Some(ResetState::Done(result)) => {
+                dialog.set_body(&end_text(&result));
+                stop.set_visible(false);
+                dialog.set_can_close(true);
+                dialog.add_response("close", &t!("sessions-progress-close"));
+                dialog.set_close_response("close");
+                glib::ControlFlow::Break
+            }
+            None => glib::ControlFlow::Continue,
+        }
+    });
+}
+
+/// The reset so far: the sessions that reached the speaker, and
+/// whether the last opening did not.
+fn running_text(sessions: u32, waiting: bool) -> String {
+    match (sessions, waiting) {
+        (0, false) => t!("sessions-progress-starting"),
+        (_, false) => t!("sessions-progress-running", sessions = sessions),
+        (_, true) => t!("sessions-progress-waiting", sessions = sessions),
+    }
+}
+
+/// How the reset ended.
+fn end_text(result: &Result<audiovek::session_count::ResetEnd, ResetFailure>) -> String {
+    match result {
+        Ok(end) => {
+            let mut text = t!("sessions-end", left = end.left);
+            if let Some(predicted) = end.predicted {
+                text.push(' ');
+                text.push_str(&t!("sessions-end-predicted", predicted = predicted));
+            }
+            text.push_str("\n\n");
+            text.push_str(&t!(
+                "sessions-end-charge",
+                max = sessions_left(0, OpenChannels::default())
+            ));
+            text
+        }
+        Err(failure) => {
+            let mut text = match failure {
+                ResetFailure::NotAnswering => t!("sessions-failed-not-answering"),
+                ResetFailure::StillConnected => t!("sessions-failed-still-connected"),
+                ResetFailure::DidNotSwitchOff => {
+                    t!("sessions-failed-still-on", max = RESET_MAX_SESSIONS)
+                }
+                ResetFailure::Stopped => t!("sessions-failed-stopped"),
+                ResetFailure::Other(error) => t!("sessions-failed-other", error = error.as_str()),
+            };
+            text.push(' ');
+            text.push_str(&t!("sessions-failed-count-kept"));
+            text
+        }
+    }
+}
+
+/// The device card's button when the window refused to connect to the
+/// SoundLink Color II at `address`: its next session switches it off.
+/// It lets the next connection take that session, then connects.
+pub fn connect_anyway_button(address: &str, sender: &flume::Sender<AppMsg>) -> Button {
+    let button = Button::with_label(&t!("sessions-connect-anyway"));
+    button.set_halign(gtk::Align::Start);
+    button.add_css_class("destructive-action");
+    button.set_tooltip_text(Some(&t!("sessions-connect-anyway-tooltip")));
+    let address = address.to_owned();
+    let sender = sender.clone();
+    button.connect_clicked(move |_| {
+        tracing::info!(target: "sessions", "connecting to {address} anyway, as asked");
+        // In this order: both go to the device thread's queue.
+        sender.send_app(AppMsg::AllowLastSession);
+        sender.send_app(AppMsg::Connect(address.clone()));
+    });
+    button
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use audiovek::session_count::ResetEnd;
+
+    #[test]
+    fn the_reset_texts_follow_its_state() {
+        assert_eq!(running_text(0, false), t!("sessions-progress-starting"));
+        assert!(running_text(3, false).contains('3'));
+        assert!(running_text(3, true).contains('3'));
+        let end = end_text(&Ok(ResetEnd {
+            left: 2,
+            predicted: Some(2),
+        }));
+        assert!(end.contains(&t!("sessions-end", left = 2)), "{end}");
+        assert!(
+            end.contains(&t!("sessions-end-predicted", predicted = 2)),
+            "{end}"
+        );
+        let stopped = end_text(&Err(ResetFailure::Stopped));
+        assert!(
+            stopped.ends_with(&t!("sessions-failed-count-kept")),
+            "{stopped}"
+        );
+    }
+}
