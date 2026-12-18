@@ -185,6 +185,12 @@ Party mode (SoundLink Color II):
       --party-source <ADDRESS>  Music source for `--party-join` (default: this computer's Bluetooth adapter). Give the phone's address when the phone plays the music
       --party-leave <SPEAKER>   Separate the joined speaker at the given address
       --party-mode <MODE>       Print or switch the party mode. mode: status, party, stereo. In stereo the speaker given plays the left channel; see the README to swap them
+
+Session count (SoundLink Color II):
+      --sessions        Print how many sessions a SoundLink Color II has left before it switches itself off, without connecting. Every command is one session
+      --reset-sessions  Open sessions on a SoundLink Color II until it switches itself off, so that its count starts from zero. It then has to be put on charge and switched on with its button. Asks first
+      --yes             Do not ask before --reset-sessions
+      --force           Run the command even when the count says its session switches the SoundLink Color II off
 ```
 
 When a device is connected but this computer has no audio stream to
@@ -530,6 +536,17 @@ connections count too, and neither its power button nor its own idle
 switch-off resets the count. Once it has switched itself off, put it on
 charge to power it on again. See the speaker's notes in
 `docs/protocol.md`.
+
+The CLI counts these sessions once it has seen the speaker switch
+itself off, which gives it a starting point. Before every command to a
+SoundLink Color II it says how many are left after it, and it refuses
+the one that would switch the speaker off unless `--force` is given.
+`--sessions` prints the count without connecting. `--reset-sessions`
+opens sessions until the speaker switches itself off, so that its count
+starts from zero; do it before a party-mode session, with the speaker
+on charge. The count is kept in `~/.local/state/audiovek/session-count`
+(`$XDG_STATE_HOME/audiovek` when that is set). It is an upper bound:
+the CLI does not see the sessions the phone's Bose Connect app opens.
 
 ### Swapping left and right
 

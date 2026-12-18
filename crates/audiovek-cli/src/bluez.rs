@@ -8,6 +8,7 @@
 use std::collections::HashMap;
 
 use anyhow::{Context, Result};
+use audiovek::session_count::{is_soundlink_color_ii, OpenChannels};
 use audiovek::AudioState;
 use zbus::{OwnedObjectPath, OwnedVariant};
 
@@ -38,6 +39,113 @@ pub fn adapter_address() -> Result<String> {
         .context("BlueZ lists no Bluetooth adapter")
 }
 
+/// The channels that take a place on the SoundLink Color II at
+/// `address`, or `None` when BlueZ does not list it as one (by its
+/// `Modalias`). Does not touch the device.
+///
+/// The remote control channel is `org.bluez.MediaControl1.Connected`,
+/// music is an `active` media transport. BlueZ does not show the
+/// phonebook channel, which the speaker opens once its hands-free link
+/// is up when this computer offers PBAP: it is counted while the
+/// device is connected and `obexd`, which offers PBAP, runs, or when
+/// the session bus cannot tell (more places taken means fewer sessions
+/// left, the safe side).
+pub fn soundlink_color_ii_channels(address: &str) -> Result<Option<OpenChannels>> {
+    let objects = managed_objects()?;
+    let Some((path, ifaces)) = device(&objects, address) else {
+        return Ok(None);
+    };
+    let props = &ifaces["org.bluez.Device1"];
+    if !props
+        .get("Modalias")
+        .and_then(string)
+        .is_some_and(|m| is_soundlink_color_ii(&m))
+    {
+        return Ok(None);
+    }
+    let connected = props.get("Connected").and_then(boolean).unwrap_or(false);
+    let remote_control = ifaces
+        .get("org.bluez.MediaControl1")
+        .and_then(|p| p.get("Connected"))
+        .and_then(boolean)
+        .unwrap_or(false);
+    let music = transport_states(&objects, path).any(|state| state == "active");
+    Ok(Some(OpenChannels {
+        phonebook: connected && obexd_runs(),
+        remote_control,
+        music,
+    }))
+}
+
+/// True when BlueZ reports the device at `address` connected to this
+/// computer.
+pub fn is_connected(address: &str) -> Result<bool> {
+    let objects = managed_objects()?;
+    Ok(device(&objects, address).is_some_and(|(_, ifaces)| {
+        ifaces["org.bluez.Device1"]
+            .get("Connected")
+            .and_then(boolean)
+            .unwrap_or(false)
+    }))
+}
+
+/// True when `obexd` owns its name on the session bus, or when the
+/// session bus cannot be asked (over SSH, for example).
+fn obexd_runs() -> bool {
+    zbus::block_on(async {
+        let conn = zbus::Connection::session().await.ok()?;
+        let reply = conn
+            .call_method(
+                Some("org.freedesktop.DBus"),
+                "/org/freedesktop/DBus",
+                Some("org.freedesktop.DBus"),
+                "NameHasOwner",
+                &("org.bluez.obex",),
+            )
+            .await
+            .ok()?;
+        reply.body().deserialize::<bool>().ok()
+    })
+    .unwrap_or(true)
+}
+
+/// The object path and interfaces of the `org.bluez.Device1` whose
+/// `Address` is `address` (any case).
+fn device<'a>(
+    objects: &'a ManagedObjects,
+    address: &str,
+) -> Option<(&'a OwnedObjectPath, &'a HashMap<String, Properties>)> {
+    objects.iter().find(|(_, ifaces)| {
+        ifaces
+            .get("org.bluez.Device1")
+            .and_then(|props| string(props.get("Address")?))
+            .is_some_and(|addr| addr.eq_ignore_ascii_case(address))
+    })
+}
+
+/// The `State` of every `org.bluez.MediaTransport1` of the device at
+/// `device_path`.
+fn transport_states<'a>(
+    objects: &'a ManagedObjects,
+    device_path: &'a OwnedObjectPath,
+) -> impl Iterator<Item = String> + 'a {
+    objects
+        .values()
+        .filter_map(|ifaces| ifaces.get("org.bluez.MediaTransport1"))
+        .filter(move |props| {
+            props
+                .get("Device")
+                .and_then(|v| OwnedObjectPath::try_from(v.try_clone().ok()?).ok())
+                .is_some_and(|p| &p == device_path)
+        })
+        .map(|props| {
+            props
+                .get("State")
+                .and_then(string)
+                .unwrap_or_else(|| "idle".to_string())
+        })
+}
+
 /// One `GetManagedObjects` call on `org.bluez` over the system bus.
 fn managed_objects() -> Result<ManagedObjects> {
     zbus::block_on(async {
@@ -62,33 +170,14 @@ fn managed_objects() -> Result<ManagedObjects> {
 }
 
 fn classify(objects: &ManagedObjects, address: &str) -> AudioState {
-    let device = objects.iter().find_map(|(path, ifaces)| {
-        let props = ifaces.get("org.bluez.Device1")?;
-        let addr = string(props.get("Address")?)?;
-        addr.eq_ignore_ascii_case(address).then(|| {
-            let connected = props.get("Connected").and_then(boolean).unwrap_or(false);
-            (path, connected)
-        })
-    });
-    let Some((device_path, connected)) = device else {
+    let Some((device_path, ifaces)) = device(objects, address) else {
         return AudioState::classify::<&str>(None, &[]);
     };
-    let transports: Vec<String> = objects
-        .values()
-        .filter_map(|ifaces| ifaces.get("org.bluez.MediaTransport1"))
-        .filter(|props| {
-            props
-                .get("Device")
-                .and_then(|v| OwnedObjectPath::try_from(v.try_clone().ok()?).ok())
-                .is_some_and(|p| &p == device_path)
-        })
-        .map(|props| {
-            props
-                .get("State")
-                .and_then(string)
-                .unwrap_or_else(|| "idle".to_string())
-        })
-        .collect();
+    let connected = ifaces["org.bluez.Device1"]
+        .get("Connected")
+        .and_then(boolean)
+        .unwrap_or(false);
+    let transports: Vec<String> = transport_states(objects, device_path).collect();
     AudioState::classify(Some(connected), &transports)
 }
 
