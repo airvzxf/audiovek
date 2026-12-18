@@ -10,6 +10,7 @@
 //! Run `audiovek --help` for the full usage string.
 
 mod bluez;
+mod sessions;
 
 use std::process::ExitCode;
 use std::time::Duration;
@@ -463,6 +464,39 @@ struct Cli {
         group = "command"
     )]
     send_packet: Option<String>,
+
+    /// Print how many sessions a SoundLink Color II has left before it
+    /// switches itself off, without connecting. Every command is one
+    /// session.
+    #[arg(
+        help_heading = "Session count (SoundLink Color II)",
+        long = "sessions",
+        group = "command"
+    )]
+    sessions: bool,
+
+    /// Open sessions on a SoundLink Color II until it switches itself
+    /// off, so that its count starts from zero. It then has to be put
+    /// on charge and switched on with its button. Asks first.
+    #[arg(
+        help_heading = "Session count (SoundLink Color II)",
+        long = "reset-sessions",
+        group = "command"
+    )]
+    reset_sessions: bool,
+
+    /// Do not ask before --reset-sessions.
+    #[arg(
+        help_heading = "Session count (SoundLink Color II)",
+        long = "yes",
+        requires = "reset_sessions"
+    )]
+    yes: bool,
+
+    /// Run the command even when the count says its session switches
+    /// the SoundLink Color II off.
+    #[arg(help_heading = "Session count (SoundLink Color II)", long = "force")]
+    force: bool,
 }
 
 fn main() -> ExitCode {
@@ -506,15 +540,40 @@ fn dispatch(cli: Cli) -> Result<()> {
         }
         return Ok(());
     }
-    let audio = cli.info.then(|| bluez::audio_state(&cli.address));
-    let x = cli.experimental;
-
-    let device = match cli.channel {
+    let mut counter = sessions::Counter::for_device(&cli.address);
+    if !(cli.sessions || cli.reset_sessions) {
+        if let Some(counter) = &mut counter {
+            counter.check(cli.force)?;
+        }
+    }
+    let open_uncounted = || match cli.channel {
         Some(channel) => BoseDevice::open_channel(&cli.address, channel),
         None => BoseDevice::open(&cli.address),
     };
+    // Every opening on a SoundLink Color II counts towards its limit.
+    let open = || match &counter {
+        Some(counter) => counter.open(open_uncounted),
+        None => open_uncounted(),
+    };
+    if cli.sessions || cli.reset_sessions {
+        let Some(counter) = &counter else {
+            bail!(
+                "{} is not a SoundLink Color II to BlueZ: it has no session count",
+                cli.address
+            );
+        };
+        if cli.sessions {
+            counter.print();
+            return Ok(());
+        }
+        return counter.reset(cli.yes, open_uncounted);
+    }
+
+    let audio = cli.info.then(|| bluez::audio_state(&cli.address));
+    let x = cli.experimental;
+
     let mut device =
-        device.with_context(|| format!("failed to open Bose device at {}", cli.address))?;
+        open().with_context(|| format!("failed to open Bose device at {}", cli.address))?;
 
     // Mirror the C `do_get_information` retry/back-off pattern: each
     // sub-query gets up to 3 attempts, with a 1-second sleep between
@@ -601,11 +660,7 @@ fn dispatch(cli: Cli) -> Result<()> {
         do_paired_op_verify(&mut device, "connect", addr, |d, a| d.connect_device(a))?;
     } else if let Some(addr) = cli.disconnect_device.as_deref() {
         let addr = parse_address(addr)?;
-        let reopen = || match cli.channel {
-            Some(channel) => BoseDevice::open_channel(&cli.address, channel),
-            None => BoseDevice::open(&cli.address),
-        };
-        do_disconnect_verify(&mut device, addr, &cli.address, reopen)?;
+        do_disconnect_verify(&mut device, addr, &cli.address, open)?;
     } else if let Some(addr) = cli.remove_device.as_deref() {
         let addr = parse_address(addr)?;
         do_paired_op_verify(&mut device, "remove", addr, |d, a| d.remove_device(a))?;
@@ -1983,13 +2038,21 @@ mod tests {
         cmd.build();
         let in_group = commands().len();
         // Every argument except the address, the modifiers --channel,
-        // --experimental and --party-source, --help and --version.
+        // --experimental, --party-source, --yes and --force, --help and
+        // --version.
         let all = cmd
             .get_arguments()
             .filter(|a| {
                 !matches!(
                     a.get_id().as_str(),
-                    "address" | "channel" | "experimental" | "party_source" | "help" | "version"
+                    "address"
+                        | "channel"
+                        | "experimental"
+                        | "party_source"
+                        | "yes"
+                        | "force"
+                        | "help"
+                        | "version"
                 )
             })
             .count();

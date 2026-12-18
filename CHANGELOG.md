@@ -6,6 +6,23 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Added
+
+* The session count of the SoundLink Color II, which switches itself
+  off after about 9 sessions (connections opened and closed). The
+  library has `session_count`: the model (19 places, two per session,
+  one more for each open phonebook or remote control channel and for
+  music playing with remote control open), and `SessionStore`, a count
+  per speaker in `~/.local/state/audiovek/session-count` that every
+  program on the computer shares. `BoseError::reached_device` tells
+  whether a failed open still used a session. The CLI recognises the
+  speaker from BlueZ without connecting, says before every command how
+  many sessions are left after it, and refuses the one that would
+  switch the speaker off unless `--force` is given. `--sessions` prints
+  the count without connecting, and `--reset-sessions` opens sessions
+  until the speaker switches itself off, so that its count starts from
+  zero.
+
 ### Fixed
 
 * `make install` puts the desktop file, the metainfo and the icons
@@ -14,13 +31,17 @@ the project uses [Semantic Versioning](https://semver.org/).
   entry (`Icon=io.github.airvzxf.audiovek`) had no icon and did not
   match the metainfo or the notifications. `make uninstall` also
   removes the files of the old names.
-* The SoundLink Color II notes: switching the speaker off with its
-  power button (on charge) does not reset its count of 9 connections,
-  the phone's Bose Connect app connections count too, and the 9th
-  switches it off a few seconds after it opens. After that switch-off
-  the speaker answers no request until a client sends the handshake
-  (the library always sends it). Verified on a
-  SoundLink Color II, firmware 4.0.1; see `docs/protocol.md`.
+* The SoundLink Color II notes: the speaker switches itself off at its
+  10th connection, or at its 9th while its phonebook (PBAP) and remote
+  control (AVRCP) channels are open. Every opening and every closing
+  of a connection to channel 8 uses one of 19 places for good, and
+  each of those channels, and music playing with AVRCP open, takes one
+  of them while it lasts. The phone's Bose Connect app connections count
+  too, and switching the speaker off with its power button (on charge)
+  does not reset the count. After that switch-off the speaker answers
+  no request until a client sends the handshake (the library always
+  sends it). Verified on a SoundLink Color II, firmware 4.0.1; see
+  `docs/protocol.md`.
 
 ## [0.16.0][] - 2026-12-11
 
