@@ -28,7 +28,8 @@ the project uses [Semantic Versioning](https://semver.org/).
   a dialog that shows how the reset goes and can stop it. The window
   keeps one connection open, one session; it refuses the session that
   would switch the speaker off and offers "Connect anyway" instead.
-  The Flatpak reaches the count file that the CLI keeps.
+  The Flatpak reaches the count file that the CLI keeps in
+  `~/.local/state/audiovek`.
 
 ### Fixed
 

@@ -23,9 +23,11 @@ finish-args:
   - --talk-name=org.kde.StatusNotifierWatcher
   - --talk-name=org.freedesktop.Notifications
   # The SoundLink Color II session count that the command-line tool
-  # keeps too. Flatpak has no `xdg-state` location, so this is the
-  # default folder; a host that sets XDG_STATE_HOME elsewhere needs
-  # `flatpak override --user --filesystem=$XDG_STATE_HOME/audiovek:create`.
+  # keeps too. Flatpak (1.18) has no `xdg-state` location, so this is
+  # the default folder; a host that sets XDG_STATE_HOME elsewhere needs
+  #   flatpak override --user \
+  #     --filesystem="$XDG_STATE_HOME/audiovek:create" \
+  #     io.github.airvzxf.audiovek
   - --filesystem=~/.local/state/audiovek:create
 build-options:
   append-path: /usr/lib/sdk/rust-stable/bin
