@@ -87,6 +87,7 @@ dependencies = [
  "libc",
  "proptest",
  "thiserror",
+ "windows-sys 0.101.0",
 ]
 
 [[package]]
@@ -96,7 +97,6 @@ dependencies = [
  "anyhow",
  "audiovek",
  "clap",
- "libc",
  "zbus",
 ]
 

@@ -197,7 +197,7 @@ mod tests {
     #[test]
     fn only_errors_after_the_connection_opened_reached_the_device() {
         let address = || "AA:BB:CC:DD:EE:FF".to_string();
-        let os = || std::io::Error::from_raw_os_error(libc::EHOSTDOWN);
+        let os = || std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
         for error in [
             BoseError::InvalidAddress(address()),
             BoseError::SocketOpen(os()),

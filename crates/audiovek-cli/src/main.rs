@@ -9,6 +9,11 @@
 //!
 //! Run `audiovek --help` for the full usage string.
 
+#[cfg(target_os = "linux")]
+mod bluez;
+// Elsewhere, the same functions fail and say that they need BlueZ.
+#[cfg(not(target_os = "linux"))]
+#[path = "no_bluez.rs"]
 mod bluez;
 mod sessions;
 
@@ -265,7 +270,7 @@ struct Cli {
     voice_prompts: Option<String>,
 
     /// Print how BlueZ sees the device's audio link to this computer,
-    /// without opening a Bose connection.
+    /// without opening a Bose connection. Linux only.
     #[arg(
         help_heading = "Device information",
         long = "audio-state",
@@ -399,9 +404,9 @@ struct Cli {
     )]
     party_join: Option<String>,
 
-    /// Music source for `--party-join` (default: this computer's
-    /// Bluetooth adapter). Give the phone's address when the phone
-    /// plays the music.
+    /// Music source for `--party-join` (default on Linux: this
+    /// computer's Bluetooth adapter; needed elsewhere). Give the phone's
+    /// address when the phone plays the music.
     #[arg(
         help_heading = "Party mode (SoundLink Color II)",
         long = "party-source",
@@ -477,7 +482,8 @@ struct Cli {
 
     /// Open sessions on a SoundLink Color II until it switches itself
     /// off, so that its count starts from zero. It then has to be put
-    /// on charge and switched on with its button. Asks first.
+    /// on charge and switched on with its button. Asks first. Linux
+    /// only.
     #[arg(
         help_heading = "Session count (SoundLink Color II)",
         long = "reset-sessions",
@@ -528,19 +534,50 @@ fn error_chain(error: &anyhow::Error) -> String {
     text
 }
 
+/// Print the audio state that BlueZ reports, and the advice it calls
+/// for.
+fn print_audio_state(state: AudioState) {
+    let text = match state {
+        AudioState::Unknown => "unknown to BlueZ (not paired with this computer)",
+        AudioState::Disconnected => "not connected to this computer",
+        AudioState::ConnectedWithoutAudio => {
+            "connected, but without a working audio stream to this computer"
+        }
+        AudioState::Idle => "connected, audio ready (not playing)",
+        AudioState::Playing => "connected, playing audio from this computer",
+    };
+    println!("Audio: {text}");
+    if state.needs_reconnect_hint() {
+        println!(
+            "If you expect sound from this computer, disconnect the device and connect it again \
+             from this computer (for example `bluetoothctl disconnect ADDR` and then \
+             `bluetoothctl connect ADDR`). When the device starts the connection itself, BlueZ \
+             can fail to open the audio stream."
+        );
+    }
+}
+
 fn dispatch(cli: Cli) -> Result<()> {
     // Read BlueZ before opening the Bose connection: that connection
     // brings the Bluetooth link up by itself, and on a SoundLink Color
     // II it counts towards the speaker's connection limit.
     if cli.audio_state {
-        let state = bluez::audio_state(&cli.address)?;
-        println!("Audio: {}", bluez::describe(state));
-        if state.needs_reconnect_hint() {
-            println!("{}", bluez::RECONNECT_HINT);
-        }
+        print_audio_state(bluez::audio_state(&cli.address)?);
         return Ok(());
     }
-    let mut counter = sessions::Counter::for_device(&cli.address);
+    if cli.reset_sessions && !bluez::AVAILABLE {
+        bail!(
+            "--reset-sessions needs BlueZ, which runs only on Linux, to see when the speaker has \
+             switched itself off: it is not available on this platform"
+        );
+    }
+    if cli.party_join.is_some() && cli.party_source.is_none() && !bluez::AVAILABLE {
+        bail!(
+            "--party-join needs --party-source here: this computer's Bluetooth address comes \
+             from BlueZ, which runs only on Linux"
+        );
+    }
+    let mut counter = sessions::Counter::for_device(&cli.address, cli.sessions);
     if !(cli.sessions || cli.reset_sessions) {
         if let Some(counter) = &mut counter {
             counter.check(cli.force)?;
@@ -569,7 +606,8 @@ fn dispatch(cli: Cli) -> Result<()> {
         return counter.reset(cli.yes, open_uncounted);
     }
 
-    let audio = cli.info.then(|| bluez::audio_state(&cli.address));
+    // Without BlueZ, `--info` has no `Audio:` line.
+    let audio = (cli.info && bluez::AVAILABLE).then(|| bluez::audio_state(&cli.address));
     let x = cli.experimental;
 
     let mut device =
@@ -582,12 +620,7 @@ fn dispatch(cli: Cli) -> Result<()> {
     if cli.info {
         run_info(&mut device, x)?;
         match audio {
-            Some(Ok(state)) => {
-                println!("Audio: {}", bluez::describe(state));
-                if state.needs_reconnect_hint() {
-                    println!("{}", bluez::RECONNECT_HINT);
-                }
-            }
+            Some(Ok(state)) => print_audio_state(state),
             Some(Err(e)) => println!("Audio: unavailable ({e:#})"),
             None => {}
         }
@@ -1409,6 +1442,12 @@ where
                 eprintln!("[paired-op:disconnect] the headphones closed the link to this computer")
             }
             Err(e) => bail!("disconnect {canonical} failed: {e}"),
+        }
+        if !bluez::AVAILABLE {
+            eprintln!(
+                "[paired-op:disconnect] not verified: that needs BlueZ, which runs only on Linux"
+            );
+            return Ok(());
         }
         for _ in 0..10 {
             if matches!(bluez::audio_state(headset), Ok(AudioState::Disconnected)) {

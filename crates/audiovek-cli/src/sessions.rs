@@ -26,6 +26,14 @@ each time an audiovek command, the AudioVek app or the phone's Bose Connect app 
 controls. Switching it off with its button does not reset the count; only that switch-off \
 does, and it then has to be put on charge to power on again.";
 
+/// Why [`SessionStore::open_default`] found no folder for the count.
+#[cfg(windows)]
+const NO_STATE_FOLDER: &str = "LOCALAPPDATA is not set";
+#[cfg(target_os = "macos")]
+const NO_STATE_FOLDER: &str = "HOME is not set";
+#[cfg(not(any(windows, target_os = "macos")))]
+const NO_STATE_FOLDER: &str = "neither XDG_STATE_HOME nor HOME is set";
+
 /// The session count of one SoundLink Color II.
 pub struct Counter {
     counter: SessionCounter,
@@ -38,22 +46,39 @@ pub struct Counter {
 impl Counter {
     /// The counter of the device at `address`, or `None` when BlueZ
     /// does not list it as a SoundLink Color II. Reads BlueZ only.
-    pub fn for_device(address: &str) -> Option<Self> {
+    ///
+    /// Without BlueZ nothing tells which device is a SoundLink Color II
+    /// or which of its channels are open: the device has a counter only
+    /// when `asked` (`--sessions`), and that counter leaves the open
+    /// channels out.
+    pub fn for_device(address: &str, asked: bool) -> Option<Self> {
         let parsed = BdAddr::from_canonical(address)?;
-        let open = match bluez::soundlink_color_ii_channels(address) {
-            Ok(Some(open)) => open,
-            Ok(None) => return None,
-            Err(e) => {
-                eprintln!(
-                    "warning: BlueZ cannot tell whether {address} is a SoundLink Color II, so \
-                     its sessions are not counted: {e:#}"
-                );
+        let open = if !bluez::AVAILABLE {
+            if !asked {
                 return None;
+            }
+            eprintln!(
+                "warning: without BlueZ, which runs only on Linux, AudioVek cannot tell whether \
+                 {address} is a SoundLink Color II, and the count leaves out the channels open on \
+                 the speaker: it can show more sessions left than there are"
+            );
+            OpenChannels::default()
+        } else {
+            match bluez::soundlink_color_ii_channels(address) {
+                Ok(Some(open)) => open,
+                Ok(None) => return None,
+                Err(e) => {
+                    eprintln!(
+                        "warning: BlueZ cannot tell whether {address} is a SoundLink Color II, \
+                         so its sessions are not counted: {e:#}"
+                    );
+                    return None;
+                }
             }
         };
         let store = SessionStore::open_default();
         if store.is_none() {
-            eprintln!("warning: neither XDG_STATE_HOME nor HOME is set: sessions are not counted");
+            eprintln!("warning: {NO_STATE_FOLDER}: sessions are not counted");
         }
         Some(Self {
             counter: SessionCounter::new(store, parsed, open),

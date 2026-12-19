@@ -43,6 +43,15 @@ thiserror = { workspace = true }
 [target.'cfg(unix)'.dependencies]
 libc = { workspace = true }
 
+[target.'cfg(windows)'.dependencies]
+# `LockFileEx` for the session count file. 0.101 needs Rust 1.85, the
+# library's minimum.
+windows-sys = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+] }
+
 [build-dependencies]
 cbindgen = { workspace = true }
 

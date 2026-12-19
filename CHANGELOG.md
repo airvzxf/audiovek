@@ -15,6 +15,19 @@ the project uses [Semantic Versioning](https://semver.org/).
   socket does. The library's own tests now use it instead of a
   `UnixStream` pair.
 
+### Changed
+
+* The library and the command-line tool now compile on Windows and
+  macOS, although they cannot open a connection there yet. The session
+  count file is locked with `LockFileEx` on Windows, and its default
+  folder is `%LOCALAPPDATA%\audiovek` on Windows and
+  `~/Library/Application Support/audiovek` on macOS. The command-line
+  tool needs BlueZ only on Linux: elsewhere `--audio-state` and
+  `--reset-sessions` say they are not available, `--info` has no
+  `Audio:` line, `--party-join` needs `--party-source`, and
+  `--sessions` leaves out the speaker's open channels, with a warning.
+  Nothing changes on Linux.
+
 ## [0.17.0][] - 2026-12-18
 
 ### Added
