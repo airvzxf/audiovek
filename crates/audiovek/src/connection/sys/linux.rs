@@ -191,6 +191,14 @@ impl From<OwnedFd> for Socket {
     }
 }
 
+/// None: Linux connects to the default channels without asking the
+/// device for its serial ports. The fallback from a refused channel 8
+/// works here (QC Ultra Headphones, firmware 1.6.7); the 20 s that the
+/// next connection takes after it is a Windows matter.
+pub(crate) fn serial_port_channels(_addr: BdAddr) -> Vec<u8> {
+    Vec::new()
+}
+
 /// What the `errno` of a failed `connect()` means; `None` for one
 /// that has no meaning of its own, such as `EACCES`.
 pub(crate) fn connect_failure(error: &io::Error) -> Option<ConnectFailure> {

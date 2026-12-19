@@ -46,6 +46,11 @@ impl Socket {
     }
 }
 
+/// None: no connection is made here.
+pub(crate) fn serial_port_channels(_addr: BdAddr) -> Vec<u8> {
+    Vec::new()
+}
+
 /// No `connect()` can fail here: it never runs.
 pub(crate) fn connect_failure(_error: &io::Error) -> Option<ConnectFailure> {
     None

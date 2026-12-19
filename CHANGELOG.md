@@ -14,11 +14,24 @@ the project uses [Semantic Versioning](https://semver.org/).
   or a headset, on any platform. It has a read timeout, as an RFCOMM
   socket does. The library's own tests now use it instead of a
   `UnixStream` pair.
+* An experimental RFCOMM transport for Windows, over Winsock: the
+  library and the command-line tool connect to a paired device there.
+  Before channels 8, 2 and 1, they try the channels of the serial ports
+  (SPP) that the device publishes in its service records (SDP), taken
+  from the records Windows keeps or else asked of the device, because a
+  QC Ultra Headphones publishes its channels 1 and 2, and on Windows a
+  refused channel 8 holds up the next connection for about 20 s. A
+  failed connection means the same as on Linux (refused, busy, no
+  answer), so the channel fallback and the retries work as they do
+  there. Tested on Windows 11 with a QC Ultra Headphones and a QC35 II.
 
 ### Changed
 
+* No retry of a failed connection starts more than 30 s after the
+  first try. Only Windows can get there, where connecting to one
+  channel can take 20 s.
 * The library and the command-line tool now compile on Windows and
-  macOS, although they cannot open a connection there yet. The session
+  macOS; on macOS they cannot open a connection yet. The session
   count file is locked with `LockFileEx` on Windows, and its default
   folder is `%LOCALAPPDATA%\audiovek` on Windows and
   `~/Library/Application Support/audiovek` on macOS. The command-line

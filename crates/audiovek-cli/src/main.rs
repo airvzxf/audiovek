@@ -446,7 +446,8 @@ struct Cli {
     pairing: Option<String>,
 
     /// RFCOMM channel to use instead of the automatic choice
-    /// (8, then 2, then 1).
+    /// (8, then 2, then 1; on Windows, the channels of the serial ports
+    /// the device publishes come first).
     #[arg(help_heading = "Advanced", long = "channel", value_name = "CHANNEL")]
     channel: Option<u8>,
 

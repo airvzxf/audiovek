@@ -135,6 +135,44 @@ When every channel fails, the library reports the first `EBUSY`
 rather than the refusals after it, because it tells that a connection
 from this computer (the GUI, for example) holds a channel.
 
+### Windows
+
+On Windows (experimental) the library first looks up the serial ports
+(SPP, service class `0x1101`) that the device publishes in its service
+records (SDP), in the records Windows keeps for a paired device, or on
+the device when Windows has none of its records. It tries their
+channels first, in their order, because there a refused channel 8 holds
+up the next connection, and then those of 8, 2 and 1 not tried yet, in
+case the records Windows keeps are out of date. Only an RFCOMM record
+gives a channel: the port of an L2CAP record is a PSM. Verified on
+Windows 11 with an Intel AC 9260 adapter on 2026-12-19:
+
+* QC Ultra, firmware 1.6.7: publishes channels 1 and 2 ("SPPS De") and
+  nothing on channel 8. With channel 8 tried first, channel 2 connected
+  after 20.1 s; on its own, a connection takes under 0.1 s.
+* QC35 II, firmware 4.8.1: publishes no serial port, its channel 8
+  included (its RFCOMM records are on channels 10, 11, 20, 21 and 27),
+  yet serves the protocol on channel 8 (connected in 65 to 77 ms).
+  Asking it takes 0.35 to 0.76 s, and the records Windows keeps 1 to
+  4 ms: once Windows has them, the library does not ask it again, and
+  tries 8, 2 and 1.
+  In pairing mode it did not answer at all (`WSAETIMEDOUT` after
+  5.1 s).
+
+Windows keeps the records only of a device whose services it has set
+up (a node for each, such as A2DP and HFP, under the device). A lookup
+on the device adds nothing to them: after a QC Ultra was paired with
+the Win32 Bluetooth API, which set up none of its services, the library
+asked the device at every connection (CLI: 147 to 178 ms with the link
+up), and Windows still had none of its records afterwards.
+
+Winsock reports a refused channel as `WSAEHOSTDOWN` (Linux:
+`ECONNREFUSED`), a busy one as `WSAEADDRINUSE`, a device that does not
+answer as `WSAETIMEDOUT` (the page times out after 5.12 s), a link
+being set up or torn down as `WSAENETUNREACH` and a switched-off
+adapter as `WSAENETDOWN`. Since one `connect()` can take 20 s there, no
+new attempt starts more than 30 s after the first.
+
 Every connection starts with the handshake (C):
 
 ```text

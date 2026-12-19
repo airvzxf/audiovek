@@ -169,7 +169,7 @@ Settings:
 
 Advanced:
       --watch <SECONDS>    Print what the device sends on its own (button presses, battery, setting changes) for this many seconds
-      --channel <CHANNEL>  RFCOMM channel to use instead of the automatic choice (8, then 2, then 1)
+      --channel <CHANNEL>  RFCOMM channel to use instead of the automatic choice (8, then 2, then 1; on Windows, the channels of the serial ports the device publishes come first)
       --experimental       Also use the features nobody has tested on this device: setters warn, and --device-status marks them "(experimental)"
       --probe              Read every feature nobody has tested on this device and print each request and reply, as evidence for its profile. Only read requests are sent; nothing on the device changes
       --send-packet <HEX>  Send a raw hex packet (e.g. `0a1b2c3d`) and print the response
