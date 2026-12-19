@@ -28,9 +28,9 @@
 //! count by opening sessions until the speaker switches itself off
 //! ([`SessionCounter::reset`]).
 
+use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
 use std::io::{self, Read, Write};
-use std::os::fd::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -97,8 +97,9 @@ const LOCK_NAME: &str = "session-count.lock";
 /// has an unknown count: nobody here saw it switch itself off at its
 /// limit, so the places it used before are unknown.
 ///
-/// Every change takes an exclusive `flock` on a lock file next to the
-/// count file and replaces the count file with a rename, so two
+/// Every change takes an exclusive lock on a lock file next to the
+/// count file (`flock` on Unix, `LockFileEx` on Windows) and replaces
+/// the count file with a rename, so two
 /// programs never lose each other's changes and a reader never sees a
 /// half-written file.
 #[derive(Debug, Clone)]
@@ -113,26 +114,23 @@ impl SessionStore {
         Self { path: path.into() }
     }
 
-    /// The store at [`SessionStore::default_path`], or `None` when
-    /// neither `XDG_STATE_HOME` nor `HOME` is set.
+    /// The store at [`SessionStore::default_path`], or `None` when the
+    /// environment names no folder for it.
     pub fn open_default() -> Option<Self> {
         Self::default_path().map(Self::new)
     }
 
-    /// `$XDG_STATE_HOME/audiovek/session-count`, or
-    /// `$HOME/.local/state/audiovek/session-count` when
-    /// `XDG_STATE_HOME` is unset or not an absolute path.
+    /// The count file in this computer's folder for application state,
+    /// or `None` when the environment names none. Variables that do not
+    /// hold an absolute path are ignored.
+    ///
+    /// * Windows: `%LOCALAPPDATA%\audiovek\session-count`.
+    /// * macOS: `$HOME/Library/Application Support/audiovek/session-count`.
+    /// * Linux and other systems: `$XDG_STATE_HOME/audiovek/session-count`,
+    ///   or `$HOME/.local/state/audiovek/session-count` when
+    ///   `XDG_STATE_HOME` is unset.
     pub fn default_path() -> Option<PathBuf> {
-        let state = std::env::var_os("XDG_STATE_HOME")
-            .map(PathBuf::from)
-            .filter(|p| p.is_absolute())
-            .or_else(|| {
-                std::env::var_os("HOME")
-                    .map(PathBuf::from)
-                    .filter(|p| p.is_absolute())
-                    .map(|home| home.join(".local/state"))
-            })?;
-        Some(state.join("audiovek").join(FILE_NAME))
+        default_path_from(|name| std::env::var_os(name))
     }
 
     /// Path of the count file.
@@ -194,7 +192,7 @@ impl SessionStore {
     /// Take the lock. A reader (`write` false) creates nothing: with no
     /// lock file nothing was ever written, so there is nothing to wait
     /// for.
-    fn lock(&self, write: bool) -> io::Result<Option<File>> {
+    fn lock(&self, write: bool) -> io::Result<Option<FileLock>> {
         let folder = self.folder();
         if write {
             std::fs::create_dir_all(folder)?;
@@ -210,17 +208,8 @@ impl SessionStore {
             Err(e) if !write && e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
         };
-        loop {
-            // SAFETY: `flock` on a file descriptor we own; the lock is
-            // released when `file` is closed.
-            if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
-                return Ok(Some(file));
-            }
-            let error = io::Error::last_os_error();
-            if error.kind() != io::ErrorKind::Interrupted {
-                return Err(error);
-            }
-        }
+        lock_exclusive(&file)?;
+        Ok(Some(FileLock(file)))
     }
 
     fn folder(&self) -> &Path {
@@ -245,8 +234,110 @@ impl SessionStore {
         let mut file = File::create(&temporary)?;
         file.write_all(counts.render().as_bytes())?;
         file.sync_all()?;
+        // Closed before the rename, which Windows can refuse on an
+        // open file.
+        drop(file);
         std::fs::rename(&temporary, &self.path)
     }
+}
+
+/// [`SessionStore::default_path`], with the environment variables read
+/// through `var`.
+fn default_path_from(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> {
+    let absolute = |name| var(name).map(PathBuf::from).filter(|p| p.is_absolute());
+    #[cfg(windows)]
+    let state = absolute("LOCALAPPDATA")?;
+    #[cfg(target_os = "macos")]
+    let state = absolute("HOME")?.join("Library/Application Support");
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let state = absolute("XDG_STATE_HOME")
+        .or_else(|| absolute("HOME").map(|home| home.join(".local/state")))?;
+    Some(state.join("audiovek").join(FILE_NAME))
+}
+
+/// The exclusive lock of an open file, released when this is dropped.
+struct FileLock(
+    // Read only on Windows; elsewhere it only keeps the file open.
+    #[cfg_attr(not(windows), allow(dead_code))] File,
+);
+
+/// Windows releases the lock of a closed file only when it gets to it,
+/// so the lock is released before the file is closed.
+#[cfg(windows)]
+impl Drop for FileLock {
+    fn drop(&mut self) {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::Win32::Storage::FileSystem::UnlockFileEx;
+        use windows_sys::Win32::System::IO::OVERLAPPED;
+        let mut overlapped = OVERLAPPED::default();
+        // SAFETY: the range `lock_exclusive` locked, on the handle it
+        // locked, which is still open. If it fails, closing the file
+        // releases the lock.
+        unsafe {
+            UnlockFileEx(
+                self.0.as_raw_handle(),
+                0,
+                u32::MAX,
+                u32::MAX,
+                &mut overlapped,
+            );
+        }
+    }
+}
+
+/// Wait until this process holds the exclusive lock of `file`. The
+/// lock lasts until `file` is closed.
+#[cfg(unix)]
+fn lock_exclusive(file: &File) -> io::Result<()> {
+    use std::os::fd::AsRawFd;
+    loop {
+        // SAFETY: `flock` on a file descriptor we own.
+        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } == 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() != io::ErrorKind::Interrupted {
+            return Err(error);
+        }
+    }
+}
+
+/// Wait until this process holds the exclusive lock of `file`. The
+/// lock lasts until `file` is closed.
+#[cfg(windows)]
+fn lock_exclusive(file: &File) -> io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{LockFileEx, LOCKFILE_EXCLUSIVE_LOCK};
+    use windows_sys::Win32::System::IO::OVERLAPPED;
+    // Offset 0, no event.
+    let mut overlapped = OVERLAPPED::default();
+    // SAFETY: `LockFileEx` on a handle we own, which was not opened for
+    // overlapped I/O, so the call returns only once it holds the lock
+    // (or fails) and `overlapped` outlives it. The range is the whole
+    // file, whatever its length.
+    let locked = unsafe {
+        LockFileEx(
+            file.as_raw_handle(),
+            LOCKFILE_EXCLUSIVE_LOCK,
+            0,
+            u32::MAX,
+            u32::MAX,
+            &mut overlapped,
+        )
+    };
+    if locked == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+/// Other systems have no lock here, so the count cannot be shared.
+#[cfg(not(any(unix, windows)))]
+fn lock_exclusive(_file: &File) -> io::Result<()> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "locking the session count file is not supported on this platform",
+    ))
 }
 
 /// The parsed count file: one `AA:BB:CC:DD:EE:FF <places>` line per
@@ -813,6 +904,64 @@ mod tests {
         if let Some(path) = path {
             assert!(path.ends_with("audiovek/session-count"), "{path:?}");
         }
+    }
+
+    /// The environment `vars` as `default_path_from` reads it.
+    fn env<'a>(vars: &'a [(&str, &str)]) -> impl Fn(&str) -> Option<OsString> + 'a {
+        move |name| {
+            vars.iter()
+                .find(|(key, _)| *key == name)
+                .map(|(_, value)| OsString::from(value))
+        }
+    }
+
+    #[cfg(not(any(windows, target_os = "macos")))]
+    #[test]
+    fn the_default_path_is_xdg_state_home_or_else_home() {
+        let xdg = [("XDG_STATE_HOME", "/state"), ("HOME", "/home/me")];
+        assert_eq!(
+            default_path_from(env(&xdg)),
+            Some(PathBuf::from("/state/audiovek/session-count"))
+        );
+        let relative = [("XDG_STATE_HOME", "state"), ("HOME", "/home/me")];
+        let home = Some(PathBuf::from(
+            "/home/me/.local/state/audiovek/session-count",
+        ));
+        assert_eq!(default_path_from(env(&relative)), home);
+        assert_eq!(default_path_from(env(&[("HOME", "/home/me")])), home);
+        assert_eq!(default_path_from(env(&[("HOME", "home")])), None);
+        assert_eq!(default_path_from(env(&[])), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn the_default_path_is_under_application_support() {
+        let home = [("HOME", "/Users/me"), ("XDG_STATE_HOME", "/state")];
+        assert_eq!(
+            default_path_from(env(&home)),
+            Some(PathBuf::from(
+                "/Users/me/Library/Application Support/audiovek/session-count"
+            ))
+        );
+        assert_eq!(default_path_from(env(&[("HOME", "me")])), None);
+        assert_eq!(default_path_from(env(&[])), None);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_default_path_is_under_local_app_data() {
+        let local = [
+            ("LOCALAPPDATA", r"C:\Users\me\AppData\Local"),
+            ("HOME", r"C:\Users\me"),
+        ];
+        assert_eq!(
+            default_path_from(env(&local)),
+            Some(PathBuf::from(
+                r"C:\Users\me\AppData\Local\audiovek\session-count"
+            ))
+        );
+        assert_eq!(default_path_from(env(&[("LOCALAPPDATA", "Local")])), None);
+        assert_eq!(default_path_from(env(&[])), None);
     }
 
     /// A SoundLink Color II as it counts places, behind a fake clock.

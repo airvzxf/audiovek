@@ -12,6 +12,10 @@ use audiovek::session_count::{is_soundlink_color_ii, OpenChannels};
 use audiovek::AudioState;
 use zbus::{OwnedObjectPath, OwnedVariant};
 
+/// True: this system has BlueZ to ask (see `no_bluez.rs` for the
+/// others).
+pub const AVAILABLE: bool = true;
+
 type Properties = HashMap<String, OwnedVariant>;
 type ManagedObjects = HashMap<OwnedObjectPath, HashMap<String, Properties>>;
 
@@ -188,22 +192,3 @@ fn string(value: &OwnedVariant) -> Option<String> {
 fn boolean(value: &OwnedVariant) -> Option<bool> {
     bool::try_from(value).ok()
 }
-
-/// One-line description for the CLI.
-pub fn describe(state: AudioState) -> &'static str {
-    match state {
-        AudioState::Unknown => "unknown to BlueZ (not paired with this computer)",
-        AudioState::Disconnected => "not connected to this computer",
-        AudioState::ConnectedWithoutAudio => {
-            "connected, but without a working audio stream to this computer"
-        }
-        AudioState::Idle => "connected, audio ready (not playing)",
-        AudioState::Playing => "connected, playing audio from this computer",
-    }
-}
-
-/// Advice printed after [`describe`] when the state calls for it.
-pub const RECONNECT_HINT: &str = "If you expect sound from this computer, disconnect the \
-device and connect it again from this computer (for example `bluetoothctl disconnect ADDR` \
-and then `bluetoothctl connect ADDR`). When the device starts the connection itself, BlueZ \
-can fail to open the audio stream.";

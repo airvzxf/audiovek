@@ -24,8 +24,9 @@ doc = false
 audiovek = { workspace = true }
 clap = { workspace = true }
 anyhow = { workspace = true }
-# errno values of failed connections in `--reset-sessions`.
-libc = { workspace = true }
-# BlueZ audio state over D-Bus (`--audio-state`). Already in the
+
+[target.'cfg(target_os = "linux")'.dependencies]
+# BlueZ over D-Bus (`src/bluez.rs`): the audio state, the adapter's
+# address and the SoundLink Color II's open channels. Already in the
 # lockfile through the GUI's notify-rust.
 zbus = "6"

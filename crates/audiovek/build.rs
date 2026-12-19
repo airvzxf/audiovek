@@ -27,13 +27,17 @@ fn main() {
     // the headers are still required at *compile time* of any
     // downstream C/C++ project that `#include`s the generated header
     // in environments without the kernel uapi headers installed.
-    if let Err(e) = pkg_config::probe("bluez") {
-        println!(
-            "cargo:warning=libbluetooth (BlueZ) headers not found via pkg-config: {e}. \
-             The Rust crate builds without them, but downstream C/C++ \
-             consumers of `audiovek.h` will need `bluez-libs` (Arch) \
-             or `libbluetooth-dev` (Debian/Ubuntu) installed."
-        );
+    // BlueZ exists only on Linux: the target's, not the build host's.
+    let target_is_linux = env::var("CARGO_CFG_TARGET_OS").is_ok_and(|os| os == "linux");
+    if target_is_linux {
+        if let Err(e) = pkg_config::probe("bluez") {
+            println!(
+                "cargo:warning=libbluetooth (BlueZ) headers not found via pkg-config: {e}. \
+                 The Rust crate builds without them, but downstream C/C++ \
+                 consumers of `audiovek.h` will need `bluez-libs` (Arch) \
+                 or `libbluetooth-dev` (Debian/Ubuntu) installed."
+            );
+        }
     }
 
     // Emit a `AUDIOVEK_HEADER_PATH` env var that downstream code
