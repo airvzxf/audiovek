@@ -332,7 +332,7 @@ The `.github/workflows/` directory contains:
 
 | File                  | Purpose                                                                         |
 | --------------------- | ------------------------------------------------------------------------------- |
-| `ci.yml`              | Rust CI: fmt, clippy, test, doc, release build                                  |
+| `ci.yml`              | Rust CI: fmt, clippy, test (also on Windows and macOS), doc, release build      |
 | `codeql.yml`          | GitHub CodeQL security analysis                                                 |
 | `codacy-analysis.yml` | Codacy static analysis, uploaded to code scanning                               |
 | `cargo-audit.yml`     | RustSec advisory scanner, nightly                                               |

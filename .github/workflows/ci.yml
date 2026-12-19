@@ -151,6 +151,28 @@ jobs:
       - run: cargo +1.85 test -p audiovek --all-targets --locked
       - run: cargo +1.89 check -p audiovek-cli --all-targets --locked
 
+  windows-macos:
+    name: 'T2 · library + CLI on ${{ matrix.os }}'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    # Not a required check until it has stayed green for a while.
+    # Keeps the library and the CLI building and passing their tests
+    # on Windows (MSVC) and macOS. There is no RFCOMM transport for
+    # them yet (`connection/sys/unsupported.rs`), so the tests run
+    # over the in-memory transport; the GUI stays Linux-only.
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+          components: clippy
+      - run: cargo clippy -p audiovek -p audiovek-cli --all-targets --locked -- -D warnings
+      - run: cargo test -p audiovek -p audiovek-cli --all-targets --locked
+
   coverage:
     name: 'T2 · library coverage (cargo-llvm-cov)'
     runs-on: ubuntu-latest
