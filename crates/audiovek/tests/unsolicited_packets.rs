@@ -5,8 +5,11 @@
 //! Every byte sequence below was captured on 2026-10-07 (SoundLink
 //! Color II firmware 4.0.1, QC35 II 4.8.1, QC Ultra 1.6.7).
 
+// `MemoryStream` needs `test-util`; see the dev-dependencies in Cargo.toml.
+#![cfg(feature = "test-util")]
+
+use audiovek::test_util::MemoryStream;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -24,10 +27,10 @@ const HANG_LIMIT: Duration = Duration::from_secs(5);
 fn run_against_device<R, C, D>(device: D, client: C) -> R
 where
     R: Send + 'static,
-    C: FnOnce(&mut UnixStream) -> R + Send + 'static,
-    D: FnOnce(&mut UnixStream) + Send + 'static,
+    C: FnOnce(&mut MemoryStream) -> R + Send + 'static,
+    D: FnOnce(&mut MemoryStream) + Send + 'static,
 {
-    let (mut client_end, mut device_end) = UnixStream::pair().expect("UnixStream::pair");
+    let (mut client_end, mut device_end) = MemoryStream::pair();
     let device_thread = thread::spawn(move || device(&mut device_end));
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -41,13 +44,13 @@ where
 }
 
 /// Read one request of `N` bytes on the device side and check it.
-fn expect_request<const N: usize>(device: &mut UnixStream, expected: [u8; N]) {
+fn expect_request<const N: usize>(device: &mut MemoryStream, expected: [u8; N]) {
     let mut got = [0u8; N];
     device.read_exact(&mut got).expect("read request");
     assert_eq!(got, expected, "unexpected request bytes");
 }
 
-fn answer(device: &mut UnixStream, reply: &[u8]) {
+fn answer(device: &mut MemoryStream, reply: &[u8]) {
     device.write_all(reply).expect("write reply");
 }
 
@@ -143,7 +146,7 @@ fn the_qc_ultra_paired_list_is_read_from_its_header() {
                 &bytes("04 04 03 0d 03 00 62 01 8c 0c b7 d4 6d 6d 17 4d a4"),
             );
         },
-        get_paired_devices::<UnixStream>,
+        get_paired_devices::<MemoryStream>,
     )
     .expect("get_paired_devices");
     assert_eq!(paired.num_devices, 2);
@@ -177,7 +180,7 @@ fn a_notification_inside_the_status_dump_is_skipped() {
             burst.extend(bytes("01 01 06 00"));
             answer(d, &burst);
         },
-        get_device_status::<UnixStream>,
+        get_device_status::<MemoryStream>,
     )
     .expect("get_device_status");
     assert_eq!(status.device_id, 0x4020);
@@ -203,7 +206,7 @@ fn an_error_for_a_setting_outside_the_report_does_not_fail_the_status_dump() {
             burst.extend(bytes("01 01 06 00"));
             answer(d, &burst);
         },
-        get_device_status::<UnixStream>,
+        get_device_status::<MemoryStream>,
     )
     .expect("get_device_status");
     assert_eq!(status.device_id, 0x4066);

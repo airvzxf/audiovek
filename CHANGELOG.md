@@ -6,6 +6,15 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Added
+
+* The `test-util` feature of the library: `test_util::MemoryStream`,
+  an in-memory connection with two ends that implements `BoseIo`, so
+  code that uses the protocol functions can be tested without a socket
+  or a headset, on any platform. It has a read timeout, as an RFCOMM
+  socket does. The library's own tests now use it instead of a
+  `UnixStream` pair.
+
 ## [0.17.0][] - 2026-12-18
 
 ### Added

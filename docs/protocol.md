@@ -179,13 +179,14 @@ fn main() -> Result<(), BoseError> {
 ```
 
 The protocol functions are also public and generic over the `BoseIo`
-transport, which is how the tests drive them over a `UnixStream`:
+transport, which is how the tests drive them over the in-memory
+`MemoryStream` of the `test-util` feature:
 
 ```rust
-use std::os::unix::net::UnixStream;
 use audiovek::protocol::get_battery_level;
+use audiovek::test_util::MemoryStream;
 
-fn battery(stream: &mut UnixStream) -> audiovek::BoseResult<u8> {
+fn battery(stream: &mut MemoryStream) -> audiovek::BoseResult<u8> {
     get_battery_level(stream)
 }
 ```

@@ -58,10 +58,13 @@ See `README.md` for the layout diagram. The short version:
   in `lib.rs` (the `BoseDevice` driver). The Bose protocol
   commands live in `protocol.rs` and are generic over the
   [`BoseIo`](crates/audiovek/src/io.rs) trait so the integration
-  tests can drive them over a `UnixStream` pair instead of needing
-  a real headset. The foreign function interface (FFI) layer,
-  which exports the C application binary interface (ABI), lives
-  in `ffi.rs` (gated behind `cfg(feature = "ffi")`, default-on).
+  tests can drive them over the in-memory `MemoryStream` pair of
+  [`test_util`](crates/audiovek/src/test_util.rs) (feature
+  `test-util`, which the crate's dev-dependency on itself turns on)
+  instead of needing a real headset, on any platform. The foreign
+  function interface (FFI) layer, which exports the C application
+  binary interface (ABI), lives in `ffi.rs` (gated behind
+  `cfg(feature = "ffi")`, default-on).
 * `crates/audiovek-cli` — `audiovek` binary,
   clap-based CLI. Per-invocation connection lifecycle, just like
   the original `main.c`.

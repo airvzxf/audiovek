@@ -10,8 +10,11 @@
 //! Replies marked "capture" come from real devices (see
 //! `DEVELOPMENT.md`); the others are synthetic.
 
+// `MemoryStream` needs `test-util`; see the dev-dependencies in Cargo.toml.
+#![cfg(feature = "test-util")]
+
+use audiovek::test_util::MemoryStream;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -29,10 +32,10 @@ const HANG_LIMIT: Duration = Duration::from_secs(2);
 fn run_against_device<R, C, D>(device: D, client: C) -> R
 where
     R: Send + 'static,
-    C: FnOnce(&mut UnixStream) -> R + Send + 'static,
-    D: FnOnce(&mut UnixStream) + Send + 'static,
+    C: FnOnce(&mut MemoryStream) -> R + Send + 'static,
+    D: FnOnce(&mut MemoryStream) + Send + 'static,
 {
-    let (mut client_end, mut device_end) = UnixStream::pair().expect("UnixStream::pair");
+    let (mut client_end, mut device_end) = MemoryStream::pair();
     let device_thread = thread::spawn(move || device(&mut device_end));
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -46,13 +49,13 @@ where
 }
 
 /// Read one request of `N` bytes on the device side and check it.
-fn expect_request<const N: usize>(device: &mut UnixStream, expected: [u8; N]) {
+fn expect_request<const N: usize>(device: &mut MemoryStream, expected: [u8; N]) {
     let mut got = [0u8; N];
     device.read_exact(&mut got).expect("read request");
     assert_eq!(got, expected, "unexpected request bytes");
 }
 
-fn answer(device: &mut UnixStream, reply: &[u8]) {
+fn answer(device: &mut MemoryStream, reply: &[u8]) {
     device.write_all(reply).expect("write reply");
 }
 
@@ -185,7 +188,7 @@ fn an_active_source_payload_without_its_two_leading_bytes_is_rejected() {
                 &[0x05, 0x01, 0x03, 0x06, 0xd4, 0x6d, 0x6d, 0x17, 0x4d, 0xa4],
             );
         },
-        get_active_source::<UnixStream>,
+        get_active_source::<MemoryStream>,
     );
     assert!(
         matches!(result, Err(BoseError::AckMismatch)),
@@ -236,7 +239,7 @@ fn a_qc_ultra_names_the_source_that_played_through_it() {
                 ],
             );
         },
-        get_active_source::<UnixStream>,
+        get_active_source::<MemoryStream>,
     );
     assert_eq!(
         result.expect("get_active_source"),
@@ -263,7 +266,7 @@ fn an_active_source_payload_of_the_wrong_shape_is_rejected() {
                 expect_request(d, ACTIVE_DEVICE_REQUEST);
                 answer(d, &reply);
             },
-            get_active_source::<UnixStream>,
+            get_active_source::<MemoryStream>,
         );
         assert!(
             matches!(result, Err(BoseError::AckMismatch)),
@@ -285,7 +288,7 @@ fn the_active_source_is_the_last_six_payload_bytes() {
                 ],
             );
         },
-        get_active_source::<UnixStream>,
+        get_active_source::<MemoryStream>,
     );
     assert_eq!(
         result.expect("get_active_source"),
@@ -310,7 +313,7 @@ fn get_active_device_still_returns_the_active_source() {
                 ],
             );
         },
-        audiovek::get_active_device::<UnixStream>,
+        audiovek::get_active_device::<MemoryStream>,
     );
     assert_eq!(
         result.expect("get_active_device"),
@@ -344,7 +347,7 @@ fn a_bd_addr_payload_that_is_not_six_bytes_is_rejected() {
             expect_request(d, BD_ADDR_REQUEST);
             answer(d, &[0x00, 0x06, 0x03, 0x05, 0x04, 0x52, 0xc7, 0xba, 0x68]);
         },
-        get_device_bd_addr::<UnixStream>,
+        get_device_bd_addr::<MemoryStream>,
     );
     assert!(
         matches!(result, Err(BoseError::AckMismatch)),

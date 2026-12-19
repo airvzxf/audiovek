@@ -18,7 +18,7 @@
 //! the buffer was full, EOF, or the SO_RCVTIMEO fired. That loop
 //! produces two observable regressions:
 //!
-//! 1. In tests with `UnixStream` (no SO_RCVTIMEO), `send_packet`
+//! 1. In tests over a stream pair with no read timeout, `send_packet`
 //!    blocks forever waiting for more data after the device has
 //!    already sent the complete response.
 //! 2. In production with a real Bose RFCOMM socket, `send_packet`
@@ -31,16 +31,19 @@
 //! translation of `based.c`. The fix matches the C version exactly:
 //! a single `read()` call.
 
+// `MemoryStream` needs `test-util`; see the dev-dependencies in Cargo.toml.
+#![cfg(feature = "test-util")]
+
+use audiovek::test_util::MemoryStream;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::thread;
 use std::time::{Duration, Instant};
 
 use audiovek::protocol::send_packet;
 
-/// Build a UnixStream pair.
-fn pair() -> (UnixStream, UnixStream) {
-    UnixStream::pair().expect("UnixStream::pair")
+/// Build a MemoryStream pair.
+fn pair() -> (MemoryStream, MemoryStream) {
+    MemoryStream::pair()
 }
 
 /// `send_packet` must return within a tight bound (a few hundred ms

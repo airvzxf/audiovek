@@ -2,8 +2,11 @@
 //! read and written on hardware on 2026-11-04. Every request below was
 //! sent from a laptop and every reply is the captured one.
 
+// `MemoryStream` needs `test-util`; see the dev-dependencies in Cargo.toml.
+#![cfg(feature = "test-util")]
+
+use audiovek::test_util::MemoryStream;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::sync::mpsc;
 use std::thread;
 use std::time::Duration;
@@ -28,10 +31,10 @@ const HANG_LIMIT: Duration = Duration::from_secs(5);
 fn run_against_device<R, C, D>(device: D, client: C) -> R
 where
     R: Send + 'static,
-    C: FnOnce(&mut UnixStream) -> R + Send + 'static,
-    D: FnOnce(&mut UnixStream) + Send + 'static,
+    C: FnOnce(&mut MemoryStream) -> R + Send + 'static,
+    D: FnOnce(&mut MemoryStream) + Send + 'static,
 {
-    let (mut client_end, mut device_end) = UnixStream::pair().expect("UnixStream::pair");
+    let (mut client_end, mut device_end) = MemoryStream::pair();
     let device_thread = thread::spawn(move || device(&mut device_end));
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
@@ -54,19 +57,19 @@ fn bytes(hex: &str) -> Vec<u8> {
 }
 
 /// Read one request on the device side and check it.
-fn expect_request(device: &mut UnixStream, hex: &str) {
+fn expect_request(device: &mut MemoryStream, hex: &str) {
     let expected = bytes(hex);
     let mut got = vec![0u8; expected.len()];
     device.read_exact(&mut got).expect("read request");
     assert_eq!(got, expected, "unexpected request bytes");
 }
 
-fn answer(device: &mut UnixStream, hex: &str) {
+fn answer(device: &mut MemoryStream, hex: &str) {
     device.write_all(&bytes(hex)).expect("write reply");
 }
 
 /// The client sent nothing more and closed the connection.
-fn expect_nothing_more(device: &mut UnixStream) {
+fn expect_nothing_more(device: &mut MemoryStream) {
     let mut buf = [0u8; 16];
     let n = device.read(&mut buf).expect("read");
     assert_eq!(n, 0, "unexpected extra request {:02x?}", &buf[..n]);

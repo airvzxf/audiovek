@@ -3,8 +3,11 @@
 //! Captured on 2026-11-25 from a SoundLink Color II, firmware 4.0.1,
 //! and a QC Ultra Headphones, firmware 1.6.7.
 
+// `MemoryStream` needs `test-util`; see the dev-dependencies in Cargo.toml.
+#![cfg(feature = "test-util")]
+
+use audiovek::test_util::MemoryStream;
 use std::io::{Read, Write};
-use std::os::unix::net::UnixStream;
 use std::thread;
 use std::time::Duration;
 
@@ -60,7 +63,7 @@ const ULTRA_PHONE_PLAYING: &[u8] = &[
 /// Run `get_music_status` against a fake device that answers the
 /// request with `reply`, written in small chunks.
 fn status_from(reply: &'static [u8]) -> Result<MusicStatus, BoseError> {
-    let (mut client, mut device) = UnixStream::pair().unwrap();
+    let (mut client, mut device) = MemoryStream::pair();
     client
         .set_read_timeout(Some(Duration::from_millis(200)))
         .unwrap();

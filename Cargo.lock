@@ -82,6 +82,7 @@ dependencies = [
 name = "audiovek"
 version = "0.17.0"
 dependencies = [
+ "audiovek",
  "cbindgen",
  "libc",
  "proptest",

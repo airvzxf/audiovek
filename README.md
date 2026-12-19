@@ -46,7 +46,7 @@ in the [`main`][main-branch] branch's history
 │   │   │   └── bin/probe.rs  # sanity-probe binary
 │   │   ├── examples/         # Rust and Python (ctypes) examples
 │   │   ├── tests/
-│   │   │   └── protocol_roundtrip.rs  # UnixStream-backed round-trip tests
+│   │   │   └── protocol_roundtrip.rs  # in-memory round-trip tests
 │   │   ├── cbindgen.toml     # C header generation config
 │   │   └── build.rs          # cbindgen invocation
 │   └── audiovek-cli/     # binary crate
