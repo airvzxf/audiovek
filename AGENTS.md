@@ -22,6 +22,14 @@ libadwaita 1.9 and GLib 2.88. CI runs them on `ubuntu-latest` with
 `--exclude audiovek-gui` (its GTK is too old) and checks the GUI
 separately in an Arch Linux container (the `gui` job).
 
+The non-blocking `windows-macos` job runs clippy and the tests of
+the library and the CLI on `windows-latest` and `macos-latest`;
+neither has an RFCOMM transport yet, so the tests there run over
+the in-memory transport only. Building on Windows with the GNU
+toolchain (`x86_64-pc-windows-gnu`) needs a `dlltool` on `PATH`,
+because `windows-sys` links its imports with `raw-dylib`; the
+MSVC toolchain, which CI uses, needs nothing more.
+
 The CI uses `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1`
 (v7.0.1) and `dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31`
 (master) pinned to SHAs; do not bump without a green CI run on
