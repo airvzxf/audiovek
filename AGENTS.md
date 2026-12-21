@@ -23,9 +23,11 @@ libadwaita 1.9 and GLib 2.88. CI runs them on `ubuntu-latest` with
 separately in an Arch Linux container (the `gui` job).
 
 The non-blocking `windows-macos` job runs clippy and the tests of
-the library and the CLI on `windows-latest` and `macos-latest`;
-neither has an RFCOMM transport yet, so the tests there run over
-the in-memory transport only. Building on Windows with the GNU
+the library and the CLI on `windows-latest` and `macos-latest`.
+Windows has an experimental RFCOMM transport over Winsock and macOS
+has none yet, but the runners have no Bluetooth: the tests there run
+over the in-memory transport, and those of the Windows backend over a
+loopback TCP socket. Building on Windows with the GNU
 toolchain (`x86_64-pc-windows-gnu`) needs a `dlltool` on `PATH`,
 because `windows-sys` links its imports with `raw-dylib`; the
 MSVC toolchain, which CI uses, needs nothing more.

@@ -4,7 +4,7 @@
 //! this module only handles the transport, mirroring the role of
 //! `main.c::get_socket` and `library/based.c::init_connection` in the
 //! original C code. The socket calls live in one backend per platform
-//! (`sys`, only Linux so far); what does not depend on the platform
+//! (`sys`: Linux and Windows so far); what does not depend on the platform
 //! stays here: the channel fallback, the connection retries, the
 //! meaning of a failed `connect()` (`ConnectFailure`) and the
 //! handshake.
@@ -16,7 +16,7 @@
 //! to evolve; this layer must not.
 
 use std::io::{Read, Write};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crate::error::{BoseError, BoseResult};
 use crate::types::{BdAddr, BOSE_CHANNEL, BOSE_FALLBACK_CHANNELS};
@@ -34,6 +34,19 @@ pub(crate) const RECEIVE_TIMEOUT: Duration = Duration::from_secs(1);
 pub(crate) const CONNECT_ATTEMPTS: usize = 3;
 /// Delay between two connection attempts.
 pub(crate) const CONNECT_RETRY_DELAY: Duration = Duration::from_secs(1);
+/// No connection attempt starts later than this after the first one.
+/// It only matters on Windows, where one `connect()` can take 20 s or
+/// more: on Linux the send timeout ends every attempt well before.
+pub(crate) const CONNECT_DEADLINE: Duration = Duration::from_secs(30);
+
+/// The channels tried, in this order, after those of the serial ports
+/// the device publishes, if any: [`BOSE_CHANNEL`], then each of
+/// [`BOSE_FALLBACK_CHANNELS`].
+pub(crate) const DEFAULT_CHANNELS: [u8; 3] = [
+    BOSE_CHANNEL,
+    BOSE_FALLBACK_CHANNELS[0],
+    BOSE_FALLBACK_CHANNELS[1],
+];
 
 /// A connected RFCOMM socket to a Bose headphone.
 ///
@@ -67,15 +80,25 @@ impl Connection {
     /// that does not answer ([`BoseError::Unreachable`], it answers on
     /// no channel), and not any other `connect()` error, such as
     /// `EHOSTUNREACH` from a Bluetooth adapter that is switched off.
+    ///
+    /// On Windows, the channels of the serial ports that the device
+    /// publishes come first: a QC Ultra Headphones publishes its
+    /// channels 1 and 2 there, and once it refused channel 8, Windows
+    /// takes about 20 s to connect to the next one. The channels above
+    /// follow, the ones not tried yet, in case the records Windows keeps
+    /// are out of date. A device that publishes none, such as the QC35
+    /// II, gets only the channels above.
     pub fn open(address: &str) -> BoseResult<Self> {
-        with_connect_retries(CONNECT_RETRY_DELAY, || {
-            with_channel_fallback(|channel| Self::connect_channel(address, channel))
+        let addr = crate::address::parse_bdaddr_strict(address)?;
+        let channels = channels_to_try(sys::serial_port_channels(addr));
+        with_connect_retries(CONNECT_RETRY_DELAY, CONNECT_DEADLINE, || {
+            with_channel_fallback(&channels, |channel| Self::connect_channel(address, channel))
         })
     }
 
     /// Same as [`Connection::open`], on a fixed RFCOMM `channel`.
     pub fn open_channel(address: &str, channel: u8) -> BoseResult<Self> {
-        with_connect_retries(CONNECT_RETRY_DELAY, || {
+        with_connect_retries(CONNECT_RETRY_DELAY, CONNECT_DEADLINE, || {
             Self::connect_channel(address, channel)
         })
     }
@@ -191,12 +214,13 @@ impl Write for Connection {
 /// channel fallback, the connection retries and
 /// [`crate::session_count`] decide on this alone, never on the codes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-// Only the Linux backend makes most of these so far.
-#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+// Only the Linux and Windows backends make these so far.
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
 pub(crate) enum ConnectFailure {
     /// The device did not answer at all: it is switched off, out of
-    /// range, or too busy to answer within [`SEND_TIMEOUT`]. Reported
-    /// as [`BoseError::Unreachable`].
+    /// range, or too busy to answer before `connect()` gives up (after
+    /// [`SEND_TIMEOUT`] on Linux). Reported as
+    /// [`BoseError::Unreachable`].
     Unreachable,
     /// The device does not serve the channel, or another device holds
     /// it (the phone's Bose app on a QC Ultra).
@@ -271,19 +295,36 @@ fn is_worth_retrying(error: &BoseError) -> bool {
     }
 }
 
-/// Run `connect` on [`BOSE_CHANNEL`], then on each of
-/// [`BOSE_FALLBACK_CHANNELS`] while the connection is refused or the
-/// channel is busy. When every channel fails that way, the error of
-/// the first busy channel is returned: it says that a connection from
-/// this computer holds a channel, which a refusal on the next channel
-/// would hide.
-fn with_channel_fallback<F>(mut connect: F) -> BoseResult<Connection>
+/// The channels to connect to, in order: those of the serial ports the
+/// device publishes, `published`, then those of [`DEFAULT_CHANNELS`]
+/// not among them.
+fn channels_to_try(published: Vec<u8>) -> Vec<u8> {
+    let mut channels = published;
+    for channel in DEFAULT_CHANNELS {
+        if !channels.contains(&channel) {
+            channels.push(channel);
+        }
+    }
+    channels
+}
+
+/// Run `connect` on the first of `channels`, then on each of the
+/// others while the connection is refused or the channel is busy. When
+/// every channel fails that way, the error of the first busy channel is
+/// returned: it says that a connection from this computer holds a
+/// channel, which a refusal on the next channel would hide.
+///
+/// # Panics
+///
+/// When `channels` is empty.
+fn with_channel_fallback<F>(channels: &[u8], mut connect: F) -> BoseResult<Connection>
 where
     F: FnMut(u8) -> BoseResult<Connection>,
 {
+    let (&first, others) = channels.split_first().expect("a channel to try");
     let mut busy = None;
-    let mut result = connect(BOSE_CHANNEL);
-    for &channel in &BOSE_FALLBACK_CHANNELS {
+    let mut result = connect(first);
+    for &channel in others {
         match result {
             Err(error) if is_refused_or_busy(&error) => {
                 if busy.is_none() && ConnectFailure::of(&error) == Some(ConnectFailure::Busy) {
@@ -302,20 +343,30 @@ where
 
 /// Run `connect` until it succeeds or fails with something a later
 /// attempt cannot fix ([`is_worth_retrying`]), at most
-/// [`CONNECT_ATTEMPTS`] times, `delay` apart. The QC Ultra refuses a
+/// [`CONNECT_ATTEMPTS`] times, `delay` apart, and no attempt starts
+/// later than `deadline` after the first. The QC Ultra refuses a
 /// new connection for about a second after the previous one closed, a
 /// channel stays busy for a moment after a close, and a SoundLink Color
 /// II streaming from a phone can leave one attempt unanswered and
 /// accept the next. Any other failure is returned at once, such as
 /// `EHOSTUNREACH` from a Bluetooth adapter that is switched off.
-fn with_connect_retries<F>(delay: Duration, mut connect: F) -> BoseResult<Connection>
+fn with_connect_retries<F>(
+    delay: Duration,
+    deadline: Duration,
+    mut connect: F,
+) -> BoseResult<Connection>
 where
     F: FnMut() -> BoseResult<Connection>,
 {
+    let start = Instant::now();
     let mut attempt = 1;
     loop {
         match connect() {
-            Err(error) if attempt < CONNECT_ATTEMPTS && is_worth_retrying(&error) => {
+            Err(error)
+                if attempt < CONNECT_ATTEMPTS
+                    && is_worth_retrying(&error)
+                    && start.elapsed() + delay <= deadline =>
+            {
                 attempt += 1;
                 std::thread::sleep(delay);
             }
@@ -360,7 +411,7 @@ mod tests {
     /// fails with `code`.
     fn channels_tried(code: i32) -> Vec<u8> {
         let mut tried = Vec::new();
-        let _ = with_channel_fallback(|channel| {
+        let _ = with_channel_fallback(&DEFAULT_CHANNELS, |channel| {
             tried.push(channel);
             Err(os_error(code))
         });
@@ -405,7 +456,7 @@ mod tests {
     #[test]
     fn the_next_channel_is_used_when_it_connects() {
         let mut tried = Vec::new();
-        let result = with_channel_fallback(|channel| {
+        let result = with_channel_fallback(&DEFAULT_CHANNELS, |channel| {
             tried.push(channel);
             match channel {
                 8 => Err(os_error(libc::ECONNREFUSED)),
@@ -422,7 +473,7 @@ mod tests {
     /// and 1 fail with `errors`, in that order.
     fn fallback_error(errors: [fn() -> BoseError; 3]) -> BoseError {
         let mut errors = errors.into_iter();
-        with_channel_fallback(|_| Err(errors.next().unwrap()())).unwrap_err()
+        with_channel_fallback(&DEFAULT_CHANNELS, |_| Err(errors.next().unwrap()())).unwrap_err()
     }
 
     /// The `errno` of a failed `connect()`, if `error` is one.
@@ -436,7 +487,8 @@ mod tests {
     /// The `errno` of [`fallback_error`] for `connect()` errors `codes`.
     fn fallback_errno(codes: [i32; 3]) -> Option<i32> {
         let mut codes = codes.into_iter();
-        let result = with_channel_fallback(|_| Err(os_error(codes.next().unwrap())));
+        let result =
+            with_channel_fallback(&DEFAULT_CHANNELS, |_| Err(os_error(codes.next().unwrap())));
         connect_errno(&result.unwrap_err())
     }
 
@@ -469,7 +521,7 @@ mod tests {
     /// attempt fails with `error`.
     fn attempts(error: impl Fn() -> BoseError) -> usize {
         let mut attempts = 0;
-        let _ = with_connect_retries(Duration::ZERO, || {
+        let _ = with_connect_retries(Duration::ZERO, CONNECT_DEADLINE, || {
             attempts += 1;
             Err(error())
         });
@@ -510,8 +562,8 @@ mod tests {
     #[test]
     fn every_retry_runs_the_whole_channel_fallback_again() {
         let mut tried = Vec::new();
-        let result = with_connect_retries(Duration::ZERO, || {
-            with_channel_fallback(|channel| {
+        let result = with_connect_retries(Duration::ZERO, CONNECT_DEADLINE, || {
+            with_channel_fallback(&DEFAULT_CHANNELS, |channel| {
                 tried.push(channel);
                 match (tried.len(), channel) {
                     // First attempt: refused on 8 and 2, then the link
@@ -531,5 +583,43 @@ mod tests {
     #[test]
     fn a_failed_handshake_is_not_retried() {
         assert_eq!(attempts(|| BoseError::InitFailed), 1);
+    }
+
+    #[test]
+    fn no_attempt_starts_after_the_deadline() {
+        let mut attempts = 0;
+        let _ = with_connect_retries(Duration::ZERO, Duration::from_millis(50), || {
+            attempts += 1;
+            std::thread::sleep(Duration::from_millis(60));
+            Err(os_error(libc::ECONNREFUSED))
+        });
+        assert_eq!(attempts, 1);
+    }
+
+    #[test]
+    fn the_published_serial_ports_come_before_the_default_channels() {
+        assert_eq!(channels_to_try(Vec::new()), [8, 2, 1]);
+        assert_eq!(channels_to_try(vec![1, 2]), [1, 2, 8]);
+        assert_eq!(channels_to_try(vec![8]), [8, 2, 1]);
+        assert_eq!(channels_to_try(vec![5, 2]), [5, 2, 8, 1]);
+    }
+
+    #[test]
+    fn the_fallback_follows_the_channels_it_is_given() {
+        let mut tried = Vec::new();
+        let result = with_channel_fallback(&[1, 2], |channel| {
+            tried.push(channel);
+            match channel {
+                1 => Err(os_error(libc::ECONNREFUSED)),
+                _ => Ok(connection()),
+            }
+        });
+        assert!(result.is_ok());
+        assert_eq!(tried, [1, 2]);
+    }
+
+    #[test]
+    fn linux_publishes_no_serial_port_channels() {
+        assert!(sys::serial_port_channels(BdAddr::ANY).is_empty());
     }
 }
