@@ -6,6 +6,15 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Fixed
+
+* `make arch` prints how to build the Arch package and no longer runs
+  makepkg. The backticks around the example in its message were not
+  escaped, so the shell ran `cd packaging/aur/audiovek-gui && makepkg`
+  and printed its output in the message, or `makepkg: command not
+  found`. Its help line no longer says it needs cargo-aur, which it
+  never used.
+
 ## [0.18.0][] - 2026-12-21
 
 ### Added
