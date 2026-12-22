@@ -118,37 +118,39 @@ impl Counter {
     /// is left after it.
     pub fn check(&mut self, force: bool) -> Result<()> {
         self.force = force;
-        match self.left() {
-            None => eprintln!(
+        eprintln!("{}", self.notice()?);
+        Ok(())
+    }
+
+    /// What [`Counter::check`] prints, or the error that refuses the
+    /// command.
+    fn notice(&self) -> Result<String> {
+        Ok(match self.left() {
+            None => format!(
                 "note: {LEGEND} Its count is unknown here: `audiovek {} --reset-sessions` \
                  starts it from zero.",
                 self.text
             ),
-            Some(0) if !force => bail!(
+            Some(0) if !self.force => bail!(
                 "this SoundLink Color II has no sessions left: the next one switches it off, and \
                  it then has to be put on charge to power on again. Give --force to run the \
                  command anyway. See `--sessions`."
             ),
-            Some(0) => eprintln!(
-                "warning: --force: this session will probably switch the speaker off; the count \
-                 shows no sessions left until `--reset-sessions`"
-            ),
-            Some(left) => eprintln!(
+            Some(0) => "warning: --force: this session will probably switch the speaker off; the \
+                        count shows no sessions left until `--reset-sessions`"
+                .to_string(),
+            Some(left) => format!(
                 "note: after this command, this SoundLink Color II has at most {} sessions left \
                  before it switches itself off.",
                 left - 1
             ),
-        }
-        Ok(())
+        })
     }
 
     /// Run `open` and count its session (see [`SessionCounter::open`]).
     /// Refuses, without `--force`, when the count says the session
     /// switches the speaker off.
-    pub fn open<F>(&self, open: F) -> BoseResult<BoseDevice>
-    where
-        F: FnOnce() -> BoseResult<BoseDevice>,
-    {
+    pub fn open<T>(&self, open: impl FnOnce() -> BoseResult<T>) -> BoseResult<T> {
         let path = self.path();
         self.counter
             .open(!self.force, open, |e| {
@@ -307,7 +309,250 @@ where
 
 #[cfg(test)]
 mod tests {
-    use super::unknown_count;
+    use std::cell::Cell;
+    use std::path::PathBuf;
+    use std::time::SystemTime;
+
+    use super::*;
+
+    const ADDRESS: &str = "AA:BB:CC:DD:EE:FF";
+
+    /// Places used with one session left, and with none.
+    const ONE_LEFT: u32 = PLACES - 2;
+    const NONE_LEFT: u32 = PLACES - 1;
+
+    /// A new folder in the system's temporary folder, deleted at the
+    /// end of the test. Creating it fails when it already exists, so a
+    /// test never deletes a folder it did not make.
+    struct TempFolder(PathBuf);
+
+    impl TempFolder {
+        fn new(name: &str) -> Self {
+            // The time tells it from one a killed test left behind with the
+            // same process id.
+            let now = SystemTime::UNIX_EPOCH.elapsed().unwrap().as_nanos();
+            let folder = std::env::temp_dir().join(format!(
+                "audiovek-cli-sessions-{}-{now}-{name}",
+                std::process::id()
+            ));
+            std::fs::create_dir(&folder).unwrap();
+            Self(folder)
+        }
+
+        /// A store in this folder, never the user's own.
+        fn store(&self) -> SessionStore {
+            SessionStore::new(self.0.join("session-count"))
+        }
+    }
+
+    impl Drop for TempFolder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// The counter of the speaker at [`ADDRESS`], as
+    /// [`Counter::for_device`] builds it but without BlueZ.
+    fn counter(store: Option<SessionStore>, open: OpenChannels) -> Counter {
+        let address = BdAddr::from_canonical(ADDRESS).unwrap();
+        Counter {
+            counter: SessionCounter::new(store, address, open),
+            text: ADDRESS.to_string(),
+            force: false,
+        }
+    }
+
+    /// The same, with nothing open on the speaker and `used` places
+    /// used in a store in `folder`.
+    fn counter_with(folder: &TempFolder, used: u32) -> Counter {
+        let counter = counter(Some(folder.store()), OpenChannels::default());
+        set_used(&counter, used);
+        counter
+    }
+
+    fn set_used(counter: &Counter, used: u32) {
+        let store = counter.counter.store().unwrap();
+        store
+            .update(counter.counter.address(), |_| Some(used))
+            .unwrap();
+    }
+
+    /// An error of an opening that never reached the speaker.
+    fn unreachable_speaker() -> BoseError {
+        BoseError::Unreachable {
+            address: ADDRESS.to_string(),
+        }
+    }
+
+    #[test]
+    fn a_command_passes_while_sessions_are_left() {
+        let folder = TempFolder::new("left");
+        let mut counter = counter_with(&folder, 0);
+        counter.check(false).unwrap();
+        assert!(counter
+            .notice()
+            .unwrap()
+            .contains("at most 8 sessions left"));
+
+        set_used(&counter, ONE_LEFT);
+        counter.check(false).unwrap();
+        assert!(counter
+            .notice()
+            .unwrap()
+            .contains("at most 0 sessions left"));
+        // Checking counts nothing: only the opening does.
+        assert_eq!(counter.used(), Some(ONE_LEFT));
+    }
+
+    #[test]
+    fn a_command_with_no_sessions_left_is_refused() {
+        let folder = TempFolder::new("refused");
+        let mut counter = counter_with(&folder, NONE_LEFT);
+        let error = counter.check(false).unwrap_err().to_string();
+        assert!(error.contains("no sessions left"), "{error}");
+        assert!(error.contains("--force"), "{error}");
+
+        // Nor does it open a session if it gets that far.
+        let result = counter.open(|| -> BoseResult<()> { panic!("opened a session") });
+        assert!(matches!(result, Err(BoseError::InvalidArgument(_))));
+        assert_eq!(counter.used(), Some(NONE_LEFT));
+    }
+
+    #[test]
+    fn channels_open_on_the_speaker_can_take_its_last_session() {
+        let folder = TempFolder::new("channels");
+        let mut nothing_open = counter_with(&folder, ONE_LEFT);
+        nothing_open.check(false).unwrap();
+
+        let remote_control = OpenChannels {
+            remote_control: true,
+            ..OpenChannels::default()
+        };
+        let mut counter = counter(Some(folder.store()), remote_control);
+        counter.check(false).unwrap_err();
+        let result = counter.open(|| -> BoseResult<()> { panic!("opened a session") });
+        assert!(matches!(result, Err(BoseError::InvalidArgument(_))));
+        counter.check(true).unwrap();
+        counter.open(|| Ok(())).unwrap();
+    }
+
+    #[test]
+    fn force_runs_the_command_that_switches_the_speaker_off() {
+        let folder = TempFolder::new("force");
+        let mut counter = counter_with(&folder, NONE_LEFT);
+        counter.check(true).unwrap();
+        let notice = counter.notice().unwrap();
+        assert!(notice.starts_with("warning: --force"), "{notice}");
+
+        assert_eq!(counter.open(|| Ok("opened")).unwrap(), "opened");
+        assert_eq!(counter.used(), Some(NONE_LEFT + 2));
+
+        // The next command, with a counter of its own, needs it again.
+        let mut next = self::counter(Some(folder.store()), OpenChannels::default());
+        next.check(false).unwrap_err();
+    }
+
+    #[test]
+    fn force_changes_nothing_while_sessions_are_left() {
+        let folder = TempFolder::new("force-left");
+        let mut counter = counter_with(&folder, 0);
+        counter.check(false).unwrap();
+        let notice = counter.notice().unwrap();
+        counter.check(true).unwrap();
+        assert_eq!(counter.notice().unwrap(), notice);
+    }
+
+    #[test]
+    fn a_command_passes_when_the_count_is_unknown() {
+        let folder = TempFolder::new("unknown");
+        // The file lists another speaker, already at its limit.
+        let other = BdAddr::from_canonical("11:22:33:44:55:66").unwrap();
+        let store = folder.store();
+        store.update(other, |_| Some(NONE_LEFT)).unwrap();
+
+        let mut counter = counter(Some(store), OpenChannels::default());
+        for force in [false, true] {
+            counter.check(force).unwrap();
+            let notice = counter.notice().unwrap();
+            assert!(notice.contains("Its count is unknown"), "{notice}");
+            assert!(
+                notice.contains("`audiovek AA:BB:CC:DD:EE:FF --reset-sessions`"),
+                "{notice}"
+            );
+            counter.open(|| Ok(())).unwrap();
+            // A session does not make it known: the ones before it still
+            // are not.
+            assert_eq!(counter.used(), None);
+        }
+        assert_eq!(folder.store().used(other).unwrap(), Some(NONE_LEFT));
+    }
+
+    #[test]
+    fn a_command_passes_without_a_folder_for_the_count() {
+        let mut counter = counter(None, OpenChannels::default());
+        for force in [false, true] {
+            counter.check(force).unwrap();
+            counter.open(|| Ok(())).unwrap();
+            assert_eq!(counter.used(), None);
+        }
+    }
+
+    #[test]
+    fn a_count_that_cannot_be_read_is_unknown() {
+        let folder = TempFolder::new("unreadable");
+        let store = folder.store();
+        // A folder where the file should be.
+        std::fs::create_dir(store.path()).unwrap();
+        let mut counter = counter(Some(store), OpenChannels::default());
+        counter.counter.used().unwrap_err();
+        assert_eq!(counter.used(), None);
+        counter.check(false).unwrap();
+        let notice = counter.notice().unwrap();
+        assert!(notice.contains("Its count is unknown"), "{notice}");
+        counter.open(|| Ok(())).unwrap();
+    }
+
+    #[test]
+    fn the_last_session_taken_after_the_check_is_refused() {
+        let folder = TempFolder::new("taken");
+        let mut counter = counter_with(&folder, ONE_LEFT);
+        counter.check(false).unwrap();
+        // Another program opens it in between.
+        set_used(&counter, ONE_LEFT + 2);
+
+        let opened = Cell::new(false);
+        let result = counter.open(|| {
+            opened.set(true);
+            Ok(())
+        });
+        assert!(matches!(result, Err(BoseError::InvalidArgument(_))));
+        assert!(!opened.get());
+        assert_eq!(counter.used(), Some(ONE_LEFT + 2));
+    }
+
+    #[test]
+    fn a_session_counts_unless_it_never_reached_the_speaker() {
+        let folder = TempFolder::new("counts");
+        let mut counter = counter_with(&folder, 0);
+        counter.check(false).unwrap();
+
+        // Counted before the connection exists.
+        counter
+            .open(|| {
+                assert_eq!(counter.used(), Some(2));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(counter.used(), Some(2));
+
+        let result = counter.open(|| -> BoseResult<()> { Err(unreachable_speaker()) });
+        assert!(matches!(result, Err(BoseError::Unreachable { .. })));
+        assert_eq!(counter.used(), Some(2));
+
+        let result = counter.open(|| -> BoseResult<()> { Err(BoseError::InitFailed) });
+        assert!(matches!(result, Err(BoseError::InitFailed)));
+        assert_eq!(counter.used(), Some(4));
+    }
 
     #[test]
     fn an_unknown_count_names_the_reset_only_where_it_works() {
