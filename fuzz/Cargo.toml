@@ -10,7 +10,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-audiovek = { path = "../crates/audiovek", default-features = false }
+audiovek = { path = "../crates/audiovek", default-features = false, features = ["test-util"] }
 
 # Its own workspace, so the stable gauntlet (`cargo ... --workspace`)
 # never builds these nightly-only targets.
@@ -27,6 +27,13 @@ bench = false
 [[bin]]
 name = "parse_bdaddr"
 path = "fuzz_targets/parse_bdaddr.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "device_reply"
+path = "fuzz_targets/device_reply.rs"
 test = false
 doc = false
 bench = false

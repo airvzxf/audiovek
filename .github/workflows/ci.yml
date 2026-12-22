@@ -208,7 +208,7 @@ jobs:
           if-no-files-found: error
 
   fuzz:
-    name: 'T2 · fuzz the input parsers (nightly, 60 s each)'
+    name: 'T2 · fuzz the parsers (nightly, 60 s each)'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     # Not a required check: cargo-fuzz needs nightly, which may break
@@ -223,6 +223,8 @@ jobs:
       - run: cargo fuzz build
       - run: cargo fuzz run parse_hex_packet -- -max_total_time=60
       - run: cargo fuzz run parse_bdaddr -- -max_total_time=60
+      # A reply that never ends fails after 10 s, not libFuzzer's 20 min.
+      - run: cargo fuzz run device_reply -- -max_total_time=60 -timeout=10
 
   docker:
     name: 'T2 · Docker image (CLI + C library)'

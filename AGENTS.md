@@ -40,13 +40,17 @@ the new versions.
 ## Fuzzing
 
 `fuzz/` holds cargo-fuzz targets for the parsers of user input,
-`util::parse_hex_packet` and `address::parse_bdaddr`. They need
+`util::parse_hex_packet` and `address::parse_bdaddr`, and for the
+device's replies: `device_reply` gives any bytes as the reply to each
+function of `protocol.rs` that reads from the device. Add a new one to
+its `READERS` table, with a reply it decodes. The targets need
 nightly, so the crate has its own workspace and stays out of the
 gauntlet; the non-blocking `fuzz` CI job runs each for 60 s.
 
 ```bash
 cargo +nightly fuzz run parse_hex_packet -- -max_total_time=60
 cargo +nightly fuzz run parse_bdaddr -- -max_total_time=60
+cargo +nightly fuzz run device_reply -- -max_total_time=60 -timeout=10
 ```
 
 ## Coverage
