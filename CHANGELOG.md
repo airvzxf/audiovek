@@ -23,7 +23,9 @@ the project uses [Semantic Versioning](https://semver.org/).
   refused channel 8 holds up the next connection for about 20 s. A
   failed connection means the same as on Linux (refused, busy, no
   answer), so the channel fallback and the retries work as they do
-  there. Tested on Windows 11 with a QC Ultra Headphones and a QC35 II.
+  there. Tested on Windows 11 with a QC Ultra Headphones, a QC35 II and
+  a SoundLink Color II, which with no other channel open switches itself
+  off at its 10th connection, as on Linux.
 
 ### Changed
 
@@ -38,8 +40,8 @@ the project uses [Semantic Versioning](https://semver.org/).
   tool needs BlueZ only on Linux: elsewhere `--audio-state` and
   `--reset-sessions` say they are not available, `--info` has no
   `Audio:` line, `--party-join` needs `--party-source`, and
-  `--sessions` leaves out the speaker's open channels, with a warning.
-  Nothing changes on Linux.
+  `--sessions` warns that the commands run there and the speaker's open
+  channels are not counted. Nothing changes on Linux.
 
 ## [0.17.0][] - 2026-12-18
 

@@ -158,13 +158,29 @@ Windows 11 with an Intel AC 9260 adapter on 2026-12-19:
   tries 8, 2 and 1.
   In pairing mode it did not answer at all (`WSAETIMEDOUT` after
   5.1 s).
+* SoundLink Color II, firmware 4.0.1 (2026-12-21): publishes no serial
+  port (its only RFCOMM record is the hands-free one, on channel 10),
+  and serves the protocol on channel 8. With its records already kept
+  by Windows, a command took 0.09 to 0.10 s with the link up and about
+  0.7 s (1.2 s once) when it had to bring the link up.
+  It switches itself off at the same limit as from Linux (see
+  [SoundLink Color II](#soundlink-color-ii)).
 
-Windows keeps the records only of a device whose services it has set
-up (a node for each, such as A2DP and HFP, under the device). A lookup
-on the device adds nothing to them: after a QC Ultra was paired with
-the Win32 Bluetooth API, which set up none of its services, the library
+Windows keeps the records of a device whose services it has set up (a
+node for each, such as A2DP and HFP, under the device). Looking up the
+serial ports on the device, as the library does, added nothing to them
+on a QC35 II and a QC Ultra: after the QC Ultra was paired with the
+Win32 Bluetooth API, which set up none of its services, the library
 asked the device at every connection (CLI: 147 to 178 ms with the link
 up), and Windows still had none of its records afterwards.
+
+A lookup on the device by the L2CAP protocol (`0x0100`), which the
+library does not do, did add them on a SoundLink Color II, although
+Windows had set up none of its services: it returned 4 records, the
+same lookup in the records Windows keeps, empty until then, returned
+them right after, and none of the library's 10 connections of the next
+66 s asked the speaker again (USB capture; seen once, 2026-12-21). How
+long Windows keeps them is not known.
 
 Winsock reports a refused channel as `WSAEHOSTDOWN` (Linux:
 `ECONNREFUSED`), a busy one as `WSAEADDRINUSE`, a device that does not
@@ -1683,6 +1699,15 @@ connection after another, each row seen at least twice:
 
 The older observations further down that ended at the 9th connection
 did not record which of these channels were open.
+
+The first row also holds from Windows 11 (one run of the command-line
+tool, 2026-12-21, on a speaker whose count started from zero): 10
+connections to channel 8 and no other channel open, every one answered;
+the speaker never answered the DISC frame of the 10th and beeped 2.5 s
+later, the link dropped at its 20 s supervision timeout, and the 11th
+command got no answer. Windows had the speaker's link key from Linux
+and had set up none of its services, so the limit with its audio
+channels open there is not known.
 
 On a closing, the speaker acknowledges the RFCOMM DISC frame at the
 baseband but never answers it (no UA). On an opening, it accepts the
