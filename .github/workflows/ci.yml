@@ -156,10 +156,14 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     # Not a required check until it has stayed green for a while.
-    # Keeps the library and the CLI building and passing their tests
-    # on Windows (MSVC) and macOS. There is no RFCOMM transport for
-    # them yet (`connection/sys/unsupported.rs`), so the tests run
-    # over the in-memory transport; the GUI stays Linux-only.
+    # Keeps the library and the CLI free of clippy warnings and
+    # passing their tests on Windows (MSVC) and macOS; the GUI stays
+    # Linux-only. The runners have no Bluetooth, so the protocol tests
+    # run over the in-memory transport, as on Linux. Windows also runs
+    # the tests of its RFCOMM backend (`connection/sys/windows.rs`),
+    # those of the socket calls over loopback TCP. macOS has no backend
+    # yet, only the stub that refuses to connect
+    # (`connection/sys/unsupported.rs`), which has no tests.
     strategy:
       fail-fast: false
       matrix:
