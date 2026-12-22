@@ -556,12 +556,6 @@ fn set_name_too_long_rejected_early() {
     let _ = BdAddr::ANY;
 }
 
-// Suppress dead-code warning for the VP_MASK constant — we use it
-// implicitly through the masked-ACK machinery but a strict
-// `-D warnings` build still flags the unused import.
-#[allow(dead_code)]
-const _: u8 = audiovek::VP_MASK;
-
 // ---------------------------------------------------------------------------
 // QC Ultra Headphones (device id 0x4066, firmware 1.6.7). The replies
 // below are byte-for-byte captures from a real device.

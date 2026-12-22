@@ -576,11 +576,6 @@ pub trait CloneableSend: Send + Sync {
     fn clone_box(&self) -> Box<dyn CloneableSend>;
 }
 
-#[allow(dead_code)]
-fn _ensure_duration_compiles() -> Duration {
-    Duration::from_millis(TICK_INTERVAL_MS)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

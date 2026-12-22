@@ -2,11 +2,8 @@
 
 use std::sync::Arc;
 
-#[allow(unused_imports)]
 use adw::prelude::*;
 use gtk::glib;
-#[allow(unused_imports)]
-use gtk::prelude::*;
 use once_cell::sync::OnceCell;
 
 use audiovek::session_count::OpenError;

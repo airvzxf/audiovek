@@ -162,21 +162,6 @@ impl BoseError {
     }
 }
 
-/// Display helper for the FFI error-message buffer. The C side passes
-/// a `char *` of fixed size and reads it back after the call.
-///
-/// Currently unused because the FFI module renders the message
-/// inline. Kept for future expansion (e.g. when we add logging
-/// hooks that want a stable string view of the error).
-#[allow(dead_code)]
-pub(crate) fn format_for_ffi(err: &BoseError) -> String {
-    // Use the same `Display` impl but cap at 511 bytes to match the
-    // conventional FFI buffer sizes.
-    let mut s = format!("{}", err);
-    s.truncate(511);
-    s
-}
-
 /// Public convenience: a `Result` alias used throughout the crate.
 pub type BoseResult<T> = Result<T, BoseError>;
 

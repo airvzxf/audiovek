@@ -49,7 +49,6 @@ use crate::profile::{self, Feature, Support};
 use crate::protocol as p;
 use crate::types::{
     AutoOff, BdAddr, NoiseCancelling, Pairing, PromptLanguage, SelfVoice, MAX_NAME_LEN,
-    MAX_NUM_DEVICES,
 };
 
 /// Result struct returned by every fallible FFI function.
@@ -708,12 +707,9 @@ fn write_cstr(out: *mut c_char, out_len: usize, s: &str) -> Result<(), BoseError
     Ok(())
 }
 
-// Suppress dead-code warnings for items used only through cbindgen.
-#[allow(dead_code)]
+// Only the doc comments above link to these two, which does not count
+// as a use of their imports.
 const _: usize = MAX_NAME_LEN;
-#[allow(dead_code)]
-const _: usize = MAX_NUM_DEVICES;
-#[allow(dead_code)]
 const _: u8 = PromptLanguage::En as u8;
 
 #[cfg(test)]

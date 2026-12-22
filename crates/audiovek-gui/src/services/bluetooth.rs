@@ -19,7 +19,6 @@
 //! returns a handle whose `available()` is `false` and the GUI
 //! continues without a discover list.
 
-use std::collections::HashMap;
 use std::sync::Arc;
 
 use anyhow::Result;
@@ -82,7 +81,8 @@ const BLUEZ_MEDIA_CONTROL_INTERFACE: &str = "org.bluez.MediaControl1";
 /// `InterfacesRemoved` signals onto the mpsc the GUI consumes.
 pub struct BluetoothDiscovery {
     conn: Option<gtk::gio::DBusConnection>,
-    #[allow(dead_code)]
+    /// Held only to keep them alive: a `SignalSubscription` ends its
+    /// signal when it is dropped, and the list would stop updating.
     subscriptions: Vec<gtk::gio::SignalSubscription>,
     tx: mpsc::UnboundedSender<DiscoveryEvent>,
     snapshot: Arc<Mutex<Vec<DiscoveredDevice>>>,
@@ -841,16 +841,6 @@ fn interface_props(ifaces: &gtk::glib::Variant, interface: &str) -> Option<gtk::
             .then(|| entry.try_child_value(1))
             .flatten()
     })
-}
-
-/// Convenience map keyed by path — used by tests that walk
-/// the discovery state.
-#[allow(dead_code)]
-pub fn indexed_snapshot(devices: &[DiscoveredDevice]) -> HashMap<String, DiscoveredDevice> {
-    devices
-        .iter()
-        .map(|d| (d.path.clone(), d.clone()))
-        .collect()
 }
 
 #[cfg(test)]
