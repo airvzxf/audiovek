@@ -295,8 +295,8 @@ deb: build ## Build a Debian package (requires cargo-deb)
 	cargo deb -p audiovek-gui --no-build
 
 .PHONY: arch
-arch: ## Build an Arch package (requires cargo-aur)
-	@echo "Use the existing PKGBUILD in packaging/aur/<package>/ — `cd packaging/aur/audiovek-gui && makepkg`"
+arch: ## Show how to build an Arch package (makepkg)
+	@echo "Use the existing PKGBUILD in packaging/aur/<package>/ — \`cd packaging/aur/audiovek-gui && makepkg\`"
 
 # ----------------------------------------------------------------------------
 # Cleaning
