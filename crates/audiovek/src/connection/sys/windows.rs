@@ -376,15 +376,18 @@ const MAX_RECORD_SIZE: usize = 1 << 20;
 /// it publishes none or the lookup fails. Windows keeps the records of a
 /// device whose services it has set up, so they are looked up there
 /// first, and on the device only when Windows has none of its records.
-/// A lookup on the device adds nothing to what Windows keeps: for a
-/// device Windows has no records of, every connection asks the device.
+/// Looking up the serial ports on the device added nothing to what
+/// Windows keeps (QC35 II, QC Ultra), so for a device Windows has no
+/// records of, every connection asks the device.
 ///
 /// Measured on Windows 11 (2026-12-19): a QC Ultra Headphones
 /// (firmware 1.6.7) publishes its channels 1 and 2, and connects to
 /// either in under 0.1 s, while a connection to channel 2 right after
 /// it refused channel 8 took 20.1 s. A QC35 II (firmware 4.8.1)
 /// publishes no serial port, its channel 8 included; asking it takes
-/// 0.35 to 0.76 s, and the records Windows keeps take 1 to 4 ms.
+/// 0.35 to 0.76 s, and the records Windows keeps take 1 to 4 ms. A
+/// SoundLink Color II (firmware 4.0.1, 2026-12-21) publishes no serial
+/// port either, and connects to channel 8.
 pub(crate) fn serial_port_channels(addr: BdAddr) -> Vec<u8> {
     let kept = lookup_services(addr, &SERIAL_PORT_CLASS, 0).unwrap_or_default();
     let channels = rfcomm_channels(kept);

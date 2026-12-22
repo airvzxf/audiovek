@@ -59,8 +59,9 @@ impl Counter {
             }
             eprintln!(
                 "warning: without BlueZ, which runs only on Linux, AudioVek cannot tell whether \
-                 {address} is a SoundLink Color II, and the count leaves out the channels open on \
-                 the speaker: it can show more sessions left than there are"
+                 {address} is a SoundLink Color II, so it does not count the sessions of the \
+                 commands run here, nor the channels open on the speaker: a count shown here can \
+                 say more sessions are left than there are"
             );
             OpenChannels::default()
         } else {
@@ -173,11 +174,7 @@ impl Counter {
                 sessions_left(used, open),
                 open.places()
             ),
-            None => println!(
-                "Sessions left: unknown; `audiovek {} --reset-sessions` starts the count from \
-                 zero",
-                self.text
-            ),
+            None => println!("{}", unknown_count(&self.text, bluez::AVAILABLE)),
         }
         println!("{LEGEND}");
     }
@@ -238,6 +235,19 @@ impl Counter {
     }
 }
 
+/// What `--sessions` prints when the count of `address` is unknown. It
+/// names `--reset-sessions` only where that works: `with_bluez`.
+fn unknown_count(address: &str, with_bluez: bool) -> String {
+    if with_bluez {
+        format!(
+            "Sessions left: unknown; `audiovek {address} --reset-sessions` starts the count from \
+             zero"
+        )
+    } else {
+        "Sessions left: unknown; this command counts them only on Linux".to_string()
+    }
+}
+
 /// `--reset-sessions` on a terminal.
 struct CliHost<'a, F> {
     open: F,
@@ -292,5 +302,19 @@ where
             ),
             _ => {}
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unknown_count;
+
+    #[test]
+    fn an_unknown_count_names_the_reset_only_where_it_works() {
+        let address = "AA:BB:CC:DD:EE:FF";
+        assert!(
+            unknown_count(address, true).contains("`audiovek AA:BB:CC:DD:EE:FF --reset-sessions`")
+        );
+        assert!(!unknown_count(address, false).contains("--reset-sessions"));
     }
 }
