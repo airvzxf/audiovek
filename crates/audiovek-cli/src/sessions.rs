@@ -126,6 +126,9 @@ impl Counter {
     /// command.
     fn notice(&self) -> Result<String> {
         Ok(match self.left() {
+            None if self.counter.store().is_none() => format!(
+                "note: {LEGEND} Its count stays unknown here: there is no folder to keep it in."
+            ),
             None => format!(
                 "note: {LEGEND} Its count is unknown here: `audiovek {} --reset-sessions` \
                  starts it from zero.",
@@ -176,18 +179,41 @@ impl Counter {
                 sessions_left(used, open),
                 open.places()
             ),
-            None => println!("{}", unknown_count(&self.text, bluez::AVAILABLE)),
+            None => println!("{}", self.unknown_count(bluez::AVAILABLE)),
         }
         println!("{LEGEND}");
     }
 
+    /// What `--sessions` prints when the count is unknown. It names
+    /// `--reset-sessions` only where that works: `with_bluez` and with a
+    /// folder to keep the count in.
+    fn unknown_count(&self, with_bluez: bool) -> String {
+        if !with_bluez {
+            "Sessions left: unknown; this command counts them only on Linux".to_string()
+        } else if self.counter.store().is_none() {
+            "Sessions left: unknown; there is no folder to keep the count in".to_string()
+        } else {
+            format!(
+                "Sessions left: unknown; `audiovek {} --reset-sessions` starts the count from zero",
+                self.text
+            )
+        }
+    }
+
     /// `--reset-sessions`: open sessions until the speaker switches
     /// itself off, then start its count from zero (see
-    /// [`SessionCounter::reset`]).
+    /// [`SessionCounter::reset`]). Refused without a folder for the
+    /// count: the speaker would switch off and the count stay unknown.
     pub fn reset<F>(&self, yes: bool, open: F) -> Result<()>
     where
         F: Fn() -> BoseResult<BoseDevice>,
     {
+        if self.counter.store().is_none() {
+            bail!(
+                "--reset-sessions has no folder to keep the count in, because {NO_STATE_FOLDER}: \
+                 the speaker would switch itself off and its count would stay unknown here"
+            );
+        }
         self.confirm(yes)?;
         let mut host = CliHost {
             open,
@@ -234,19 +260,6 @@ impl Counter {
             bail!("cancelled; nothing was sent");
         }
         Ok(())
-    }
-}
-
-/// What `--sessions` prints when the count of `address` is unknown. It
-/// names `--reset-sessions` only where that works: `with_bluez`.
-fn unknown_count(address: &str, with_bluez: bool) -> String {
-    if with_bluez {
-        format!(
-            "Sessions left: unknown; `audiovek {address} --reset-sessions` starts the count from \
-             zero"
-        )
-    } else {
-        "Sessions left: unknown; this command counts them only on Linux".to_string()
     }
 }
 
@@ -492,8 +505,28 @@ mod tests {
         let mut counter = counter(None, OpenChannels::default());
         for force in [false, true] {
             counter.check(force).unwrap();
+            let notice = counter.notice().unwrap();
+            assert!(notice.contains(LEGEND), "{notice}");
+            assert!(notice.contains("unknown here"), "{notice}");
+            assert!(notice.contains("no folder"), "{notice}");
+            // A reset would leave the count unknown.
+            assert!(!notice.contains("--reset-sessions"), "{notice}");
             counter.open(|| Ok(())).unwrap();
             assert_eq!(counter.used(), None);
+        }
+    }
+
+    #[test]
+    fn a_reset_without_a_folder_for_the_count_is_refused() {
+        let counter = counter(None, OpenChannels::default());
+        // Without --yes too: it is refused before asking.
+        for yes in [false, true] {
+            let error = counter
+                .reset(yes, || panic!("opened a session"))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("no folder"), "{error}");
+            assert!(error.contains(NO_STATE_FOLDER), "{error}");
         }
     }
 
@@ -509,6 +542,7 @@ mod tests {
         counter.check(false).unwrap();
         let notice = counter.notice().unwrap();
         assert!(notice.contains("Its count is unknown"), "{notice}");
+        assert!(notice.contains("--reset-sessions"), "{notice}");
         counter.open(|| Ok(())).unwrap();
     }
 
@@ -556,10 +590,20 @@ mod tests {
 
     #[test]
     fn an_unknown_count_names_the_reset_only_where_it_works() {
-        let address = "AA:BB:CC:DD:EE:FF";
-        assert!(
-            unknown_count(address, true).contains("`audiovek AA:BB:CC:DD:EE:FF --reset-sessions`")
-        );
-        assert!(!unknown_count(address, false).contains("--reset-sessions"));
+        let folder = TempFolder::new("names-reset");
+        let with_folder = counter(Some(folder.store()), OpenChannels::default());
+        assert!(with_folder
+            .unknown_count(true)
+            .contains("`audiovek AA:BB:CC:DD:EE:FF --reset-sessions`"));
+        assert!(!with_folder
+            .unknown_count(false)
+            .contains("--reset-sessions"));
+
+        let without_folder = counter(None, OpenChannels::default());
+        for (with_bluez, reason) in [(false, "only on Linux"), (true, "no folder")] {
+            let text = without_folder.unknown_count(with_bluez);
+            assert!(text.contains(reason), "{text}");
+            assert!(!text.contains("--reset-sessions"), "{text}");
+        }
     }
 }
