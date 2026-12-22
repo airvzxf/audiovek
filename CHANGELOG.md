@@ -6,6 +6,8 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+## [0.18.0][] - 2026-12-21
+
 ### Added
 
 * The `test-util` feature of the library: `test_util::MemoryStream`,
@@ -26,6 +28,8 @@ the project uses [Semantic Versioning](https://semver.org/).
   there. Tested on Windows 11 with a QC Ultra Headphones, a QC35 II and
   a SoundLink Color II, which with no other channel open switches itself
   off at its 10th connection, as on Linux.
+  The releases have no Windows build of
+  the tool: build it there with `cargo build --release -p audiovek-cli`.
 
 ### Changed
 
@@ -891,7 +895,8 @@ First Rust release: a port of the original C implementation, with the
 `bose-connect` library, the `bose-connect-app-linux` CLI and a C FFI
 (`bose_connect.h`).
 
-[Unreleased]: https://github.com/airvzxf/audiovek/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/airvzxf/audiovek/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/airvzxf/audiovek/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/airvzxf/audiovek/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/airvzxf/audiovek/compare/v0.15.2...v0.16.0
 [0.15.2]: https://github.com/airvzxf/audiovek/compare/v0.15.1...v0.15.2

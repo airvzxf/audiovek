@@ -71,6 +71,11 @@
     <binary>audiovek-gui</binary>
   </provides>
   <releases>
+    <release version="0.18.0" date="2026-12-21" urgency="low">
+      <description>
+        <p>The window and the command line work as before on Linux. The command line and the audiovek library now also connect from Windows, as an experiment, and programs that use the library can test their code without a headset.</p>
+      </description>
+    </release>
     <release version="0.17.0" date="2026-12-18" urgency="low">
       <description>
         <p>The SoundLink Color II switches itself off after about nine sessions. Its page and the command line now say how many sessions are left, refuse the one that would switch the speaker off unless you insist, and can reset the count.</p>

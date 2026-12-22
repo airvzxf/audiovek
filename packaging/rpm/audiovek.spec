@@ -10,7 +10,7 @@
 # `rpmbuild -ba audiovek.spec`.
 
 Name:           audiovek
-Version:        0.17.0
+Version:        0.18.0
 Release:        1%{?dist}
 Summary:        Control Bose Bluetooth headphones and speakers
 License:        AGPL-3.0-or-later
@@ -109,6 +109,9 @@ appstream-util validate-relax --nonet \
 %{_bindir}/audiovek
 
 %changelog
+* Mon Dec 21 2026 Israel Roldan <israel.alberto.rv@gmail.com> - 0.18.0-1
+- Version 0.18.0: experimental Windows transport in the library and the CLI, in-memory test transport in the library. Nothing changes on Linux.
+
 * Fri Dec 18 2026 Israel Roldan <israel.alberto.rv@gmail.com> - 0.17.0-1
 - Version 0.17.0: SoundLink Color II session count in the CLI and the GUI, make install uses the application id.
 
