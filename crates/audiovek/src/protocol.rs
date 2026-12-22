@@ -211,12 +211,8 @@ const GET_DEVICE_BD_ADDR_SEND: [u8; 4] = [0x00, 0x06, 0x01, 0x00];
 const GET_DEVICE_INFO_SEND_PREFIX: [u8; 4] = [0x04, 0x05, 0x01, 6];
 
 const CONNECT_DEVICE_SEND_PREFIX: [u8; 5] = [0x04, 0x01, 0x05, 6 + 1, 0x00];
-#[allow(dead_code)]
-const CONNECT_DEVICE_ACK_PREFIX: [u8; 4] = [0x04, 0x01, 0x07, 6];
 
 const DISCONNECT_DEVICE_SEND_PREFIX: [u8; 4] = [0x04, 0x02, 0x05, 6];
-#[allow(dead_code)]
-const DISCONNECT_DEVICE_ACK_PREFIX: [u8; 4] = [0x04, 0x02, 0x07, 6];
 
 const REMOVE_DEVICE_SEND_PREFIX: [u8; 4] = [0x04, 0x03, 0x05, 6];
 
@@ -232,8 +228,6 @@ const SET_PARTY_MODE_SEND_PREFIX: [u8; 4] = [0x04, 0x0b, 0x02, 0x01];
 /// The RESULT of a join came 1.5 to 20 s after the request; a failed
 /// join was answered with ERROR `0d` about 20 s after it.
 const JOIN_PARTY_TIMEOUT: Duration = Duration::from_secs(30);
-#[allow(dead_code)]
-const REMOVE_DEVICE_ACK_PREFIX: [u8; 4] = [0x04, 0x03, 0x06, 6];
 
 // Audio modes (function block 0x1f). Only present on the newer
 // "Bose app" generation; captured from a real QC Ultra Headphones on
@@ -270,7 +264,6 @@ const CONNECTION_BITS: u8 = 0x03;
 const BT_ADDR_LEN: usize = 6;
 const CN_BASE_PACK_LEN: usize = 4;
 const MAX_BT_PACK_LEN_T: usize = crate::types::MAX_BT_PACK_LEN;
-const MAX_SERIAL_SIZE_T: usize = crate::types::MAX_SERIAL_SIZE;
 const MAX_NAME_LEN_T: usize = t::MAX_NAME_LEN;
 const MAX_NAME_PACK_LEN: usize = MAX_NAME_PACK_LEN_HELPER;
 
@@ -2311,11 +2304,6 @@ fn get_noise_cancelling<I: BoseIo>(io: &mut I) -> BoseResult<NoiseCancelling> {
 pub fn language_from_arg(s: &str) -> Option<PromptLanguage> {
     PromptLanguage::from_arg(s)
 }
-
-// Suppress "unused" warnings on items we keep for documentation parity
-// with the C source.
-#[allow(dead_code)]
-const _: usize = MAX_SERIAL_SIZE_T;
 
 #[cfg(test)]
 mod tests {

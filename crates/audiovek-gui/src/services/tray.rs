@@ -18,7 +18,6 @@
 
 use std::sync::Arc;
 
-#[allow(unused_imports)]
 use gtk::glib::variant::ToVariant;
 
 use parking_lot::Mutex;
@@ -55,24 +54,6 @@ pub enum TrayScrollDirection {
     Down,
     Left,
     Right,
-}
-
-impl TrayScrollDirection {
-    #[allow(dead_code)]
-    fn from_orientation(orientation: &str, delta: i32) -> Self {
-        // KDE Plasma scrolls the tray icon for volume up / down
-        // (orientation = "vertical") and track skip (horizontal).
-        // We classify per the spec, but the GUI doesn't act on
-        // the value yet — these are passed through to the
-        // reducer so a future patch can wire real handlers.
-        match (orientation, delta) {
-            ("vertical", d) if d > 0 => Self::Up,
-            ("vertical", _) => Self::Down,
-            ("horizontal", d) if d > 0 => Self::Right,
-            ("horizontal", _) => Self::Left,
-            _ => Self::Up,
-        }
-    }
 }
 
 /// The KDE Plasma SNI interface. We embed the full XML so the
@@ -162,11 +143,12 @@ pub struct TrayService {
     /// glib::Object.
     _conn: gtk::gio::DBusConnection,
     _bus_name_id: gtk::gio::OwnerId,
+    /// The exported object. Nothing reads it yet, but it is what
+    /// `unregister_object` needs to take the object off the bus:
+    /// dropping a `RegistrationId`, a plain number, does not.
     #[allow(dead_code)]
     registration_id: gtk::gio::RegistrationId,
     snapshot: Arc<Mutex<TraySnapshot>>,
-    #[allow(dead_code)]
-    tx: mpsc::UnboundedSender<TrayCommand>,
 }
 
 impl TrayService {
@@ -313,7 +295,6 @@ impl TrayService {
     /// with `Status=Passive` (the default snapshot at start)
     /// stays hidden even after we flip the snapshot to
     /// `Active` / `NeedsAttention`.
-    #[allow(dead_code)]
     pub fn update(&self, snap: TraySnapshot) {
         // Capture the prior status so we only emit NewStatus
         // when the band actually changes — keeps the watcher
@@ -339,18 +320,6 @@ impl TrayService {
                     .emit_signal(None, SNI_OBJECT_PATH, if_name, "NewStatus", Some(&body));
         }
     }
-
-    /// The bus name under which this process owns the SNI
-    /// object. Callers can pass this to external tools
-    /// (`dbus-send --dest=...`).
-    #[allow(dead_code)]
-    pub fn bus_name(&self) -> &'static str {
-        // SAFETY: the bus name is `Box::leak`'d from a `String`
-        // *in principle* — but we don't actually allocate, we
-        // just borrow from a long-lived String constructed at
-        // start time. See `unique_bus_name()`.
-        "org.kde.StatusNotifierItem"
-    }
 }
 
 /// SNI tray icon returned by `start()`. Hand-out type for the
@@ -365,7 +334,6 @@ impl TrayServiceHandle {
         Self { snapshot, tx }
     }
 
-    #[allow(dead_code)]
     pub fn update(&self, snap: TraySnapshot) {
         *self.snapshot.lock() = snap;
     }
@@ -586,14 +554,6 @@ fn call_watcher_register(
     let serial = conn.send_message(&msg, gtk::gio::DBusSendMessageFlags::NONE)?;
     tracing::debug!(target: "tray", "Register call serial={serial}");
     Ok(())
-}
-
-impl Drop for TrayService {
-    fn drop(&mut self) {
-        // `gio::RegistrationId`, `OwnerId`, and `DBusConnection`
-        // are all reference-counted; dropping them releases
-        // the bus name and the interface registration.
-    }
 }
 
 // ---------------------------------------------------------------------------

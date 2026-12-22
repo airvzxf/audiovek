@@ -12,8 +12,6 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use adw::prelude::*;
-#[allow(unused_imports)]
-use gtk::prelude::*;
 use gtk::{glib, Box as GtkBox, Button, Image, Label, Orientation, StringList};
 
 use crate::app::model::{AppModel, AppMsg, ConnectionState, Page};
