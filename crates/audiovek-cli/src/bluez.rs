@@ -192,3 +192,214 @@ fn string(value: &OwnedVariant) -> Option<String> {
 fn boolean(value: &OwnedVariant) -> Option<bool> {
     bool::try_from(value).ok()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zbus::Variant;
+
+    const ADDRESS: &str = "AA:BB:CC:DD:EE:FF";
+    const DEVICE: &str = "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF";
+    const OTHER_ADDRESS: &str = "11:22:33:44:55:66";
+    const OTHER_DEVICE: &str = "/org/bluez/hci0/dev_11_22_33_44_55_66";
+
+    fn path(path: &str) -> OwnedObjectPath {
+        OwnedObjectPath::try_from(path).unwrap()
+    }
+
+    fn value<'a>(value: impl Into<Variant<'a>>) -> OwnedVariant {
+        OwnedVariant::try_from(value.into()).unwrap()
+    }
+
+    /// An object of the `GetManagedObjects` reply with one interface.
+    fn object<const N: usize>(
+        at: &str,
+        interface: &str,
+        properties: [(&str, OwnedVariant); N],
+    ) -> (OwnedObjectPath, HashMap<String, Properties>) {
+        let properties = properties
+            .into_iter()
+            .map(|(name, value)| (name.to_string(), value))
+            .collect();
+        (
+            path(at),
+            HashMap::from([(interface.to_string(), properties)]),
+        )
+    }
+
+    fn device_object(
+        at: &str,
+        address: &str,
+        connected: bool,
+    ) -> (OwnedObjectPath, HashMap<String, Properties>) {
+        object(
+            at,
+            "org.bluez.Device1",
+            [("Address", value(address)), ("Connected", value(connected))],
+        )
+    }
+
+    /// Transport number `n` of the device at `device`.
+    fn transport(
+        device: &str,
+        n: u32,
+        state: &str,
+    ) -> (OwnedObjectPath, HashMap<String, Properties>) {
+        object(
+            &format!("{device}/sep1/fd{n}"),
+            "org.bluez.MediaTransport1",
+            [("Device", value(path(device))), ("State", value(state))],
+        )
+    }
+
+    /// The states of the transports of [`DEVICE`], sorted: the reply is
+    /// a map, with no order.
+    fn states(objects: &ManagedObjects) -> Vec<String> {
+        let device = path(DEVICE);
+        let mut states: Vec<_> = transport_states(objects, &device).collect();
+        states.sort();
+        states
+    }
+
+    #[test]
+    fn a_device_is_found_by_its_address_in_any_case() {
+        let objects = ManagedObjects::from([
+            device_object(OTHER_DEVICE, OTHER_ADDRESS, true),
+            device_object(DEVICE, ADDRESS, true),
+        ]);
+        for address in [ADDRESS, "aa:bb:cc:dd:ee:ff", "Aa:bB:cc:DD:ee:fF"] {
+            let (found, ifaces) = device(&objects, address).unwrap();
+            assert_eq!(found, &path(DEVICE), "{address}");
+            assert!(ifaces.contains_key("org.bluez.Device1"), "{address}");
+        }
+        assert!(device(&objects, "AA:BB:CC:DD:EE:00").is_none());
+        assert!(device(&objects, "").is_none());
+        assert!(device(&ManagedObjects::new(), ADDRESS).is_none());
+    }
+
+    #[test]
+    fn only_a_device_with_a_readable_address_is_a_device() {
+        let objects = ManagedObjects::from([
+            // The adapter has an `Address` too.
+            object(
+                "/org/bluez/hci0",
+                "org.bluez.Adapter1",
+                [("Address", value(ADDRESS))],
+            ),
+            object(OTHER_DEVICE, "org.bluez.Device1", []),
+            object(DEVICE, "org.bluez.Device1", [("Address", value(7_u32))]),
+        ]);
+        assert!(device(&objects, ADDRESS).is_none());
+    }
+
+    #[test]
+    fn the_transport_states_are_those_of_the_device() {
+        let objects = ManagedObjects::from([
+            device_object(DEVICE, ADDRESS, true),
+            device_object(OTHER_DEVICE, OTHER_ADDRESS, true),
+            transport(DEVICE, 0, "idle"),
+            transport(DEVICE, 1, "active"),
+            transport(OTHER_DEVICE, 2, "pending"),
+            // A media player names its device too, but is no transport.
+            object(
+                &format!("{DEVICE}/player0"),
+                "org.bluez.MediaPlayer1",
+                [("Device", value(path(DEVICE)))],
+            ),
+        ]);
+        assert_eq!(states(&objects), ["active", "idle"]);
+    }
+
+    #[test]
+    fn a_transport_without_a_readable_state_is_idle() {
+        let objects = ManagedObjects::from([
+            object(
+                "/org/bluez/hci0/fd0",
+                "org.bluez.MediaTransport1",
+                [("Device", value(path(DEVICE)))],
+            ),
+            object(
+                "/org/bluez/hci0/fd1",
+                "org.bluez.MediaTransport1",
+                [("Device", value(path(DEVICE))), ("State", value(true))],
+            ),
+        ]);
+        assert_eq!(states(&objects), ["idle", "idle"]);
+    }
+
+    #[test]
+    fn a_transport_without_a_readable_device_belongs_to_none() {
+        let objects = ManagedObjects::from([
+            object(
+                "/org/bluez/hci0/fd0",
+                "org.bluez.MediaTransport1",
+                [("State", value("active"))],
+            ),
+            object(
+                "/org/bluez/hci0/fd1",
+                "org.bluez.MediaTransport1",
+                [("Device", value(true)), ("State", value("active"))],
+            ),
+            // The right path, but as a string.
+            object(
+                "/org/bluez/hci0/fd2",
+                "org.bluez.MediaTransport1",
+                [("Device", value(DEVICE)), ("State", value("active"))],
+            ),
+        ]);
+        assert!(states(&objects).is_empty());
+    }
+
+    #[test]
+    fn a_device_bluez_does_not_list_is_unknown() {
+        let objects = ManagedObjects::from([
+            device_object(OTHER_DEVICE, OTHER_ADDRESS, true),
+            transport(OTHER_DEVICE, 0, "active"),
+        ]);
+        assert_eq!(classify(&objects, ADDRESS), AudioState::Unknown);
+    }
+
+    #[test]
+    fn a_device_not_connected_is_disconnected() {
+        let objects = ManagedObjects::from([
+            device_object(DEVICE, ADDRESS, false),
+            // One BlueZ has not removed yet.
+            transport(DEVICE, 0, "active"),
+        ]);
+        assert_eq!(classify(&objects, ADDRESS), AudioState::Disconnected);
+
+        // No `Connected`, and one that is not a boolean.
+        let address = || ("Address", value(ADDRESS));
+        let objects = ManagedObjects::from([object(DEVICE, "org.bluez.Device1", [address()])]);
+        assert_eq!(classify(&objects, ADDRESS), AudioState::Disconnected);
+        let objects = ManagedObjects::from([object(
+            DEVICE,
+            "org.bluez.Device1",
+            [address(), ("Connected", value("yes"))],
+        )]);
+        assert_eq!(classify(&objects, ADDRESS), AudioState::Disconnected);
+    }
+
+    #[test]
+    fn a_connected_device_is_classified_by_its_own_transports() {
+        let classified = |states: &[&str]| {
+            let mut objects = ManagedObjects::from([
+                device_object(DEVICE, ADDRESS, true),
+                // Another device's music changes nothing.
+                device_object(OTHER_DEVICE, OTHER_ADDRESS, true),
+                transport(OTHER_DEVICE, 9, "active"),
+            ]);
+            objects.extend(
+                (0..)
+                    .zip(states)
+                    .map(|(n, state)| transport(DEVICE, n, state)),
+            );
+            classify(&objects, "aa:bb:cc:dd:ee:ff")
+        };
+        assert_eq!(classified(&[]), AudioState::ConnectedWithoutAudio);
+        assert_eq!(classified(&["idle"]), AudioState::Idle);
+        assert_eq!(classified(&["idle", "idle"]), AudioState::Idle);
+        assert_eq!(classified(&["pending"]), AudioState::Playing);
+        assert_eq!(classified(&["idle", "active"]), AudioState::Playing);
+    }
+}
