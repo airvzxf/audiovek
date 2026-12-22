@@ -1650,6 +1650,16 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                     ))
                 }
                 Some(ResetState::Done(Err(failure))) => {
+                    // The page was out of date: show what the next read
+                    // of the count will.
+                    if let ResetFailure::NoFolder(reason) = &failure {
+                        if let Some(count) =
+                            model.snapshot.as_mut().and_then(|s| s.sessions.as_mut())
+                        {
+                            count.used = None;
+                            count.no_folder = Some(*reason);
+                        }
+                    }
                     model.log_error(format!("session count reset: {failure:?}"))
                 }
                 _ => {}
@@ -2336,6 +2346,35 @@ mod tests {
         let failed = Outcome::Snapshot(Err(anyhow::anyhow!("no systemd")));
         apply(&mut m, AppMsg::EnableAvrcpPlayer, failed);
         assert!(!m.avrcp_player_busy);
+    }
+
+    #[test]
+    fn a_refused_reset_takes_the_reset_off_an_old_page() {
+        use audiovek_gui::services::sessions::{NoFolder, SessionCount};
+        let mut m = model();
+        let (handle, _ticker) =
+            runtime().block_on(async { audiovek_gui::transport::spawn(None, None) });
+        m.snapshot = MockService::new(handle).refresh().ok();
+        // Read while the folder was there.
+        m.snapshot.as_mut().expect("a snapshot").sessions = Some(SessionCount {
+            used: Some(2),
+            open_places: 1,
+            no_folder: None,
+        });
+        assert!(before_call(&mut m, &AppMsg::ResetSessions));
+        assert!(m.sessions_resetting);
+        let refused = ResetFailure::NoFolder(NoFolder::NotShared);
+        sessions::set_state(ResetState::Done(Err(refused)));
+        apply(&mut m, AppMsg::ResetSessions, Outcome::None);
+        assert!(!m.sessions_resetting);
+        assert_eq!(
+            m.snapshot.and_then(|s| s.sessions),
+            Some(SessionCount {
+                used: None,
+                open_places: 1,
+                no_folder: Some(NoFolder::NotShared),
+            })
+        );
     }
 
     #[test]

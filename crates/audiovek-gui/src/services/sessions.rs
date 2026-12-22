@@ -25,6 +25,9 @@ pub struct SessionCount {
     pub used: Option<u32>,
     /// Places the open channels take.
     pub open_places: u32,
+    /// Why the count is not kept, when it is not: it stays unknown, and
+    /// a reset would leave it so.
+    pub no_folder: Option<NoFolder>,
 }
 
 impl SessionCount {
@@ -36,30 +39,61 @@ impl SessionCount {
     }
 }
 
+/// Why there is no folder to keep the count in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoFolder {
+    /// The Flatpak sandbox does not share it.
+    NotShared,
+    /// The environment names none.
+    Unnamed,
+}
+
+/// The counter of a speaker, and why it keeps no count, when it does
+/// not.
+pub struct Counter {
+    pub sessions: SessionCounter,
+    pub no_folder: Option<NoFolder>,
+}
+
+impl Counter {
+    fn new(store: Result<SessionStore, NoFolder>, address: BdAddr, open: OpenChannels) -> Self {
+        let no_folder = store.as_ref().err().copied();
+        Self {
+            sessions: SessionCounter::new(store.ok(), address, open),
+            no_folder,
+        }
+    }
+
+    /// What the device page shows. Reads the count file.
+    fn count(&self) -> SessionCount {
+        let used = self.sessions.used().unwrap_or_else(|e| {
+            tracing::warn!(target: "sessions", "cannot read the session count: {e}");
+            None
+        });
+        SessionCount {
+            used,
+            open_places: self.sessions.open_channels().places(),
+            no_folder: self.no_folder,
+        }
+    }
+}
+
 /// The counter of the SoundLink Color II at `address`, or `None` when
 /// BlueZ does not list it as one (or cannot be asked). Blocking.
-pub fn counter(address: &str) -> Option<SessionCounter> {
+pub fn counter(address: &str) -> Option<Counter> {
     let parsed = BdAddr::from_canonical(address)?;
     let open = crate::services::bluetooth::soundlink_color_ii_channels(address)??;
     let store = store();
-    if store.is_none() {
+    if store.is_err() {
         tracing::warn!(target: "sessions", "no state folder: sessions are not counted");
     }
-    Some(SessionCounter::new(store, parsed, open))
+    Some(Counter::new(store, parsed, open))
 }
 
 /// What the device page shows for the speaker at `address`; `None`
 /// unless it is a SoundLink Color II. Blocking.
 pub fn count(address: &str) -> Option<SessionCount> {
-    let counter = counter(address)?;
-    let used = counter.used().unwrap_or_else(|e| {
-        tracing::warn!(target: "sessions", "cannot read the session count: {e}");
-        None
-    });
-    Some(SessionCount {
-        used,
-        open_places: counter.open_channels().places(),
-    })
+    counter(address).map(|counter| counter.count())
 }
 
 /// The count file the command-line tool shares. Inside a Flatpak
@@ -70,30 +104,37 @@ pub fn count(address: &str) -> Option<SessionCount> {
 /// one: a count written there would vanish with the window and differ
 /// from the tool's. The manifest creates the default folder, so a
 /// missing folder is one the sandbox does not share, and then nothing
-/// is counted.
-fn store() -> Option<SessionStore> {
+/// is counted. Outside a sandbox the folder is created when the count
+/// is first written.
+fn store() -> Result<SessionStore, NoFolder> {
     if crate::services::sandbox::is_flatpak() {
-        let state = host_state_dir(
+        shared_store(host_state_dir(
             std::env::var_os("HOST_XDG_STATE_HOME"),
             std::env::var_os("HOME"),
-        )?;
-        let folder = state.join("audiovek");
-        if !folder.is_dir() {
-            static HINT: std::sync::Once = std::sync::Once::new();
-            HINT.call_once(|| {
-                let app = std::env::var("FLATPAK_ID")
-                    .unwrap_or_else(|_| crate::services::APP_ID.to_owned());
-                tracing::warn!(
-                    target: "sessions",
-                    "{0} is not shared with the sandbox; share it with: flatpak override --user --filesystem='{0}:create' {app}",
-                    folder.display()
-                );
-            });
-            return None;
-        }
-        return Some(SessionStore::new(folder.join("session-count")));
+        ))
+    } else {
+        SessionStore::open_default().ok_or(NoFolder::Unnamed)
     }
-    SessionStore::open_default()
+}
+
+/// The store in the host's state folder `state`, seen from a Flatpak
+/// sandbox.
+fn shared_store(state: Option<std::path::PathBuf>) -> Result<SessionStore, NoFolder> {
+    let folder = state.ok_or(NoFolder::Unnamed)?.join("audiovek");
+    if !folder.is_dir() {
+        static HINT: std::sync::Once = std::sync::Once::new();
+        HINT.call_once(|| {
+            let app = std::env::var("FLATPAK_ID")
+                .unwrap_or_else(|_| crate::services::APP_ID.to_owned());
+            tracing::warn!(
+                target: "sessions",
+                "{0} is not shared with the sandbox; share it with: flatpak override --user --filesystem='{0}:create' {app}",
+                folder.display()
+            );
+        });
+        return Err(NoFolder::NotShared);
+    }
+    Ok(SessionStore::new(folder.join("session-count")))
 }
 
 /// The host's state folder seen from a Flatpak sandbox, from its
@@ -133,6 +174,8 @@ pub enum ResetFailure {
     StillConnected,
     DidNotSwitchOff,
     Stopped,
+    /// It never started: there is no folder to keep the count in.
+    NoFolder(NoFolder),
     Other(String),
 }
 
@@ -203,26 +246,44 @@ pub fn pause(time: Duration) -> bool {
     !STOP.load(Ordering::Relaxed)
 }
 
-/// Run a reset on `counter`, recording how it goes; [`begin`] first. `just_closed`: the
-/// window has just closed its own connection to the speaker.
+/// Run a reset on `counter`, recording how it goes; [`begin`] first.
+/// `close` closes the window's own connection to the speaker, and says
+/// whether it was open.
+///
+/// Refused without a folder for the count, before `close`: the speaker
+/// would switch itself off and its count would stay unknown.
 ///
 /// The end counts the sessions left after the window's own one, as the
 /// device page shows them: the reset counts that session as its first.
 pub fn run(
-    counter: &SessionCounter,
+    counter: &Counter,
     address: &str,
-    just_closed: bool,
+    close: impl FnOnce() -> bool,
 ) -> Result<ResetEnd, ResetFailure> {
+    let result = reset(counter, address, close);
+    set_state(ResetState::Done(result.clone()));
+    result
+}
+
+/// [`run`] without recording how it ends.
+fn reset(
+    counter: &Counter,
+    address: &str,
+    close: impl FnOnce() -> bool,
+) -> Result<ResetEnd, ResetFailure> {
+    if let Some(reason) = counter.no_folder {
+        return Err(ResetFailure::NoFolder(reason));
+    }
+    let just_closed = close();
     let mut host = WindowHost {
         address,
         sessions: 0,
     };
-    let result = counter
+    counter
+        .sessions
         .reset(&mut host, just_closed)
         .map(|end| after_own_session(end, just_closed))
-        .map_err(ResetFailure::from);
-    set_state(ResetState::Done(result.clone()));
-    result
+        .map_err(ResetFailure::from)
 }
 
 /// `end` without the window's own session, when the reset counted it.
@@ -288,6 +349,10 @@ impl ResetHost for WindowHost<'_> {
     }
 }
 
+/// Held by each test that runs a reset: they share its state.
+#[cfg(test)]
+pub(crate) static RESET_TEST: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,13 +362,63 @@ mod tests {
         let count = SessionCount {
             used: Some(2),
             open_places: 2,
+            no_folder: None,
         };
         assert_eq!(count.left(), Some(7));
         let unknown = SessionCount {
             used: None,
             open_places: 0,
+            no_folder: None,
         };
         assert_eq!(unknown.left(), None);
+    }
+
+    const SPEAKER: &str = "02:00:00:00:00:01";
+
+    fn counter_in(store: Result<SessionStore, NoFolder>) -> Counter {
+        let address = BdAddr::from_canonical(SPEAKER).unwrap();
+        Counter::new(store, address, OpenChannels::default())
+    }
+
+    #[test]
+    fn a_reset_without_a_folder_is_refused_before_it_closes_the_connection() {
+        let _alone = RESET_TEST.lock().unwrap_or_else(|e| e.into_inner());
+        for reason in [NoFolder::NotShared, NoFolder::Unnamed] {
+            begin();
+            // The sessions open after the window's connection closes.
+            let refused = run(&counter_in(Err(reason)), SPEAKER, || {
+                panic!("closed the connection")
+            });
+            assert_eq!(refused, Err(ResetFailure::NoFolder(reason)));
+            // The window shows this reason, not the error's own text.
+            assert_eq!(state(), Some(ResetState::Done(refused)));
+        }
+    }
+
+    #[test]
+    fn the_page_tells_an_unknown_count_from_no_folder() {
+        let folder = tempfile::tempdir().unwrap();
+        // The folder of the file is created when it is first written.
+        let store = SessionStore::new(folder.path().join("new/session-count"));
+        let unknown = counter_in(Ok(store)).count();
+        assert_eq!((unknown.used, unknown.no_folder), (None, None));
+        for reason in [NoFolder::NotShared, NoFolder::Unnamed] {
+            let count = counter_in(Err(reason)).count();
+            assert_eq!((count.used, count.no_folder), (None, Some(reason)));
+        }
+    }
+
+    #[test]
+    fn a_flatpak_counts_only_in_a_folder_it_shares() {
+        let state = tempfile::tempdir().unwrap();
+        let store = || shared_store(Some(state.path().to_owned()));
+        assert_eq!(store().unwrap_err(), NoFolder::NotShared);
+        std::fs::create_dir(state.path().join("audiovek")).unwrap();
+        assert_eq!(
+            store().unwrap().path(),
+            state.path().join("audiovek/session-count")
+        );
+        assert_eq!(shared_store(None).unwrap_err(), NoFolder::Unnamed);
     }
 
     #[test]
