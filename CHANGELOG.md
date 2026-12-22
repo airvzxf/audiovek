@@ -6,6 +6,16 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Fixed
+
+* Without a folder to keep the session count in (on Linux, with neither
+  `XDG_STATE_HOME` nor `HOME` set), the command-line tool no longer
+  suggests `--reset-sessions`, which would leave the count unknown.
+  `--reset-sessions` itself now refuses to run there, before it asks
+  for confirmation and before it connects to the speaker: it used to
+  switch the speaker off and then say that its count started from zero,
+  with nothing saved.
+
 ## [0.18.0][] - 2026-12-21
 
 ### Added
