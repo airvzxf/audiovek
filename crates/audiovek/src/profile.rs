@@ -81,6 +81,8 @@ pub enum Feature {
     /// [`crate::protocol::play_pause`] (see
     /// [`Profile::play_pause_by_state`]).
     PauseKey,
+    /// Favourite audio modes (`1f 08`).
+    AudioModeFavorites,
 }
 
 impl Feature {
@@ -102,12 +104,13 @@ impl Feature {
             Feature::PairingToggle => "pairing toggle",
             Feature::PartyMode => "party mode",
             Feature::PauseKey => "pause key",
+            Feature::AudioModeFavorites => "audio-mode favourites",
         }
     }
 
     /// Every feature, in the order of the C API numbers
     /// (`AUDIOVEK_FEATURE_*`).
-    pub const ALL: [Feature; 15] = [
+    pub const ALL: [Feature; 16] = [
         Feature::NoiseCancelling,
         Feature::NoiseCancellingSteps,
         Feature::NcSettings,
@@ -123,6 +126,7 @@ impl Feature {
         Feature::PairingToggle,
         Feature::PartyMode,
         Feature::PauseKey,
+        Feature::AudioModeFavorites,
     ];
 
     /// The `block, function` pairs a probe reads to test the feature,
@@ -151,6 +155,7 @@ impl Feature {
             Feature::Shortcut => &[(0x01, 0x09)],
             Feature::PairingToggle => &[(0x04, 0x08)],
             Feature::PartyMode => &[(0x04, 0x0b)],
+            Feature::AudioModeFavorites => &[(0x1f, 0x08)],
             Feature::CustomAudioModes | Feature::PauseKey => &[],
         }
     }
@@ -184,6 +189,9 @@ pub struct Profile {
     /// Number of audio-mode slots of block `1f`, when known. Reading a
     /// slot past the last one is answered with an ERROR.
     pub audio_mode_slots: Option<u8>,
+    /// The device rejects an empty `1f 08` favourite mask with ERROR
+    /// `08` (QuietComfort Headphones (2nd Gen)).
+    pub audio_mode_favorites_requires_nonempty: bool,
     /// The device remembers the last audio mode (`1f 05`).
     pub remember_audio_mode: bool,
     /// The device sends its volume changes only after
@@ -213,6 +221,7 @@ const BASE: Profile = Profile {
     shortcut_actions: &[],
     voice_assistant_select: false,
     audio_mode_slots: None,
+    audio_mode_favorites_requires_nonempty: false,
     remember_audio_mode: true,
     volume_subscription: false,
     avrcp_player: false,
@@ -250,6 +259,7 @@ const QC35_II_FEATURES: &[(Feature, Support)] = &[
     // Block `1f` is answered with ERROR `03`.
     (F::AudioModes, NO),
     (F::CustomAudioModes, NO),
+    (F::AudioModeFavorites, NO),
     // `01 07` gets no answer.
     (F::Equalizer, NO),
     // The 5-byte `01 03` payload has no battery-prompt byte.
@@ -310,6 +320,7 @@ pub static PROFILES: &[Profile] = &[
             // Block `1f` is answered with ERROR `03`.
             (F::AudioModes, NO),
             (F::CustomAudioModes, NO),
+            (F::AudioModeFavorites, NO),
             // `01 07` gets no answer.
             (F::Equalizer, NO),
             // The 5-byte `01 03` payload has no battery-prompt byte.
@@ -407,6 +418,7 @@ pub static PROFILES: &[Profile] = &[
             (F::SelfVoice, YES),
             (F::AudioModes, YES),
             (F::CustomAudioModes, YES),
+            (F::AudioModeFavorites, YES),
             (F::Equalizer, YES),
             (F::BatteryPrompt, NO),
             (F::ImmersiveAudio, NO),
@@ -426,6 +438,7 @@ pub static PROFILES: &[Profile] = &[
         ],
         // Slot 11 is answered with ERROR `08`.
         audio_mode_slots: Some(11),
+        audio_mode_favorites_requires_nonempty: true,
         remember_audio_mode: false,
         ..BASE
     },
@@ -587,6 +600,7 @@ mod tests {
         );
         assert_eq!(support(id, Feature::AudioModes), Support::Supported);
         assert_eq!(support(id, Feature::CustomAudioModes), Support::Supported);
+        assert_eq!(support(id, Feature::AudioModeFavorites), Support::Supported);
         assert_eq!(support(id, Feature::Equalizer), Support::Supported);
         assert_eq!(support(id, Feature::SelfVoice), Support::Supported);
         assert_eq!(support(id, Feature::Shortcut), Support::Supported);
@@ -611,6 +625,10 @@ mod tests {
         );
         assert_eq!(with(|p| p.avrcp_player), [SOUNDLINK_COLOR_II]);
         assert_eq!(with(|p| p.speaker), [SOUNDLINK_COLOR_II]);
+        assert_eq!(
+            with(|p| p.audio_mode_favorites_requires_nonempty),
+            [QC_HEADPHONES_2ND_GEN]
+        );
         assert!(!quirk(0x0000, |p| p.speaker));
     }
 
@@ -618,6 +636,9 @@ mod tests {
     fn products_checked_against_their_app_have_every_feature_known() {
         for id in [SOUNDLINK_COLOR_II, QC_ULTRA_HEADPHONES] {
             for f in Feature::ALL {
+                if id == QC_ULTRA_HEADPHONES && f == Feature::AudioModeFavorites {
+                    continue;
+                }
                 assert_ne!(
                     support(id, f),
                     Support::Unknown,

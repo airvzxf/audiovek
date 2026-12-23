@@ -11,10 +11,11 @@ use std::thread;
 use std::time::Duration;
 
 use audiovek::protocol::{
-    get_audio_mode, get_audio_mode_slot, get_audio_modes_for, get_shortcut, reset_audio_mode,
-    set_audio_mode, set_device_shortcut, write_audio_mode,
+    get_audio_mode, get_audio_mode_favorites, get_audio_mode_slot, get_audio_modes_for,
+    get_shortcut, reset_audio_mode, set_audio_mode, set_audio_mode_favorites, set_device_shortcut,
+    write_audio_mode,
 };
-use audiovek::{AudioModeSettings, ImmersiveAudio, ShortcutAction};
+use audiovek::{AudioModeFavorites, AudioModeSettings, ImmersiveAudio, ShortcutAction};
 
 const QC2G: u16 = 0x4083;
 
@@ -295,4 +296,81 @@ fn shortcut_actions_are_written_and_read_back() {
         },
     )
     .unwrap();
+}
+
+#[test]
+fn audio_mode_favorites_read_the_11_slot_mask() {
+    let favorites = run_against_device(
+        |device| {
+            expect_request(device, "1f 08 01 00");
+            answer(device, "1f 08 03 03 0b 00 07");
+        },
+        get_audio_mode_favorites,
+    )
+    .unwrap();
+    assert_eq!(
+        favorites,
+        AudioModeFavorites {
+            slot_count: 11,
+            mask: 0x0007,
+        }
+    );
+    assert_eq!(favorites.iter().collect::<Vec<_>>(), vec![0, 1, 2]);
+}
+
+#[test]
+fn audio_mode_favorites_write_and_confirm() {
+    let favorites = AudioModeFavorites {
+        slot_count: 11,
+        mask: 0x000f,
+    };
+    run_against_device(
+        |device| {
+            expect_request(device, "1f 08 02 03 0b 00 0f");
+            answer(device, "1f 08 03 03 0b 00 0f");
+        },
+        move |client| set_audio_mode_favorites(client, &favorites),
+    )
+    .unwrap();
+}
+
+#[test]
+fn audio_mode_favorites_write_rejects_bits_outside_the_slot_count() {
+    let favorites = AudioModeFavorites {
+        slot_count: 11,
+        mask: 0x0800,
+    };
+    let result = set_audio_mode_favorites(&mut MemoryStream::pair().0, &favorites);
+    assert!(matches!(
+        result,
+        Err(audiovek::BoseError::InvalidArgument(_))
+    ));
+}
+
+#[test]
+fn audio_mode_favorites_write_reports_a_mismatch() {
+    let favorites = AudioModeFavorites {
+        slot_count: 11,
+        mask: 0x000f,
+    };
+    let result = run_against_device(
+        |device| {
+            expect_request(device, "1f 08 02 03 0b 00 0f");
+            answer(device, "1f 08 03 03 0b 00 07");
+        },
+        move |client| set_audio_mode_favorites(client, &favorites),
+    );
+    assert!(matches!(
+        result,
+        Err(audiovek::BoseError::UnconfirmedValue { .. })
+    ));
+}
+
+#[test]
+fn audio_mode_favorites_from_indices_round_trips() {
+    let favorites = AudioModeFavorites::from_indices(11, [0, 1, 2]).unwrap();
+    assert_eq!(favorites.mask, 0x0007);
+    assert!(favorites.contains(1));
+    assert!(!favorites.contains(3));
+    assert!(AudioModeFavorites::from_indices(11, [11]).is_err());
 }

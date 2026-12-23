@@ -31,11 +31,11 @@ use crate::error::{unconfirmed, BoseError, BoseResult};
 use crate::io::BoseIo;
 use crate::profile::{self, Feature};
 use crate::types::{
-    AudioModeSettings, AudioModeSlot, AutoOff, BdAddr, Device, DeviceStatus, DevicesConnected,
-    EqBand, EqualizerBand, ImmersiveAudio, MediaKey, MusicStatus, NoiseCancelling,
-    NoiseCancellingFavorites, NoiseCancellingSteps, Notification, Pairing, PartyMode, PlayState,
-    PromptLanguage, SelfVoice, ShortcutAction, Volume, MAX_AUDIO_MODES, MAX_NAME_PACK_LEN_HELPER,
-    MAX_NUM_DEVICES, VP_ENABLE_BIT,
+    AudioModeFavorites, AudioModeSettings, AudioModeSlot, AutoOff, BdAddr, Device, DeviceStatus,
+    DevicesConnected, EqBand, EqualizerBand, ImmersiveAudio, MediaKey, MusicStatus,
+    NoiseCancelling, NoiseCancellingFavorites, NoiseCancellingSteps, Notification, Pairing,
+    PartyMode, PlayState, PromptLanguage, SelfVoice, ShortcutAction, Volume, MAX_AUDIO_MODES,
+    MAX_NAME_PACK_LEN_HELPER, MAX_NUM_DEVICES, VP_ENABLE_BIT,
 };
 
 // Re-export the helper that wraps CN_BASE_PACK_LEN + MAX_NAME_LEN - 1
@@ -235,6 +235,8 @@ const JOIN_PARTY_TIMEOUT: Duration = Duration::from_secs(30);
 const GET_AUDIO_MODE_SEND: [u8; 4] = [0x1f, 0x03, 0x01, 0x00];
 const SET_AUDIO_MODE_SEND_PREFIX: [u8; 4] = [0x1f, 0x03, 0x05, 0x02];
 const GET_AUDIO_MODE_CONFIG_SEND_PREFIX: [u8; 4] = [0x1f, 0x06, 0x01, 0x01];
+const GET_AUDIO_MODE_FAVORITES_SEND: [u8; 4] = [0x1f, 0x08, 0x01, 0x00];
+const SET_AUDIO_MODE_FAVORITES_SEND_PREFIX: [u8; 4] = [0x1f, 0x08, 0x02, 0x03];
 /// Offset of the NUL-padded mode name inside a `1f 06` payload.
 const AUDIO_MODE_NAME_OFFSET: usize = 6;
 /// Width of the NUL-padded mode name field.
@@ -323,6 +325,15 @@ pub fn has_audio_modes(device_id: u16) -> bool {
 /// on hardware.
 pub fn has_custom_audio_modes(device_id: u16) -> bool {
     profile::is_supported(device_id, Feature::CustomAudioModes)
+}
+
+/// `has_audio_mode_favorites` is true for devices with the `1f 08`
+/// favourite audio modes: the QuietComfort Headphones (2nd Gen)
+/// (`0x4083`), verified on hardware for reading and writing. The QC
+/// Ultra read is documented, but its write is untested, so it stays
+/// unknown.
+pub fn has_audio_mode_favorites(device_id: u16) -> bool {
+    profile::is_supported(device_id, Feature::AudioModeFavorites)
 }
 
 /// `has_equalizer` is true for devices with the `01 07` equalizer:
@@ -1617,6 +1628,62 @@ fn parse_audio_mode_slot(index: u8, payload: &[u8]) -> BoseResult<AudioModeSlot>
         editable: payload[3] != 0,
         mode,
     })
+}
+
+/// Favourite audio modes (`1f 08`).
+///
+/// The reply is `1f 08 03 03 <slot_count> <mask_hi> <mask_lo>`; bit
+/// `n` marks slot `n`. Verified on the QuietComfort Headphones (2nd
+/// Gen), firmware 10.12.14+gde0210e; the QC Ultra read is documented
+/// in `docs/protocol.md`.
+pub fn get_audio_mode_favorites<I: BoseIo>(io: &mut I) -> BoseResult<AudioModeFavorites> {
+    io.bose_send(&GET_AUDIO_MODE_FAVORITES_SEND)?;
+    parse_audio_mode_favorites(&read_response(io, 0x1f, 0x08)?)
+}
+
+/// Set the favourite audio modes (`1f 08`).
+///
+/// Sends `1f 08 02 03 <slot_count> <mask_hi> <mask_lo>`, reads the
+/// mask back and confirms it. The device rejects an empty mask with
+/// ERROR `08` on the QuietComfort Headphones (2nd Gen); callers that
+/// know the product can check that first.
+pub fn set_audio_mode_favorites<I: BoseIo>(
+    io: &mut I,
+    favorites: &AudioModeFavorites,
+) -> BoseResult<()> {
+    if favorites.slot_count > 16 {
+        return Err(BoseError::InvalidArgument(format!(
+            "audio-mode slot count must be in 0..=16, got {}",
+            favorites.slot_count
+        )));
+    }
+    if favorites.slot_count < 16 && favorites.mask >> favorites.slot_count != 0 {
+        return Err(BoseError::InvalidArgument(format!(
+            "favourite mask {:#06x} has bits outside the {}-slot range",
+            favorites.mask, favorites.slot_count
+        )));
+    }
+    let mut send = [0u8; 7];
+    send[..4].copy_from_slice(&SET_AUDIO_MODE_FAVORITES_SEND_PREFIX);
+    send[4] = favorites.slot_count;
+    send[5..7].copy_from_slice(&favorites.mask.to_be_bytes());
+    io.bose_send(&send)?;
+
+    let after = parse_audio_mode_favorites(&read_response(io, 0x1f, 0x08)?)?;
+    if after != *favorites {
+        return Err(unconfirmed(format!("{favorites:?}"), format!("{after:?}")));
+    }
+    Ok(())
+}
+
+fn parse_audio_mode_favorites(payload: &[u8]) -> BoseResult<AudioModeFavorites> {
+    match payload {
+        [slot_count, hi, lo] if *slot_count <= 16 => Ok(AudioModeFavorites {
+            slot_count: *slot_count,
+            mask: u16::from_be_bytes([*hi, *lo]),
+        }),
+        _ => Err(BoseError::AckMismatch),
+    }
 }
 
 /// Switch to the audio mode in slot `index` (QC Ultra, QC45).

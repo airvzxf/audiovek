@@ -8,6 +8,13 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* Audio-mode favourites (`1f 08`): `AudioModeFavorites`,
+  `get_audio_mode_favorites`, `set_audio_mode_favorites`,
+  `BoseDevice::audio_mode_favorites`, `BoseDevice::set_audio_mode_favorites`,
+  `Feature::AudioModeFavorites` and the `--audio-mode-favorites` option.
+  `--device-status` prints the favourites. Verified on the QuietComfort
+  Headphones (2nd Gen); the QC Ultra read is documented, its write is
+  untested.
 * The profile of the Bose QuietComfort Headphones (2nd Gen) (product
   `0x4083`, firmware 10.12.14): audio modes Quiet, Aware, Immersion and
   Cinema with seven editable slots, self voice, equalizer and the
