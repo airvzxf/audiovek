@@ -257,7 +257,8 @@ fn battery(stream: &mut MemoryStream) -> audiovek::BoseResult<u8> {
 
 Product ids seen: `4014`, `4020` (QC35 series), `400c` (noise
 cancelling, from the C code), `400d` (SoundLink Color II), `4066` (QC
-Ultra), `4039` (QC45).
+Ultra), `4039` (QC45), `4024` (NC 700), `4083` (QuietComfort Headphones
+(2nd Gen)).
 
 ### `00 05` firmware version — `firmware_version()`
 
@@ -1439,9 +1440,12 @@ QC35 II, firmware 4.8.1 (2026-12-07). The Bose Connect app also lists
 Alexa; its value was not captured. The Action button starts the
 assistant only when one is chosen, see `01 09`.
 
-## Block 1f: audio modes (QC Ultra, QC45)
+## Block 1f: audio modes (QC Ultra, QC45, QuietComfort Headphones (2nd Gen))
 
-Captured on a QC Ultra, firmware 1.6.7. The QC45 differences are below.
+Captured on a QC Ultra, firmware 1.6.7. The QC45 differences are below;
+the QuietComfort Headphones (2nd Gen) send a 48-byte payload (the
+47-byte layout plus a trailing `01`) and have 11 slots, see its device
+note.
 
 ```text
 > 1f 03 01 00                       # Current audio mode — audio_mode()
@@ -1658,6 +1662,39 @@ QC Ultra, without its battery prompt; voice prompts and language
 verified (see `01 03`). Equalizer, shortcut and self-voice as on the
 QC Ultra (see `01 07`, `01 09`, `01 0b`). Play/pause never completes (see block
 05). Immersive audio, auto play/pause and auto answer are not tested.
+
+### QuietComfort Headphones (2nd Gen)
+
+Product `4083`, firmware 10.12.14+gde0210e, observed on 2026-12-22.
+Audio modes instead of noise-cancelling levels: `01 06` answers ERROR
+`04`, and `01 05` reads the current mode's level (`01 05 03 03 0b 00
+03`) but a write is answered with ERROR `05`. Block `1f` has four
+built-in modes (slots 0..=3) and seven editable slots (4..=10); slot 11
+answers ERROR `08`. Its `1f 06` payload is 48 bytes (`30`), the 47-byte
+layout plus a trailing `01`:
+
+```text
+> 1f 03 01 00
+< 1f 03 03 01 00                 # current mode: slot 0 (Quiet)
+> 1f 06 01 01 00
+< 1f 06 03 30 00 00 01 00 00 01 "Quiet" ... 01
+> 1f 06 01 01 01
+< 1f 06 03 30 01 00 02 00 00 01 "Aware" ... 01
+> 1f 06 01 01 02
+< 1f 06 03 30 02 00 22 00 00 01 "Immersion" ... 01
+> 1f 06 01 01 03
+< 1f 06 03 30 03 00 24 00 00 00 "Cinema" ... 01
+```
+
+Switching modes (`1f 03 05 02 <slot> 00`) was verified between Quiet and
+Aware; creating and deleting a custom mode in slot 4 was verified.
+`01 0e`, `01 0f`, `01 14`, `05 0f`, `01 18`, `01 1b`, `1f 05` and
+`04 0b` answer ERROR `04`. Self voice (`01 0b`), the equalizer (`01
+07`) and pairing mode (`04 08`) answer; self-voice and equalizer writes
+were verified. The battery-prompt write is ignored. `01 09` reads the
+11-byte QC45 payload and writes work for voice assistant (`01`), Spotify
+(`10`), immersive audio (`13`) and off (`0e`); battery level (`03`) and
+noise cancelling (`02`) were ignored.
 
 ### SoundLink Color II
 

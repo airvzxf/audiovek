@@ -25,7 +25,8 @@
 
 use crate::types::{
     ShortcutAction, MAX_AUDIO_MODES, NC700_HEADPHONES, NOISE_CANCELLING_0C, NOISE_CANCELLING_14,
-    NOISE_CANCELLING_20, QC45_HEADPHONES, QC_ULTRA_HEADPHONES, SOUNDLINK_COLOR_II,
+    NOISE_CANCELLING_20, QC45_HEADPHONES, QC_HEADPHONES_2ND_GEN, QC_ULTRA_HEADPHONES,
+    SOUNDLINK_COLOR_II,
 };
 
 /// Whether a product has a feature.
@@ -183,6 +184,8 @@ pub struct Profile {
     /// Number of audio-mode slots of block `1f`, when known. Reading a
     /// slot past the last one is answered with an ERROR.
     pub audio_mode_slots: Option<u8>,
+    /// The device remembers the last audio mode (`1f 05`).
+    pub remember_audio_mode: bool,
     /// The device sends its volume changes only after
     /// [`crate::protocol::enable_notifications`] for block `05`.
     pub volume_subscription: bool,
@@ -210,6 +213,7 @@ const BASE: Profile = Profile {
     shortcut_actions: &[],
     voice_assistant_select: false,
     audio_mode_slots: None,
+    remember_audio_mode: true,
     volume_subscription: false,
     avrcp_player: false,
     speaker: false,
@@ -387,6 +391,45 @@ pub static PROFILES: &[Profile] = &[
         ..BASE
     },
     Profile {
+        // Firmware 10.12.14+gde0210e. Audio modes Quiet, Aware,
+        // Immersion and Cinema (slots 0..=3), custom slots 4..=10.
+        // `01 06` is answered with ERROR `04`; `01 05` reads the
+        // current mode's level but a write is answered with ERROR
+        // `05`; `01 0e`, `01 0f`, `01 14`, `05 0f`, `01 18`, `01 1b`
+        // and `04 0b` answer ERROR `04`. The battery-prompt write is
+        // ignored; `1f 05` is answered with ERROR `04`.
+        product_id: QC_HEADPHONES_2ND_GEN,
+        name: "QuietComfort Headphones (2nd Gen)",
+        features: &[
+            (F::NoiseCancelling, NO),
+            (F::NoiseCancellingSteps, NO),
+            (F::NcSettings, NO),
+            (F::SelfVoice, YES),
+            (F::AudioModes, YES),
+            (F::CustomAudioModes, YES),
+            (F::Equalizer, YES),
+            (F::BatteryPrompt, NO),
+            (F::ImmersiveAudio, NO),
+            (F::AutoPlayPause, NO),
+            (F::AutoAnswer, NO),
+            (F::Shortcut, YES),
+            (F::PartyMode, NO),
+        ],
+        // Written on hardware: voice assistant, Spotify, immersive
+        // audio and off. Battery level (`03`) and noise cancelling
+        // (`02`) were ignored.
+        shortcut_actions: &[
+            ShortcutAction::VoiceAssistant,
+            ShortcutAction::Spotify,
+            ShortcutAction::ImmersiveAudio,
+            ShortcutAction::Off,
+        ],
+        // Slot 11 is answered with ERROR `08`.
+        audio_mode_slots: Some(11),
+        remember_audio_mode: false,
+        ..BASE
+    },
+    Profile {
         // Firmware 1.8.2. `01 06` is answered with ERROR `04`.
         product_id: NC700_HEADPHONES,
         name: "Noise Cancelling Headphones 700",
@@ -458,6 +501,12 @@ pub fn quirk(product_id: u16, quirk: fn(&Profile) -> bool) -> bool {
     lookup(product_id).is_some_and(quirk)
 }
 
+/// Whether the product remembers the last audio mode (`1f 05`). True
+/// for a product without a profile.
+pub fn remembers_audio_mode(product_id: u16) -> bool {
+    lookup(product_id).is_none_or(|p| p.remember_audio_mode)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -524,7 +573,27 @@ mod tests {
     fn audio_mode_slots_fall_back_to_the_maximum() {
         assert_eq!(audio_mode_slots(QC_ULTRA_HEADPHONES), 10);
         assert_eq!(audio_mode_slots(QC45_HEADPHONES), 4);
+        assert_eq!(audio_mode_slots(QC_HEADPHONES_2ND_GEN), 11);
         assert_eq!(audio_mode_slots(0x0000), MAX_AUDIO_MODES);
+    }
+
+    #[test]
+    fn qc_headphones_2nd_gen_uses_audio_modes_instead_of_noise_cancelling_levels() {
+        let id = QC_HEADPHONES_2ND_GEN;
+        assert_eq!(support(id, Feature::NoiseCancelling), Support::Unsupported);
+        assert_eq!(
+            support(id, Feature::NoiseCancellingSteps),
+            Support::Unsupported
+        );
+        assert_eq!(support(id, Feature::AudioModes), Support::Supported);
+        assert_eq!(support(id, Feature::CustomAudioModes), Support::Supported);
+        assert_eq!(support(id, Feature::Equalizer), Support::Supported);
+        assert_eq!(support(id, Feature::SelfVoice), Support::Supported);
+        assert_eq!(support(id, Feature::Shortcut), Support::Supported);
+        assert_eq!(support(id, Feature::PartyMode), Support::Unsupported);
+        assert!(!remembers_audio_mode(id));
+        assert!(remembers_audio_mode(QC_ULTRA_HEADPHONES));
+        assert!(remembers_audio_mode(0x0000));
     }
 
     #[test]
