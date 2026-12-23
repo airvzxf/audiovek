@@ -266,7 +266,8 @@ pub trait DeviceService: Send + Sync + 'static {
     /// Open sessions until the SoundLink Color II switches itself off,
     /// so that its count starts from zero, recording how it goes in
     /// [`sessions::state`]; call [`sessions::begin`] first. Closes the
-    /// connection, and blocks for minutes.
+    /// connection, and blocks for minutes. Without a folder to keep the
+    /// count in it is refused, and the connection stays open.
     fn reset_sessions(&self) -> Result<ResetEnd> {
         bail!("this device has no session count")
     }
@@ -519,6 +520,7 @@ impl MockService {
             sessions: (self.scenario == MockScenario::Speaker).then(|| SessionCount {
                 used: *self.sessions_used.lock(),
                 open_places: 0,
+                no_folder: None,
             }),
         }
     }
@@ -1051,6 +1053,7 @@ fn open_counted(address: &str, refuse_last: bool) -> Result<BoseDevice> {
         tracing::warn!(target: "sessions", "cannot update the session count: {e}");
     };
     counter
+        .sessions
         .open(refuse_last, || BoseDevice::open(address), warn)
         .map_err(|e| match e {
             // The callers look for the device's own errors.
@@ -1230,14 +1233,13 @@ impl DeviceService for RealService {
             .ok_or_else(|| anyhow!("no device address; connect first"))?;
         let counter = sessions::counter(&address)
             .ok_or_else(|| anyhow!("{address} is not a SoundLink Color II"))?;
-        let just_closed = {
+        // Without the lock once it is closed: the reset takes minutes.
+        let result = sessions::run(&counter, &address, || {
             let mut inner = self.inner.lock();
             self.resetting.store(true, Ordering::Relaxed);
             // Dropping the device closes the socket.
             inner.device.take().is_some()
-        };
-        // Without the lock: the reset takes minutes.
-        let result = sessions::run(&counter, &address, just_closed);
+        });
         self.resetting.store(false, Ordering::Relaxed);
         result.map_err(|e| anyhow!("the reset stopped: {e:?}"))
     }
@@ -1862,6 +1864,9 @@ mod tests {
 
     #[test]
     fn the_simulated_speaker_refuses_its_last_session_and_resets() {
+        let _alone = sessions::RESET_TEST
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
         let handle = mock_service().handle.clone();
         let svc = MockService::with_scenario(handle, MockScenario::Speaker);
         let left = |svc: &MockService| {

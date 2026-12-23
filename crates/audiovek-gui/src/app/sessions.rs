@@ -12,12 +12,12 @@ use gtk::{glib, Button, Image};
 
 use crate::app::model::{AppModel, AppMsg};
 use crate::app::widgets::SenderExt;
-use crate::services::sessions::{self, ResetFailure, ResetState, SessionCount};
+use crate::services::sessions::{self, NoFolder, ResetFailure, ResetState, SessionCount};
 use crate::t;
 
 /// The "Session count" group of the connected device, or `None`
 /// unless it is a SoundLink Color II. When its count is unknown, the
-/// group holds only the legend and the reset.
+/// group holds only the legend and the reset, or why there is no reset.
 pub fn group(model: &AppModel, sender: &flume::Sender<AppMsg>) -> Option<adw::PreferencesGroup> {
     let snapshot = model.snapshot.as_ref()?;
     let count = snapshot.sessions?;
@@ -27,7 +27,7 @@ pub fn group(model: &AppModel, sender: &flume::Sender<AppMsg>) -> Option<adw::Pr
     if let Some(row) = count_row(count) {
         group.add(&row);
     }
-    group.add(&reset_row(model, &snapshot.name, sender));
+    group.add(&reset_row(model, count, &snapshot.name, sender));
     Some(group)
 }
 
@@ -53,11 +53,21 @@ fn count_row(count: SessionCount) -> Option<adw::ActionRow> {
     Some(row)
 }
 
-fn reset_row(model: &AppModel, name: &str, sender: &flume::Sender<AppMsg>) -> adw::ActionRow {
+/// The reset, or why there is none.
+fn reset_row(
+    model: &AppModel,
+    count: SessionCount,
+    name: &str,
+    sender: &flume::Sender<AppMsg>,
+) -> adw::ActionRow {
     let row = adw::ActionRow::new();
     row.set_title(&t!("sessions-reset-title"));
-    row.set_subtitle(&t!("sessions-reset-subtitle"));
     row.add_prefix(&Image::from_icon_name("view-refresh-symbolic"));
+    if let Some(reason) = no_reset_text(count) {
+        row.set_subtitle(&reason);
+        return row;
+    }
+    row.set_subtitle(&t!("sessions-reset-subtitle"));
     let button = Button::with_label(&t!("sessions-reset-button"));
     button.set_valign(gtk::Align::Center);
     button.add_css_class("destructive-action");
@@ -67,6 +77,20 @@ fn reset_row(model: &AppModel, name: &str, sender: &flume::Sender<AppMsg>) -> ad
     button.connect_clicked(move |b| open_reset_dialog(b, &name, &sender));
     row.add_suffix(&button);
     row
+}
+
+/// Why the page offers no reset, or `None` when it offers it: it does
+/// for an unknown count too, while there is a folder to keep it in.
+fn no_reset_text(count: SessionCount) -> Option<String> {
+    count.no_folder.map(no_folder_text)
+}
+
+/// Why the count cannot start from zero here.
+fn no_folder_text(reason: NoFolder) -> String {
+    match reason {
+        NoFolder::NotShared => t!("sessions-folder-not-shared"),
+        NoFolder::Unnamed => t!("sessions-no-folder"),
+    }
 }
 
 /// Ask before the reset switches the speaker off; then run it and show
@@ -183,6 +207,14 @@ fn end_text(result: &Result<audiovek::session_count::ResetEnd, ResetFailure>) ->
                     t!("sessions-failed-still-on", max = RESET_MAX_SESSIONS)
                 }
                 ResetFailure::Stopped => t!("sessions-failed-stopped"),
+                // No session ran and there is no count to speak of.
+                ResetFailure::NoFolder(reason) => {
+                    return format!(
+                        "{} {}",
+                        t!("sessions-failed-not-started"),
+                        no_folder_text(*reason)
+                    );
+                }
                 ResetFailure::Other(error) => t!("sessions-failed-other", error = error.as_str()),
             };
             text.push(' ');
@@ -237,5 +269,26 @@ mod tests {
             stopped.ends_with(&t!("sessions-failed-count-kept")),
             "{stopped}"
         );
+    }
+
+    #[test]
+    fn without_a_folder_the_page_says_why_there_is_no_reset() {
+        let count = |used, no_folder| SessionCount {
+            used,
+            open_places: 0,
+            no_folder,
+        };
+        // With a folder the reset is offered, also for an unknown count.
+        assert_eq!(no_reset_text(count(None, None)), None);
+        assert_eq!(no_reset_text(count(Some(2), None)), None);
+        let texts = [NoFolder::NotShared, NoFolder::Unnamed].map(|reason| {
+            let row = no_reset_text(count(None, Some(reason))).expect("a reason");
+            let end = end_text(&Err(ResetFailure::NoFolder(reason)));
+            assert!(end.contains(&row), "{end}");
+            // No session ran and nothing is counted.
+            assert!(!end.contains(&t!("sessions-failed-count-kept")), "{end}");
+            row
+        });
+        assert_ne!(texts[0], texts[1]);
     }
 }
