@@ -11,10 +11,10 @@ use std::thread;
 use std::time::Duration;
 
 use audiovek::protocol::{
-    get_audio_mode, get_audio_mode_slot, get_audio_modes_for, get_shortcut, set_audio_mode,
-    set_device_shortcut,
+    get_audio_mode, get_audio_mode_slot, get_audio_modes_for, get_shortcut, reset_audio_mode,
+    set_audio_mode, set_device_shortcut, write_audio_mode,
 };
-use audiovek::{ImmersiveAudio, ShortcutAction};
+use audiovek::{AudioModeSettings, ImmersiveAudio, ShortcutAction};
 
 const QC2G: u16 = 0x4083;
 
@@ -65,6 +65,7 @@ const SLOT_1_AWARE: &str = "1f 06 03 30 01 00 02 00 00 01 41 77 61 72 65 00 00 0
 const SLOT_2_IMMERSION: &str = "1f 06 03 30 02 00 22 00 00 01 49 6d 6d 65 72 73 69 6f 6e 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 02 00 00 01";
 const SLOT_3_CINEMA: &str = "1f 06 03 30 03 00 24 00 00 00 43 69 6e 65 6d 61 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 00 01";
 const SLOT_4_FREE: &str = "1f 06 03 30 04 00 00 01 00 00 4e 6f 6e 65 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 1d 0a 00 00 01 00 01";
+const SLOT_10_OCCUPIED: &str = "1f 06 03 30 0a 00 00 01 01 00 53 6c 6f 74 31 30 54 65 73 74 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 1d 03 00 01 01 00 00";
 
 fn free_slot(index: u8) -> Vec<u8> {
     let mut reply = bytes(SLOT_4_FREE);
@@ -110,6 +111,102 @@ fn a_free_slot_reads_as_none() {
     .unwrap();
     assert!(slot.editable);
     assert_eq!(slot.mode, None);
+}
+
+#[test]
+fn occupied_slot_10_parses_the_48_byte_payload() {
+    let slot = run_against_device(
+        |device| {
+            expect_request(device, "1f 06 01 01 0a");
+            answer(device, SLOT_10_OCCUPIED);
+        },
+        |client| get_audio_mode_slot(client, 10),
+    )
+    .unwrap();
+    assert!(slot.editable);
+    assert_eq!(
+        slot.mode,
+        Some(AudioModeSettings {
+            name: "Slot10Test".into(),
+            prompt: [0, 0],
+            noise_cancelling: 7,
+            immersive_audio: ImmersiveAudio::Still,
+            wind_block: false,
+        })
+    );
+}
+
+#[test]
+fn write_audio_mode_in_slot_10() {
+    let mode = AudioModeSettings {
+        name: "Slot10Test".into(),
+        prompt: [0, 0],
+        noise_cancelling: 7,
+        immersive_audio: ImmersiveAudio::Still,
+        wind_block: false,
+    };
+    run_against_device(
+        |device| {
+            expect_request(device, "1f 06 01 01 0a");
+            answer(device, SLOT_10_OCCUPIED);
+            expect_request(
+                device,
+                "1f 06 02 27 0a 00 00 53 6c 6f 74 31 30 54 65 73 74 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 03 00 01 00",
+            );
+            answer(device, SLOT_10_OCCUPIED);
+        },
+        move |client| write_audio_mode(client, 10, &mode),
+    )
+    .unwrap();
+}
+
+#[test]
+fn reset_audio_mode_frees_slot_10() {
+    run_against_device(
+        |device| {
+            expect_request(device, "1f 06 01 01 0a");
+            answer(device, SLOT_10_OCCUPIED);
+            expect_request(device, "1f 09 05 01 0a");
+            answer(device, "1f 09 06 00");
+        },
+        |client| reset_audio_mode(client, 10),
+    )
+    .unwrap();
+}
+
+#[test]
+fn audio_modes_for_includes_an_occupied_slot_10() {
+    let modes = run_against_device(
+        |device| {
+            for (index, reply) in [
+                (0, SLOT_0_QUIET),
+                (1, SLOT_1_AWARE),
+                (2, SLOT_2_IMMERSION),
+                (3, SLOT_3_CINEMA),
+            ] {
+                expect_request(device, &format!("1f 06 01 01 {index:02x}"));
+                answer(device, reply);
+            }
+            for index in 4..10 {
+                expect_request(device, &format!("1f 06 01 01 {index:02x}"));
+                device.write_all(&free_slot(index)).unwrap();
+            }
+            expect_request(device, "1f 06 01 01 0a");
+            answer(device, SLOT_10_OCCUPIED);
+        },
+        |client| get_audio_modes_for(client, 11),
+    )
+    .unwrap();
+    assert_eq!(
+        modes,
+        vec![
+            (0, "Quiet".to_string()),
+            (1, "Aware".to_string()),
+            (2, "Immersion".to_string()),
+            (3, "Cinema".to_string()),
+            (10, "Slot10Test".to_string()),
+        ]
+    );
 }
 
 #[test]
@@ -159,6 +256,24 @@ fn set_audio_mode_switches_between_quiet_and_aware() {
             set_audio_mode(client, 1)?;
             assert_eq!(get_audio_mode(client)?, 1);
             set_audio_mode(client, 0)
+        },
+    )
+    .unwrap();
+}
+
+#[test]
+fn set_audio_mode_switches_to_slot_10() {
+    run_against_device(
+        |device| {
+            expect_request(device, "1f 03 05 02 0a 00");
+            answer(device, "1f 03 03 01 0a");
+            expect_request(device, "1f 03 01 00");
+            answer(device, "1f 03 03 01 0a");
+        },
+        |client| {
+            set_audio_mode(client, 10)?;
+            assert_eq!(get_audio_mode(client)?, 10);
+            Ok::<(), audiovek::BoseError>(())
         },
     )
     .unwrap();
