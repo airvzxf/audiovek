@@ -49,6 +49,14 @@ the project uses [Semantic Versioning](https://semver.org/).
   when the device went quiet. It now ends the wait in both cases, with
   the same outcome. Reproduced with a simulated device; not seen on a
   real one.
+* Connecting a paired device returns as soon as the phone is connected,
+  also with headphones that never send the result of a connect, such as
+  the QC Ultra Headphones: `--connect-device` took 15.6 to 15.9 s there,
+  because it waited for the whole time limit. From 1 s after the
+  headphones acknowledge the connect, the library now asks them about
+  once per second whether the phone is connected (`04 05`). A phone that
+  does not connect still takes the 15 s. Disconnecting and removing a
+  device wait as before.
 
 ## [0.18.0][] - 2026-12-21
 
