@@ -27,6 +27,14 @@ the project uses [Semantic Versioning](https://semver.org/).
   for confirmation and before it connects to the speaker: it used to
   switch the speaker off and then say that its count started from zero,
   with nothing saved.
+* Media keys, connecting, disconnecting and removing a paired device,
+  and joining and leaving party mode no longer wait for ever for a
+  device that keeps sending other packets and never the result. The time
+  limit of that wait (5 s for a media key, 30 s for a join and, for the
+  others, 15 s from the start of the device's answer) was checked only
+  when the device went quiet. It now ends the wait in both cases, with
+  the same outcome. Reproduced with a simulated device; not seen on a
+  real one.
 
 ## [0.18.0][] - 2026-12-21
 

@@ -656,6 +656,11 @@ pub fn take_volume_change<I: BoseIo>(io: &mut I) -> BoseResult<Option<Volume>> {
 /// `[0x05, 0x03, 0x07, 0x00]` (PROCESSING) and
 /// `[0x05, 0x03, 0x06, 0x00]` (RESULT). We read both and verify them.
 pub fn send_media_key<I: BoseIo>(io: &mut I, key: MediaKey) -> BoseResult<()> {
+    send_media_key_within(io, key, MEDIA_KEY_RESULT_TIMEOUT)
+}
+
+/// [`send_media_key`], waiting up to `limit` for the RESULT.
+fn send_media_key_within<I: BoseIo>(io: &mut I, key: MediaKey, limit: Duration) -> BoseResult<()> {
     let send = [
         SEND_MEDIA_KEY_SEND_PREFIX[0],
         SEND_MEDIA_KEY_SEND_PREFIX[1],
@@ -667,9 +672,9 @@ pub fn send_media_key<I: BoseIo>(io: &mut I, key: MediaKey) -> BoseResult<()> {
 
     // The QC Ultra sends the RESULT 1-3 s after PROCESSING (captured
     // 2026-10-07 and 2026-10-27), past the 1 s receive timeout.
-    let deadline = Instant::now() + MEDIA_KEY_RESULT_TIMEOUT;
+    let deadline = Instant::now() + limit;
     loop {
-        let (header, payload) = read_packet_before(io, deadline)?;
+        let (header, payload) = read_packet_or_expire(io, deadline)?;
         match check_reply(
             SEND_MEDIA_KEY_SEND_PREFIX[0],
             SEND_MEDIA_KEY_SEND_PREFIX[1],
@@ -1685,15 +1690,25 @@ pub fn disconnect_device<I: BoseIo>(io: &mut I, address: BdAddr) -> BoseResult<(
 ///
 /// To leave party mode, disconnect `peer` with [`disconnect_device`].
 pub fn join_party<I: BoseIo>(io: &mut I, peer: BdAddr, source: BdAddr) -> BoseResult<()> {
+    join_party_within(io, peer, source, JOIN_PARTY_TIMEOUT)
+}
+
+/// [`join_party`], waiting up to `limit` for the RESULT.
+fn join_party_within<I: BoseIo>(
+    io: &mut I,
+    peer: BdAddr,
+    source: BdAddr,
+    limit: Duration,
+) -> BoseResult<()> {
     let mut send = [0u8; JOIN_PARTY_SEND_PREFIX.len() + 2 * BT_ADDR_LEN];
     send[..5].copy_from_slice(&JOIN_PARTY_SEND_PREFIX);
     send[5..5 + BT_ADDR_LEN].copy_from_slice(&peer.b);
     send[5 + BT_ADDR_LEN..].copy_from_slice(&source.b);
     io.bose_send(&send)?;
 
-    let deadline = Instant::now() + JOIN_PARTY_TIMEOUT;
+    let deadline = Instant::now() + limit;
     loop {
-        let (header, payload) = read_packet_before(io, deadline)?;
+        let (header, payload) = read_packet_or_expire(io, deadline)?;
         if let Some((OP_RESULT, result)) = check_reply(0x04, 0x01, header, payload)? {
             if result.starts_with(&peer.b) {
                 return Ok(());
@@ -2094,6 +2109,17 @@ pub(crate) fn write_paired<I: BoseIo>(
     send: &[u8],
     address: &[u8; 6],
 ) -> BoseResult<()> {
+    write_paired_within(io, send, address, PAIRED_RESULT_TIMEOUT)
+}
+
+/// [`write_paired`], waiting up to `limit` for the RESULT once the reply
+/// has started.
+fn write_paired_within<I: BoseIo>(
+    io: &mut I,
+    send: &[u8],
+    address: &[u8; 6],
+    limit: Duration,
+) -> BoseResult<()> {
     io.bose_send(send)?;
     let (block, function) = (send[0], send[1]);
 
@@ -2105,7 +2131,7 @@ pub(crate) fn write_paired<I: BoseIo>(
             FirstByte::Timeout | FirstByte::Closed => return Ok(()),
         }
     };
-    let deadline = Instant::now() + PAIRED_RESULT_TIMEOUT;
+    let deadline = Instant::now() + limit;
     let (mut header, mut payload) = read_packet_from(io, first)?;
     let mut acknowledged = false;
     loop {
@@ -2114,7 +2140,7 @@ pub(crate) fn write_paired<I: BoseIo>(
             Some((OP_PROCESSING, result)) if result.starts_with(address) => acknowledged = true,
             _ => {}
         }
-        match read_packet_before(io, deadline) {
+        match read_packet_or_expire(io, deadline) {
             Ok(packet) => (header, payload) = packet,
             Err(e) if acknowledged && is_receive_timeout(&e) => return Ok(()),
             Err(e) => return Err(e),
@@ -2181,7 +2207,9 @@ fn read_packet_from<I: BoseIo>(io: &mut I, first: u8) -> BoseResult<([u8; 4], Ve
 }
 
 /// Same as [`read_packet`], but waits through receive timeouts until
-/// `deadline` for the packet to start.
+/// `deadline` for the packet to start. Only a receive timeout looks at
+/// `deadline`: a caller that reads packet after packet needs a limit of
+/// its own, or [`read_packet_or_expire`].
 fn read_packet_before<I: BoseIo>(io: &mut I, deadline: Instant) -> BoseResult<([u8; 4], Vec<u8>)> {
     loop {
         match read_first_byte(io)? {
@@ -2192,15 +2220,32 @@ fn read_packet_before<I: BoseIo>(io: &mut I, deadline: Instant) -> BoseResult<([
                     actual: 0,
                 })
             }
-            FirstByte::Timeout if Instant::now() >= deadline => {
-                return Err(BoseError::Io(std::io::Error::new(
-                    std::io::ErrorKind::TimedOut,
-                    "the device sent no final result",
-                )))
-            }
+            FirstByte::Timeout if Instant::now() >= deadline => return Err(no_final_result()),
             FirstByte::Timeout => {}
         }
     }
+}
+
+/// Same as [`read_packet_before`], but once `deadline` has passed it
+/// reads nothing and fails as if the device were silent. A caller that
+/// reads until it finds its RESULT then ends at `deadline` even if the
+/// device never stops sending other packets.
+fn read_packet_or_expire<I: BoseIo>(
+    io: &mut I,
+    deadline: Instant,
+) -> BoseResult<([u8; 4], Vec<u8>)> {
+    if Instant::now() >= deadline {
+        return Err(no_final_result());
+    }
+    read_packet_before(io, deadline)
+}
+
+/// The error of a RESULT that did not come before its deadline.
+fn no_final_result() -> BoseError {
+    BoseError::Io(std::io::Error::new(
+        std::io::ErrorKind::TimedOut,
+        "the device sent no final result",
+    ))
 }
 
 /// Check one packet (`header`, `payload`) against the request's
@@ -2786,6 +2831,137 @@ mod tests {
                 "get_device_bd_addr took {:?}",
                 start.elapsed()
             );
+        }
+    }
+
+    /// The commands that wait for a RESULT end at their time limit, with
+    /// the same outcome whether the device goes silent or keeps sending
+    /// other packets.
+    mod result_deadline_tests {
+        use super::*;
+        use crate::test_util::MemoryStream;
+        use std::io::{Read, Write};
+        use std::iter;
+        use std::thread;
+
+        /// Time limit of the commands here, instead of their 5 to 30 s.
+        const LIMIT: Duration = Duration::from_millis(50);
+
+        /// Packets a flooding device sends, at least 1 ms apart, so they
+        /// last well over [`LIMIT`].
+        const FLOOD_PACKETS: usize = 1000;
+
+        /// How long the device waits for the client before it closes. A
+        /// command that waits past its limit then fails with
+        /// [`BoseError::ShortRead`] instead of hanging the test.
+        const HANG_LIMIT: Duration = Duration::from_secs(2);
+
+        /// Battery notification, which no command here waits for.
+        const NOTIFICATION: [u8; 5] = [0x02, 0x02, 0x03, 0x01, 0x50];
+
+        const PEER: BdAddr = BdAddr {
+            b: [0x04, 0x52, 0xc7, 0x11, 0x22, 0x33],
+        };
+        const SOURCE: BdAddr = BdAddr {
+            b: [0x00, 0x1a, 0x7d, 0x44, 0x55, 0x66],
+        };
+
+        /// `04 01 05 07 00 <PEER>`, the request of [`connect_device`].
+        const CONNECT: [u8; 11] = [
+            0x04, 0x01, 0x05, 0x07, 0x00, 0x04, 0x52, 0xc7, 0x11, 0x22, 0x33,
+        ];
+        /// `04 01 07 06 <PEER>`: the device acknowledges a connect or a
+        /// join of [`PEER`].
+        const PROCESSING: [u8; 10] = [0x04, 0x01, 0x07, 0x06, 0x04, 0x52, 0xc7, 0x11, 0x22, 0x33];
+
+        /// Run `command` against a device that answers the request with
+        /// `reply` and then sends `flood` notifications. The command has
+        /// to wait for its whole time limit.
+        fn run_against_device(
+            reply: &[u8],
+            flood: usize,
+            receive_timeout: Option<Duration>,
+            command: impl FnOnce(&mut MemoryStream) -> BoseResult<()>,
+        ) -> BoseResult<()> {
+            let (mut client, mut device) = MemoryStream::pair();
+            client.set_read_timeout(receive_timeout).unwrap();
+            device.set_read_timeout(Some(HANG_LIMIT)).unwrap();
+            thread::scope(|scope| {
+                scope.spawn(move || {
+                    device.read_exact(&mut [0u8; 4]).unwrap();
+                    let flood = iter::repeat_n(&NOTIFICATION[..], flood);
+                    for packet in iter::once(reply).chain(flood) {
+                        if device.write_all(packet).is_err() {
+                            return; // The command ended and the client closed.
+                        }
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                    // Keep the connection open until the client closes.
+                    while matches!(device.read(&mut [0u8; 64]), Ok(1..)) {}
+                });
+                let start = Instant::now();
+                let result = command(&mut client);
+                let waited = start.elapsed();
+                drop(client);
+                assert!(waited >= LIMIT, "gave up after {waited:?}: {result:?}");
+                result
+            })
+        }
+
+        /// The device sends `reply` and then nothing else.
+        fn then_silence(
+            reply: &[u8],
+            command: impl FnOnce(&mut MemoryStream) -> BoseResult<()>,
+        ) -> BoseResult<()> {
+            run_against_device(reply, 0, Some(LIMIT / 5), command)
+        }
+
+        /// The device sends `reply` and then [`FLOOD_PACKETS`]
+        /// notifications. The client has no receive timeout, so only the
+        /// time limit of the command can end it with a timeout.
+        fn then_flood(
+            reply: &[u8],
+            command: impl FnOnce(&mut MemoryStream) -> BoseResult<()>,
+        ) -> BoseResult<()> {
+            run_against_device(reply, FLOOD_PACKETS, None, command)
+        }
+
+        #[track_caller]
+        fn assert_timed_out(result: BoseResult<()>) {
+            assert!(
+                matches!(&result, Err(e) if is_receive_timeout(e)),
+                "expected a timeout, got {result:?}"
+            );
+        }
+
+        #[test]
+        fn a_media_key_without_a_result_times_out() {
+            let processing = [0x05, 0x03, 0x07, 0x00];
+            let next = |io: &mut _| send_media_key_within(io, MediaKey::Next, LIMIT);
+            assert_timed_out(then_silence(&processing, next));
+            assert_timed_out(then_flood(&processing, next));
+        }
+
+        #[test]
+        fn a_join_without_a_result_times_out() {
+            let join = |io: &mut _| join_party_within(io, PEER, SOURCE, LIMIT);
+            assert_timed_out(then_silence(&PROCESSING, join));
+            assert_timed_out(then_flood(&PROCESSING, join));
+        }
+
+        /// The NC 700 acknowledges a connect and never sends a RESULT.
+        #[test]
+        fn an_acknowledged_paired_command_without_a_result_succeeds() {
+            let connect = |io: &mut _| write_paired_within(io, &CONNECT, &PEER.b, LIMIT);
+            then_silence(&PROCESSING, connect).expect("silence");
+            then_flood(&PROCESSING, connect).expect("flood");
+        }
+
+        #[test]
+        fn a_paired_command_without_an_acknowledgement_times_out() {
+            let connect = |io: &mut _| write_paired_within(io, &CONNECT, &PEER.b, LIMIT);
+            assert_timed_out(then_silence(&NOTIFICATION, connect));
+            assert_timed_out(then_flood(&NOTIFICATION, connect));
         }
     }
 }
