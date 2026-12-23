@@ -27,6 +27,13 @@ the project uses [Semantic Versioning](https://semver.org/).
   for confirmation and before it connects to the speaker: it used to
   switch the speaker off and then say that its count started from zero,
   with nothing saved.
+* The desktop app no longer offers to reset the session count when
+  there is no folder to keep it in: in the Flatpak, when the folder is
+  not shared with it; elsewhere, with neither `XDG_STATE_HOME` nor
+  `HOME` set. The speaker's page says why instead. A reset asked from a
+  page that is out of date is refused before the window closes its
+  connection: it used to switch the speaker off and then say that its
+  count started from zero, with nothing saved.
 * `--reset-sessions` also refuses to run when it cannot save the session
   count in its folder, such as one on a read-only or full disk, and
   says which path failed and why. It finds out with a real write that
