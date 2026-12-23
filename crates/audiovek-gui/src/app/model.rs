@@ -164,8 +164,6 @@ pub struct AppModel {
     pub snapshot: Option<DeviceSnapshot>,
     /// The connection state machine.
     pub connection: ConnectionState,
-    /// In-flight async ops; the reducer uses this to gate optimistic UI.
-    pub in_flight: Vec<String>,
     /// A party-mode command is waiting for the speaker's answer: the
     /// party controls stay disabled until it arrives.
     pub party_busy: bool,
@@ -222,7 +220,6 @@ impl AppModel {
             persisted: PersistedState::load(),
             snapshot: None,
             connection: ConnectionState::NotStarted,
-            in_flight: Vec::new(),
             party_busy: false,
             party_error: None,
             connect_next: None,
@@ -382,10 +379,6 @@ impl AppModel {
     }
 }
 
-/// A useful "ignored" event we sometimes want to emit when a
-/// command resolves without changing state.
-pub struct Ignored;
-
 /// All updates that the top-level component can produce. Every
 /// UI event is dispatched as one of these. We group them by
 /// their source (user action vs. async result) for legibility.
@@ -509,72 +502,8 @@ pub enum AppMsg {
     NavigateTo(Page),
 }
 
-/// The unified view-state projected from the model. We don't keep
-/// this in `AppModel`; the `view` fn computes it. Keep it pure:
-/// every member must be derivable from the model.
-pub mod view {
-    use super::*;
-
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    pub enum BatteryBand {
-        Critical,
-        Low,
-        Ok,
-        Full,
-    }
-
-    pub fn battery_band(battery: u8) -> BatteryBand {
-        match battery {
-            0..=5 => BatteryBand::Critical,
-            6..=25 => BatteryBand::Low,
-            26..=80 => BatteryBand::Ok,
-            _ => BatteryBand::Full,
-        }
-    }
-
-    pub fn safe_band_for(battery: u8) -> BatteryBand {
-        battery_band(battery)
-    }
-
-    /// True when a command is in flight *for the given tag*.
-    pub fn is_in_flight(model: &AppModel, tag: &str) -> bool {
-        model.in_flight.iter().any(|t| t == tag)
-    }
-}
-
-/// The outcome of running one async command. Internal helper —
-/// the reducer matches on it to decide whether to short-circuit a
-/// re-render.
-pub async fn run<F, S, T>(label: &str, f: F) -> (S, Result<T, anyhow::Error>)
-where
-    F: std::future::Future<Output = anyhow::Result<T>>,
-    S: Default,
-{
-    let _ = label;
-    let result = f.await;
-    (S::default(), result)
-}
-
-/// `Option`-shaped helper that ignores the `_outcome` side-channel.
-pub fn outcome_changed(_o: ()) -> bool {
-    true
-}
-
 /// Number of milliseconds we space background ticks by.
 pub const TICK_INTERVAL_MS: u64 = 4_000;
-
-/// Discovery scan cooldown; we re-emit a fresh scan after this
-/// much user-idle.
-pub const DISCOVERY_REFRESH_MS: u64 = 60_000;
-
-/// A constant used to gate debouncing of the name-editor input.
-pub const NAME_DEBOUNCE_MS: u64 = 350;
-
-/// Convenience trait alias for the layers that want to be able to
-/// `clone()` and stay `Send` regardless of the underlying service.
-pub trait CloneableSend: Send + Sync {
-    fn clone_box(&self) -> Box<dyn CloneableSend>;
-}
 
 #[cfg(test)]
 mod tests {

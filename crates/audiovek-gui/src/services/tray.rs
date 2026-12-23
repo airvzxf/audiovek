@@ -210,7 +210,6 @@ impl TrayService {
         // trigger an empty Variant reply, matching what
         // `ksni 0.3` does on `unknown` — Plasma tolerates it.
         let snapshot_for_prop = snapshot_handle.clone();
-        let cmd_tx_for_method = cmd_tx.clone();
         let registration_id = conn
             .register_object(SNI_OBJECT_PATH, iface_info)
             .method_call(
@@ -221,7 +220,7 @@ impl TrayService {
                       method,
                       _params,
                       invocation: gtk::gio::DBusMethodInvocation| {
-                    let tx = cmd_tx_for_method.clone();
+                    let tx = cmd_tx.clone();
                     match method {
                         "Activate" => {
                             let _ = tx.send(TrayCommand::Activate);
@@ -280,10 +279,7 @@ impl TrayService {
             tracing::info!(target: "tray", "registered with StatusNotifierWatcher as {bus_name}");
         }
 
-        Ok((
-            TrayServiceHandle::new(snapshot_handle.clone(), cmd_tx.clone()),
-            cmd_rx,
-        ))
+        Ok((TrayServiceHandle::new(snapshot_handle), cmd_rx))
     }
 
     /// Update the snapshot the watcher's read-property handler
@@ -323,31 +319,19 @@ impl TrayService {
 }
 
 /// SNI tray icon returned by `start()`. Hand-out type for the
-/// binary; the GUI pumps commands through `command_sender()`.
+/// binary; its commands arrive on the receiver that `start()`
+/// returns with it.
 pub struct TrayServiceHandle {
     snapshot: Arc<Mutex<TraySnapshot>>,
-    tx: mpsc::UnboundedSender<TrayCommand>,
 }
 
 impl TrayServiceHandle {
-    fn new(snapshot: Arc<Mutex<TraySnapshot>>, tx: mpsc::UnboundedSender<TrayCommand>) -> Self {
-        Self { snapshot, tx }
+    fn new(snapshot: Arc<Mutex<TraySnapshot>>) -> Self {
+        Self { snapshot }
     }
 
     pub fn update(&self, snap: TraySnapshot) {
         *self.snapshot.lock() = snap;
-    }
-
-    pub fn command_sender(&self) -> mpsc::UnboundedSender<TrayCommand> {
-        self.tx.clone()
-    }
-
-    pub fn fire(&self, cmd: TrayCommand) {
-        let _ = self.tx.send(cmd);
-    }
-
-    pub fn snapshot(&self) -> TraySnapshot {
-        self.snapshot.lock().clone()
     }
 }
 

@@ -319,12 +319,6 @@ pub fn snapshot_report(state: &MockState) -> DeviceStatusReport {
     }
 }
 
-/// Re-export some device-id -> capability predicates from the real
-/// library so we can keep the GUI logic identical between transports.
-pub mod capabilities {
-    pub use audiovek::{has_noise_cancelling, has_pairing_toggle, has_self_voice};
-}
-
 /// Helper: validate a name change against the same `MAX_NAME_LEN`
 /// limit the real protocol enforces.
 pub fn validate_name(name: &str) -> Result<(), String> {
@@ -380,12 +374,6 @@ pub fn paired_devices_snapshot(state: &MockState) -> PairedDevices {
 pub fn prompt_languages() -> &'static [PromptLanguage] {
     use PromptLanguage::*;
     &[En, Fr, It, De, Es, Pt, Zh, Ko, Ru, Pl, Nl, Ja, Sv]
-}
-
-/// All auto-off choices we expose in the dropdown.
-pub fn auto_off_choices() -> &'static [audiovek::AutoOff] {
-    use audiovek::AutoOff::*;
-    &[Never, Min5, Min20, Min40, Min60, Min180]
 }
 
 /// Friendly name for a prompt language (for the combobox rows).

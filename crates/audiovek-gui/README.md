@@ -22,8 +22,7 @@ crates/audiovek-gui
 │   │   ├── state.rs         PersistedState + 4 Profiles (Focus/Travel/Home/Quiet)
 │   │   ├── tray.rs          Hand-rolled StatusNotifierItem via gio::DBus
 │   │   ├── bluetooth.rs     Hand-rolled BlueZ discovery via gio::DBus
-│   │   ├── notifications.rs notify-rust → org.freedesktop.Notifications
-│   │   └── media_player.rs  MPRIS state holder
+│   │   └── notifications.rs notify-rust → org.freedesktop.Notifications
 │   ├── i18n            the translation layer (Fluent, `t!`)
 │   └── transport.rs    in-process BoseIo simulator with battery-drain tick
 ├── locales           one Fluent file per language (en.ftl, es.ftl)

@@ -12,7 +12,6 @@
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
@@ -163,9 +162,6 @@ pub struct DeviceSnapshot {
     /// Color II.
     pub sessions: Option<SessionCount>,
 }
-
-/// Concrete boxed service.
-pub type DynDeviceService = Arc<dyn DeviceService>;
 
 /// Where the music the device plays comes from, for the playback
 /// controls.

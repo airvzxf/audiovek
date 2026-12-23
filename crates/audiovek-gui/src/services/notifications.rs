@@ -134,12 +134,6 @@ impl Notifications {
         Ok(())
     }
 
-    /// Auto-dismiss `Duration` per level. All three are
-    /// strictly positive and ranked `Critical > Warning > Info`.
-    pub fn auto_dismiss_for(level: NotificationLevel) -> Duration {
-        Duration::from_secs(Self::auto_dismiss_secs(level))
-    }
-
     fn auto_dismiss_secs(level: NotificationLevel) -> u64 {
         match level {
             NotificationLevel::Info => 4,
@@ -160,18 +154,15 @@ mod tests {
     /// that KDE Plasma 6 ships with out of the box.
     #[test]
     fn all_levels_auto_dismiss_within_a_reasonable_window() {
-        let i = Notifications::auto_dismiss_for(NotificationLevel::Info);
-        let w = Notifications::auto_dismiss_for(NotificationLevel::Warning);
-        let c = Notifications::auto_dismiss_for(NotificationLevel::Critical);
+        let i = Notifications::auto_dismiss_secs(NotificationLevel::Info);
+        let w = Notifications::auto_dismiss_secs(NotificationLevel::Warning);
+        let c = Notifications::auto_dismiss_secs(NotificationLevel::Critical);
         // Every level gets an explicit positive timeout. Zero
         // would be server-default and on Plasma 6 + Critical
         // urgency that maps to "stay forever".
-        assert!(i.as_secs() > 0, "Info must auto-dismiss");
-        assert!(w.as_secs() > 0, "Warning must auto-dismiss");
-        assert!(
-            c.as_secs() > 0,
-            "Critical must auto-dismiss (got 0 ⇒ never)"
-        );
+        assert!(i > 0, "Info must auto-dismiss");
+        assert!(w > 0, "Warning must auto-dismiss");
+        assert!(c > 0, "Critical must auto-dismiss (got 0 ⇒ never)");
         // Ranking: Critical has the longest lifetime so the
         // user has a chance to read it.
         assert!(c >= w && w >= i);
