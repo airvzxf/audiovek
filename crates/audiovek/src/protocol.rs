@@ -1407,11 +1407,7 @@ pub struct PairedDevice {
 /// for the other SoundLink Color II the reply carries `40 0d` after the
 /// status byte; for a phone it carries two bytes and no Bose bit.
 pub fn get_paired_device<I: BoseIo>(io: &mut I, address: BdAddr) -> BoseResult<PairedDevice> {
-    let mut send = [0u8; BYTES_POSITION_10];
-    send[..4].copy_from_slice(&GET_DEVICE_INFO_SEND_PREFIX);
-    send[BYTES_POSITION_4..BYTES_POSITION_4 + BT_ADDR_LEN].copy_from_slice(&address.b);
-
-    io.bose_send(&send)?;
+    io.bose_send(&device_info_request(&address.b))?;
 
     // Reply `04 05 03 ll <addr> ss <extra> <name>`. Bit 0x04 of the
     // status marks a Bose device; its <extra> is 3 bytes, the product
@@ -1660,11 +1656,29 @@ fn read_audio_mode_switch<I: BoseIo>(io: &mut I) -> BoseResult<u8> {
 }
 
 /// `int connect_device(int sock, bdaddr_t address)` in `based.c`.
+///
+/// Returns once `address` is connected: on the device's RESULT or, for
+/// headphones that send none, on their answer to `04 05`, asked about
+/// once per second from 1 s after they acknowledge the connect. With
+/// neither it succeeds after 15 s if the device acknowledged the
+/// connect, so check the state with [`get_device_info`].
+///
+/// Connected means the link, not the audio: on a QC Ultra (firmware
+/// 1.6.7) the phone's audio usually follows 2 to 3 s later. A
+/// [`disconnect_device`] sent before that can fail with ERROR `09`,
+/// with or without the phone disconnected, so check the state; once the
+/// headphones did not answer for 17 s.
 pub fn connect_device<I: BoseIo>(io: &mut I, address: BdAddr) -> BoseResult<()> {
     let mut send = [0u8; BYTES_POSITION_11];
     send[..5].copy_from_slice(&CONNECT_DEVICE_SEND_PREFIX);
     send[BYTES_POSITION_5..BYTES_POSITION_5 + BT_ADDR_LEN].copy_from_slice(&address.b);
-    write_paired(io, &send, &address.b)
+    write_paired_within(
+        io,
+        &send,
+        &address.b,
+        PAIRED_RESULT_TIMEOUT,
+        Some(CONNECT_QUESTIONS),
+    )
 }
 
 /// `int disconnect_device(int sock, bdaddr_t address)` in `based.c`.
@@ -2070,6 +2084,28 @@ const PAIRED_RESULT_TIMEOUT: Duration = Duration::from_secs(15);
 /// 1 s (captured 2026-12-04).
 const PAIRED_FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(3);
 
+/// When a connect asks the device whether the address is connected yet;
+/// see [`write_paired`].
+#[derive(Clone, Copy)]
+struct QuestionTimes {
+    /// From the PROCESSING to the first question, at least.
+    first: Duration,
+    /// From one question to the next, at least.
+    interval: Duration,
+    /// How long an answer may take: nothing is asked this close to the
+    /// time limit, and an answer still missing when the wait ends is read
+    /// past for this long.
+    answer: Duration,
+}
+
+/// The questions of [`connect_device`]. The answers took 0.1 to 0.4 s
+/// (measured 2026-12-22).
+const CONNECT_QUESTIONS: QuestionTimes = QuestionTimes {
+    first: Duration::from_secs(1),
+    interval: Duration::from_secs(1),
+    answer: Duration::from_secs(1),
+};
+
 /// Send a paired-device packet (`connect_device`, `disconnect_device`,
 /// `remove_device`) and wait for its final RESULT.
 ///
@@ -2078,6 +2114,7 @@ const PAIRED_FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(3);
 /// | Command    | Device                | Reply                                                                  |
 /// | ---------- | --------------------- | ---------------------------------------------------------------------- |
 /// | connect    | SLC II 4.0.1, QC35 II | `04 01 07 06 <addr>`, then after up to ~8 s one or more `04 01 06 07 <addr> cc` (`cc` = `01`, `05`, `07`) |
+/// | connect    | QC Ultra 1.6.7        | `04 01 07 06 <addr>` and no RESULT (32 s)                              |
 /// | connect    | already connected     | `04 01 07 06 <addr>`, `04 01 06 07 <addr> 07` at once                  |
 /// | connect    | not a paired source   | `04 01 04 07 0b <addr>` (ERROR `0b`)                                   |
 /// | connect    | QC Ultra, own address | `04 01 07 06 <addr>`, later `04 01 04 07 0d <addr>` (ERROR `0d`)       |
@@ -2088,6 +2125,20 @@ const PAIRED_FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(3);
 ///
 /// Notifications of other functions (`05 01` active source, …) arrive
 /// in between and are skipped.
+///
+/// The connect of a phone, measured on 2026-12-22 in seconds after the
+/// request:
+///
+/// | Device         | PROCESSING | First RESULT (code `01`)         | `04 05` first reads connected |
+/// | -------------- | ---------- | -------------------------------- | ----------------------------- |
+/// | QC Ultra 1.6.7 | 0.1-0.2    | never (32 s)                     | 2.22, 0.73, 1.79, 1.08, 1.75  |
+/// | QC35 II 4.8.1  | 0.05-0.07  | 3.46, 2.30 (2.54 without asking) | 3.80, 2.63                    |
+/// | SLC II 4.0.1   | 0.15       | 0.86                             | 1.10                          |
+///
+/// `04 05 01 06 <addr>` (see [`get_device_info`]), asked every 0.5 s
+/// meanwhile, disturbed none of these connects. With the phone's
+/// Bluetooth off the QC Ultra sent neither RESULT nor ERROR in 25 s, and
+/// `04 05` kept reading disconnected.
 ///
 /// Rules:
 ///
@@ -2104,24 +2155,48 @@ const PAIRED_FIRST_BYTE_TIMEOUT: Duration = Duration::from_secs(3);
 ///    NC 700 acknowledges a connect (`04 01 07 06 <address>`) and a
 ///    disconnect and never sends a RESULT; the caller has to check the
 ///    state it asked for.
+///
+/// [`connect_device`], and it alone, also asks whether `address` is
+/// connected (`04 05 01 06 <address>`), at the times of
+/// [`CONNECT_QUESTIONS`]:
+///
+/// 6. The first question goes out 1 s after the PROCESSING of rule 5, so
+///    a device that sends its RESULT at once gets none; the others about
+///    1 s apart, none in the last second before
+///    [`PAIRED_RESULT_TIMEOUT`]. Never two at a time: the replies carry
+///    no request id, so nothing more is asked while one has no answer.
+/// 7. The answer is a `04 05` STATUS for `address` with its state byte.
+///    Connected: success. Disconnected: ask again later. "This device"
+///    (our own address): ask no more and wait as in rules 2 to 5, because
+///    the QC Ultra still sends an ERROR for that connect.
+/// 8. An ERROR of `04 05` is an answer too, not an error of the connect:
+///    ask no more and wait as in rules 2 to 5.
+/// 9. When the wait ends by rule 2, 3 or 5 with a question that has no
+///    answer yet, that answer is read past, for about 1 s at most, so
+///    that the next [`get_device_info`] does not take it for its own. The
+///    outcome stays the same whether it comes or not.
+///
+/// After a success by rule 7 the RESULTs still to come stay unread, as
+/// the second and third ones after rule 2 do: the next request drops
+/// them or reads past them as notifications.
 pub(crate) fn write_paired<I: BoseIo>(
     io: &mut I,
     send: &[u8],
     address: &[u8; 6],
 ) -> BoseResult<()> {
-    write_paired_within(io, send, address, PAIRED_RESULT_TIMEOUT)
+    write_paired_within(io, send, address, PAIRED_RESULT_TIMEOUT, None)
 }
 
 /// [`write_paired`], waiting up to `limit` for the RESULT once the reply
-/// has started.
+/// has started, and asking at the times of `questions`, if any.
 fn write_paired_within<I: BoseIo>(
     io: &mut I,
     send: &[u8],
     address: &[u8; 6],
     limit: Duration,
+    questions: Option<QuestionTimes>,
 ) -> BoseResult<()> {
     io.bose_send(send)?;
-    let (block, function) = (send[0], send[1]);
 
     let first_byte_deadline = Instant::now() + PAIRED_FIRST_BYTE_TIMEOUT;
     let first = loop {
@@ -2132,20 +2207,186 @@ fn write_paired_within<I: BoseIo>(
         }
     };
     let deadline = Instant::now() + limit;
-    let (mut header, mut payload) = read_packet_from(io, first)?;
+    let packet = read_packet_from(io, first)?;
+    let mut questions = Questions {
+        address,
+        times: questions,
+        state: QuestionState::Off,
+        unsent: None,
+    };
+    let outcome = wait_for_paired_result(io, send, packet, deadline, &mut questions);
+    if matches!(outcome, Ok(()) | Err(BoseError::DeviceError { .. })) {
+        questions.read_past_answer(io);
+    }
+    outcome
+}
+
+/// Read packets, starting with `packet`, until one ends the wait of
+/// [`write_paired`] for the request `send`, or until `deadline`.
+fn wait_for_paired_result<I: BoseIo>(
+    io: &mut I,
+    send: &[u8],
+    mut packet: Packet,
+    deadline: Instant,
+    questions: &mut Questions<'_>,
+) -> BoseResult<()> {
+    let address = questions.address;
     let mut acknowledged = false;
     loop {
-        match check_reply(block, function, header, payload)? {
+        let (header, payload) = packet;
+        if questions.read_connected(header, &payload) {
+            return Ok(());
+        }
+        match check_reply(send[0], send[1], header, payload)? {
             Some((OP_RESULT, result)) if result.starts_with(address) => return Ok(()),
-            Some((OP_PROCESSING, result)) if result.starts_with(address) => acknowledged = true,
+            Some((OP_PROCESSING, result)) if result.starts_with(address) && !acknowledged => {
+                acknowledged = true;
+                questions.start();
+            }
             _ => {}
         }
-        match read_packet_or_expire(io, deadline) {
-            Ok(packet) => (header, payload) = packet,
+        packet = match questions.next_packet(io, deadline) {
+            Ok(packet) => packet,
             Err(e) if acknowledged && is_receive_timeout(&e) => return Ok(()),
             Err(e) => return Err(e),
+        };
+    }
+}
+
+/// The questions of [`connect_device`] while it waits for its RESULT:
+/// whether the device reads `address` as connected yet (rules 6 to 9 of
+/// [`write_paired`]).
+struct Questions<'a> {
+    address: &'a [u8; BT_ADDR_LEN],
+    /// `None` for the commands that ask nothing.
+    times: Option<QuestionTimes>,
+    state: QuestionState,
+    /// Why a question could not be sent: the link is lost.
+    unsent: Option<BoseError>,
+}
+
+#[derive(Clone, Copy)]
+enum QuestionState {
+    /// The device has not acknowledged the connect yet, or the questions
+    /// are over.
+    Off,
+    /// The next question goes out at this time or later.
+    Next(Instant),
+    /// A question asked at this time has no answer yet.
+    Open(Instant),
+}
+
+/// What the device's answer to a question means for the connect.
+enum Answer {
+    Connected,
+    NotYet,
+    StopAsking,
+}
+
+impl Questions<'_> {
+    /// The device has just acknowledged the connect.
+    fn start(&mut self) {
+        if let Some(times) = self.times {
+            self.state = QuestionState::Next(Instant::now() + times.first);
         }
     }
+
+    /// Whether this packet answers the open question with "connected".
+    /// Without an open question it is a notification, whatever it says.
+    fn read_connected(&mut self, header: [u8; 4], payload: &[u8]) -> bool {
+        let (Some(times), QuestionState::Open(asked)) = (self.times, self.state) else {
+            return false;
+        };
+        let Some(answer) = self.answer(header, payload) else {
+            return false;
+        };
+        self.state = match answer {
+            Answer::NotYet => QuestionState::Next(asked + times.interval),
+            Answer::Connected | Answer::StopAsking => QuestionState::Off,
+        };
+        matches!(answer, Answer::Connected)
+    }
+
+    /// The answer in this packet; `None` for a packet that is not one, such
+    /// as a STATUS about another address or without its state byte.
+    fn answer(&self, header: [u8; 4], payload: &[u8]) -> Option<Answer> {
+        if header[..2] != GET_DEVICE_INFO_SEND_PREFIX[..2] {
+            return None;
+        }
+        match header[BYTES_POSITION_2] {
+            OP_ERROR => Some(Answer::StopAsking),
+            OP_STATUS => {
+                let status = *payload.strip_prefix(self.address)?.first()?;
+                Some(match DeviceStatus::from_u8(status & CONNECTION_BITS) {
+                    Some(DeviceStatus::Connected) => Answer::Connected,
+                    Some(DeviceStatus::This) => Answer::StopAsking,
+                    Some(DeviceStatus::Disconnected) | None => Answer::NotYet,
+                })
+            }
+            _ => None,
+        }
+    }
+
+    /// The next packet, as [`read_packet_or_expire`] reads it, asking the
+    /// next question once it is due. The receive timeout wakes it up when
+    /// the device is silent.
+    fn next_packet<I: BoseIo>(&mut self, io: &mut I, deadline: Instant) -> BoseResult<Packet> {
+        loop {
+            if Instant::now() >= deadline {
+                return Err(no_final_result());
+            }
+            self.ask_if_due(io, deadline);
+            if let Some(packet) = read_packet_or_timeout(io)? {
+                return Ok(packet);
+            }
+            if let Some(e) = self.unsent.take() {
+                return Err(e);
+            }
+        }
+    }
+
+    fn ask_if_due<I: BoseIo>(&mut self, io: &mut I, deadline: Instant) {
+        let (Some(times), QuestionState::Next(due)) = (self.times, self.state) else {
+            return;
+        };
+        let now = Instant::now();
+        if now < due || now + times.answer > deadline {
+            return;
+        }
+        // Not `bose_send`, which would drop a RESULT that is already waiting.
+        match io.bose_write_all(&device_info_request(self.address)) {
+            Ok(()) => self.state = QuestionState::Open(now),
+            Err(e) => {
+                self.state = QuestionState::Off;
+                // The link is lost, but a RESULT may have come before that:
+                // `next_packet` reports this once nothing is left to read.
+                if !is_receive_timeout(&e) {
+                    self.unsent = Some(e);
+                }
+            }
+        }
+    }
+
+    /// Read past the answer to the open question, if there is one.
+    fn read_past_answer<I: BoseIo>(&self, io: &mut I) {
+        let (Some(times), QuestionState::Open(_)) = (self.times, self.state) else {
+            return;
+        };
+        let deadline = Instant::now() + times.answer;
+        while let Ok((header, payload)) = read_packet_or_expire(io, deadline) {
+            if self.answer(header, &payload).is_some() {
+                return;
+            }
+        }
+    }
+}
+
+/// `04 05 01 06 <address>`, the request of [`get_paired_device`].
+fn device_info_request(address: &[u8; BT_ADDR_LEN]) -> [u8; BYTES_POSITION_10] {
+    let mut send = [0u8; BYTES_POSITION_10];
+    send[..BYTES_POSITION_4].copy_from_slice(&GET_DEVICE_INFO_SEND_PREFIX);
+    send[BYTES_POSITION_4..].copy_from_slice(address);
+    send
 }
 
 /// Most packets [`read_response`] reads past (notifications of other
@@ -2188,9 +2429,12 @@ fn read_first_byte<I: BoseIo>(io: &mut I) -> BoseResult<FirstByte> {
     }
 }
 
-/// Read one packet: the 4-byte header (`block, function, operator,
-/// length`) followed by `length` payload bytes.
-fn read_packet<I: BoseIo>(io: &mut I) -> BoseResult<([u8; 4], Vec<u8>)> {
+/// The 4-byte header (`block, function, operator, length`) and the
+/// `length` payload bytes of a packet.
+type Packet = ([u8; 4], Vec<u8>);
+
+/// Read one packet.
+fn read_packet<I: BoseIo>(io: &mut I) -> BoseResult<Packet> {
     let mut first = [0u8; 1];
     io.bose_read_exact(&mut first)?;
     read_packet_from(io, first[0])
@@ -2198,7 +2442,7 @@ fn read_packet<I: BoseIo>(io: &mut I) -> BoseResult<([u8; 4], Vec<u8>)> {
 
 /// Same as [`read_packet`], when the first header byte (`first`) was
 /// already read.
-fn read_packet_from<I: BoseIo>(io: &mut I, first: u8) -> BoseResult<([u8; 4], Vec<u8>)> {
+fn read_packet_from<I: BoseIo>(io: &mut I, first: u8) -> BoseResult<Packet> {
     let mut header = [first, 0, 0, 0];
     io.bose_read_exact(&mut header[1..])?;
     let mut payload = vec![0u8; usize::from(header[BYTES_POSITION_3])];
@@ -2206,22 +2450,30 @@ fn read_packet_from<I: BoseIo>(io: &mut I, first: u8) -> BoseResult<([u8; 4], Ve
     Ok((header, payload))
 }
 
+/// Same as [`read_packet`], but `None` when the receive timeout expires
+/// before the packet starts.
+fn read_packet_or_timeout<I: BoseIo>(io: &mut I) -> BoseResult<Option<Packet>> {
+    match read_first_byte(io)? {
+        FirstByte::Byte(first) => read_packet_from(io, first).map(Some),
+        FirstByte::Timeout => Ok(None),
+        FirstByte::Closed => Err(BoseError::ShortRead {
+            expected: CN_BASE_PACK_LEN,
+            actual: 0,
+        }),
+    }
+}
+
 /// Same as [`read_packet`], but waits through receive timeouts until
 /// `deadline` for the packet to start. Only a receive timeout looks at
 /// `deadline`: a caller that reads packet after packet needs a limit of
 /// its own, or [`read_packet_or_expire`].
-fn read_packet_before<I: BoseIo>(io: &mut I, deadline: Instant) -> BoseResult<([u8; 4], Vec<u8>)> {
+fn read_packet_before<I: BoseIo>(io: &mut I, deadline: Instant) -> BoseResult<Packet> {
     loop {
-        match read_first_byte(io)? {
-            FirstByte::Byte(first) => return read_packet_from(io, first),
-            FirstByte::Closed => {
-                return Err(BoseError::ShortRead {
-                    expected: CN_BASE_PACK_LEN,
-                    actual: 0,
-                })
-            }
-            FirstByte::Timeout if Instant::now() >= deadline => return Err(no_final_result()),
-            FirstByte::Timeout => {}
+        if let Some(packet) = read_packet_or_timeout(io)? {
+            return Ok(packet);
+        }
+        if Instant::now() >= deadline {
+            return Err(no_final_result());
         }
     }
 }
@@ -2230,10 +2482,7 @@ fn read_packet_before<I: BoseIo>(io: &mut I, deadline: Instant) -> BoseResult<([
 /// reads nothing and fails as if the device were silent. A caller that
 /// reads until it finds its RESULT then ends at `deadline` even if the
 /// device never stops sending other packets.
-fn read_packet_or_expire<I: BoseIo>(
-    io: &mut I,
-    deadline: Instant,
-) -> BoseResult<([u8; 4], Vec<u8>)> {
+fn read_packet_or_expire<I: BoseIo>(io: &mut I, deadline: Instant) -> BoseResult<Packet> {
     if Instant::now() >= deadline {
         return Err(no_final_result());
     }
@@ -2952,16 +3201,478 @@ mod tests {
         /// The NC 700 acknowledges a connect and never sends a RESULT.
         #[test]
         fn an_acknowledged_paired_command_without_a_result_succeeds() {
-            let connect = |io: &mut _| write_paired_within(io, &CONNECT, &PEER.b, LIMIT);
+            let connect = |io: &mut _| write_paired_within(io, &CONNECT, &PEER.b, LIMIT, None);
             then_silence(&PROCESSING, connect).expect("silence");
             then_flood(&PROCESSING, connect).expect("flood");
         }
 
         #[test]
         fn a_paired_command_without_an_acknowledgement_times_out() {
-            let connect = |io: &mut _| write_paired_within(io, &CONNECT, &PEER.b, LIMIT);
+            let connect = |io: &mut _| write_paired_within(io, &CONNECT, &PEER.b, LIMIT, None);
             assert_timed_out(then_silence(&NOTIFICATION, connect));
             assert_timed_out(then_flood(&NOTIFICATION, connect));
+        }
+
+        /// A connect also asks the device whether the address is connected
+        /// yet: rules 6 to 9 of [`write_paired`].
+        mod connect_questions {
+            use super::*;
+            use std::net::Shutdown;
+
+            /// Short times instead of [`CONNECT_QUESTIONS`].
+            const TIMES: QuestionTimes = QuestionTimes {
+                first: Duration::from_millis(20),
+                interval: Duration::from_millis(20),
+                answer: Duration::from_millis(60),
+            };
+
+            /// A time limit that no connect here may reach: the device
+            /// closes after [`HANG_LIMIT`], and the connect then fails.
+            const FAR: Duration = Duration::from_secs(60);
+
+            /// Receive timeout of the client; much shorter than the times
+            /// above, as none of them may depend on it.
+            const RECEIVE_TIMEOUT: Option<Duration> = Some(Duration::from_millis(5));
+
+            /// `04 05 01 06 <PEER>`: the question, and the request of
+            /// [`get_device_info`].
+            const QUESTION: [u8; 10] = [0x04, 0x05, 0x01, 0x06, 0x04, 0x52, 0xc7, 0x11, 0x22, 0x33];
+            const BATTERY_REQUEST: [u8; 4] = [0x02, 0x02, 0x01, 0x00];
+            const RESULT: [u8; 11] = [
+                0x04, 0x01, 0x06, 0x07, 0x04, 0x52, 0xc7, 0x11, 0x22, 0x33, 0x01,
+            ];
+            /// `04 01 04 07 0d <PEER>`.
+            const ERROR_0D: [u8; 11] = [
+                0x04, 0x01, 0x04, 0x07, 0x0d, 0x04, 0x52, 0xc7, 0x11, 0x22, 0x33,
+            ];
+
+            /// The `04 05` STATUS of a phone called "P" with this state byte.
+            fn status(address: BdAddr, state: u8) -> Vec<u8> {
+                let mut packet = vec![0x04, 0x05, 0x03, 0x0a];
+                packet.extend(address.b);
+                packet.extend([state, 0x02, 0x03, b'P']);
+                packet
+            }
+
+            #[track_caller]
+            fn expect(device: &mut MemoryStream, request: &[u8]) {
+                let mut got = vec![0u8; request.len()];
+                device.read_exact(&mut got).expect("no request came");
+                assert_eq!(got, request);
+            }
+
+            /// What the client sends within `time`, if anything.
+            fn sent_within(device: &mut MemoryStream, time: Duration) -> Vec<u8> {
+                let mut got = [0u8; 64];
+                device.set_read_timeout(Some(time)).unwrap();
+                let read = device.read(&mut got).unwrap_or(0);
+                device.set_read_timeout(Some(HANG_LIMIT)).unwrap();
+                got[..read].to_vec()
+            }
+
+            #[track_caller]
+            fn assert_nothing_asked(device: &mut MemoryStream, time: Duration) {
+                assert_eq!(sent_within(device, time), [], "sent too soon");
+            }
+
+            /// Run `client` against a `device` that has read `request`. The
+            /// device fails the test if the client then sends one byte that
+            /// `device` did not read.
+            fn run<R>(
+                request: &[u8],
+                receive_timeout: Option<Duration>,
+                device: impl FnOnce(&mut MemoryStream) + Send,
+                client: impl FnOnce(&mut MemoryStream) -> R,
+            ) -> R {
+                let (mut client_end, mut device_end) = MemoryStream::pair();
+                client_end.set_read_timeout(receive_timeout).unwrap();
+                device_end.set_read_timeout(Some(HANG_LIMIT)).unwrap();
+                thread::scope(|scope| {
+                    scope.spawn(move || {
+                        expect(&mut device_end, request);
+                        device(&mut device_end);
+                        let mut rest = Vec::new();
+                        device_end.read_to_end(&mut rest).unwrap();
+                        assert_eq!(rest, [], "sent without need");
+                    });
+                    let result = client(&mut client_end);
+                    drop(client_end);
+                    result
+                })
+            }
+
+            /// Connect to [`PEER`] and then ask for the battery level, which
+            /// has to get its own reply. Returns how the connect ended and
+            /// how long it took.
+            fn connect_then_battery(
+                receive_timeout: Option<Duration>,
+                times: QuestionTimes,
+                limit: Duration,
+                device: impl FnOnce(&mut MemoryStream) + Send,
+            ) -> (BoseResult<()>, Duration) {
+                run(
+                    &CONNECT,
+                    receive_timeout,
+                    |d| {
+                        device(d);
+                        expect(d, &BATTERY_REQUEST);
+                        d.write_all(&NOTIFICATION).unwrap();
+                    },
+                    |io| {
+                        let start = Instant::now();
+                        let result = write_paired_within(io, &CONNECT, &PEER.b, limit, Some(times));
+                        let took = start.elapsed();
+                        // The next request may wait for a slow test thread.
+                        io.set_read_timeout(Some(HANG_LIMIT)).unwrap();
+                        assert_eq!(get_battery_level(io).expect("battery"), 0x50);
+                        (result, took)
+                    },
+                )
+            }
+
+            #[track_caller]
+            fn assert_error_0d(result: BoseResult<()>) {
+                assert!(
+                    matches!(
+                        result,
+                        Err(BoseError::DeviceError {
+                            block: 0x04,
+                            function: 0x01,
+                            code: 0x0d
+                        })
+                    ),
+                    "got {result:?}"
+                );
+            }
+
+            #[test]
+            fn it_asks_until_the_answer_is_connected() {
+                let (result, _) = connect_then_battery(RECEIVE_TIMEOUT, TIMES, FAR, |d| {
+                    let start = Instant::now();
+                    d.write_all(&PROCESSING).unwrap();
+                    // The low 2 bits hold the state. `02` was never seen.
+                    let states = [0x00, 0x54, 0x02, 0xc5];
+                    for (asked, state) in (0..).zip(states) {
+                        expect(d, &QUESTION);
+                        let due = TIMES.first + TIMES.interval * asked;
+                        assert!(start.elapsed() >= due, "question {asked} came too soon");
+                        d.write_all(&status(PEER, state)).unwrap();
+                    }
+                });
+                result.expect("connect");
+            }
+
+            /// Without a receive timeout only the notifications can wake the
+            /// client up.
+            #[test]
+            fn it_asks_between_notifications_too() {
+                let (result, _) = connect_then_battery(None, TIMES, FAR, |d| {
+                    d.write_all(&PROCESSING).unwrap();
+                    let asked = (0..FLOOD_PACKETS).find_map(|_| {
+                        d.write_all(&NOTIFICATION).unwrap();
+                        let sent = sent_within(d, Duration::from_millis(1));
+                        (!sent.is_empty()).then_some(sent)
+                    });
+                    assert_eq!(asked.as_deref(), Some(&QUESTION[..]));
+                    d.write_all(&status(PEER, 0x01)).unwrap();
+                });
+                result.expect("connect");
+            }
+
+            #[test]
+            fn it_asks_nothing_until_this_address_is_acknowledged() {
+                let limit = Duration::from_millis(200);
+                let (result, took) = connect_then_battery(RECEIVE_TIMEOUT, TIMES, limit, |d| {
+                    d.write_all(&NOTIFICATION).unwrap();
+                    d.write_all(&[0x04, 0x01, 0x07, 0x00]).unwrap();
+                    let mut other = PROCESSING;
+                    other[4..].copy_from_slice(&SOURCE.b);
+                    d.write_all(&other).unwrap();
+                });
+                assert_timed_out(result);
+                assert!(took >= limit, "gave up after {took:?}");
+            }
+
+            #[test]
+            fn it_asks_nothing_when_no_answer_can_come_before_the_limit() {
+                let limit = Duration::from_millis(100);
+                let times = QuestionTimes {
+                    answer: limit,
+                    ..TIMES
+                };
+                let (result, took) = connect_then_battery(RECEIVE_TIMEOUT, times, limit, |d| {
+                    d.write_all(&PROCESSING).unwrap();
+                });
+                result.expect("connect");
+                assert!(took >= limit, "gave up after {took:?}");
+            }
+
+            #[test]
+            fn a_question_without_an_answer_is_the_last_one() {
+                let limit = Duration::from_millis(300);
+                let (result, took) = connect_then_battery(RECEIVE_TIMEOUT, TIMES, limit, |d| {
+                    d.write_all(&PROCESSING).unwrap();
+                    expect(d, &QUESTION);
+                });
+                result.expect("connect");
+                // At the limit it still waits for the answer.
+                let all = limit + TIMES.answer;
+                assert!(took >= all, "gave up after {took:?}");
+            }
+
+            #[test]
+            fn other_and_short_packets_are_not_the_answer() {
+                let (result, _) = connect_then_battery(RECEIVE_TIMEOUT, TIMES, FAR, |d| {
+                    d.write_all(&PROCESSING).unwrap();
+                    expect(d, &QUESTION);
+                    d.write_all(&status(SOURCE, 0x01)).unwrap();
+                    // The address without its state byte, and nothing at all.
+                    let mut short = status(PEER, 0x01);
+                    short.truncate(10);
+                    short[3] = 0x06;
+                    d.write_all(&short).unwrap();
+                    d.write_all(&[0x04, 0x05, 0x03, 0x00]).unwrap();
+                    assert_nothing_asked(d, TIMES.interval * 3);
+                    d.write_all(&status(PEER, 0x01)).unwrap();
+                });
+                result.expect("connect");
+            }
+
+            #[test]
+            fn a_status_nobody_asked_for_does_not_end_the_connect() {
+                let times = QuestionTimes {
+                    first: Duration::from_millis(200),
+                    ..TIMES
+                };
+                let (result, took) = connect_then_battery(RECEIVE_TIMEOUT, times, FAR, |d| {
+                    let unasked = status(PEER, 0x01);
+                    d.write_all(&[&PROCESSING[..], &unasked].concat()).unwrap();
+                    expect(d, &QUESTION);
+                    d.write_all(&status(PEER, 0x01)).unwrap();
+                });
+                result.expect("connect");
+                assert!(took >= times.first, "ended after {took:?}");
+            }
+
+            /// The QC Ultra answers a connect to its own address with a late
+            /// ERROR.
+            #[test]
+            fn this_device_stops_the_questions_and_not_the_wait() {
+                let (result, _) = connect_then_battery(RECEIVE_TIMEOUT, TIMES, FAR, |d| {
+                    d.write_all(&PROCESSING).unwrap();
+                    expect(d, &QUESTION);
+                    d.write_all(&status(PEER, 0x03)).unwrap();
+                    // A second acknowledgement does not start them again.
+                    d.write_all(&PROCESSING).unwrap();
+                    assert_nothing_asked(d, TIMES.interval * 3);
+                    d.write_all(&ERROR_0D).unwrap();
+                });
+                assert_error_0d(result);
+            }
+
+            #[test]
+            fn an_error_of_the_question_stops_the_questions_and_not_the_wait() {
+                let times = QuestionTimes {
+                    answer: Duration::from_secs(1),
+                    ..TIMES
+                };
+                let (result, took) = connect_then_battery(RECEIVE_TIMEOUT, times, FAR, |d| {
+                    d.write_all(&PROCESSING).unwrap();
+                    expect(d, &QUESTION);
+                    d.write_all(&[0x04, 0x05, 0x04, 0x01, 0x05]).unwrap();
+                    assert_nothing_asked(d, times.interval * 3);
+                    d.write_all(&RESULT).unwrap();
+                });
+                result.expect("connect");
+                // The ERROR is the answer: no other one is waited for.
+                assert!(took < times.answer, "took {took:?}");
+            }
+
+            /// Connect, then [`get_device_info`]: `device` leaves a question
+            /// open and answers it, "disconnected", once the wait has ended.
+            /// The second request has to get its own answer, "connected".
+            fn connect_then_info(
+                times: QuestionTimes,
+                limit: Duration,
+                device: impl FnOnce(&mut MemoryStream) + Send,
+            ) -> BoseResult<()> {
+                run(
+                    &CONNECT,
+                    RECEIVE_TIMEOUT,
+                    |d| {
+                        d.write_all(&PROCESSING).unwrap();
+                        expect(d, &QUESTION);
+                        device(d);
+                        d.write_all(&NOTIFICATION).unwrap();
+                        thread::sleep(Duration::from_millis(20));
+                        d.write_all(&status(PEER, 0x00)).unwrap();
+                        expect(d, &QUESTION);
+                        d.write_all(&status(PEER, 0x01)).unwrap();
+                    },
+                    |io| {
+                        let result = write_paired_within(io, &CONNECT, &PEER.b, limit, Some(times));
+                        io.set_read_timeout(Some(HANG_LIMIT)).unwrap();
+                        let info = get_device_info(io, PEER).expect("device info");
+                        assert_eq!(info.status, DeviceStatus::Connected);
+                        result
+                    },
+                )
+            }
+
+            #[test]
+            fn an_answer_after_the_end_does_not_reach_the_next_request() {
+                let times = QuestionTimes {
+                    answer: Duration::from_secs(1),
+                    ..TIMES
+                };
+                let late = Duration::from_millis(50);
+                connect_then_info(times, FAR, |d| {
+                    d.write_all(&RESULT).unwrap();
+                    thread::sleep(late);
+                })
+                .expect("a RESULT");
+                assert_error_0d(connect_then_info(times, FAR, |d| {
+                    d.write_all(&ERROR_0D).unwrap();
+                    thread::sleep(late);
+                }));
+
+                let limit = Duration::from_millis(500);
+                let times = QuestionTimes {
+                    answer: limit / 2,
+                    ..TIMES
+                };
+                connect_then_info(times, limit, |_| thread::sleep(limit)).expect("the limit");
+            }
+
+            #[test]
+            fn an_answer_that_never_comes_changes_no_outcome() {
+                let (result, took) = connect_then_battery(RECEIVE_TIMEOUT, TIMES, FAR, |d| {
+                    d.write_all(&PROCESSING).unwrap();
+                    expect(d, &QUESTION);
+                    d.write_all(&ERROR_0D).unwrap();
+                });
+                assert_error_0d(result);
+                assert!(took >= TIMES.answer, "gave up after {took:?}");
+
+                // The link closes instead.
+                let connect =
+                    |io: &mut _| write_paired_within(io, &CONNECT, &PEER.b, FAR, Some(TIMES));
+                for (last, expect_error) in [(&RESULT, false), (&ERROR_0D, true)] {
+                    let device = |d: &mut MemoryStream| {
+                        d.write_all(&PROCESSING).unwrap();
+                        expect(d, &QUESTION);
+                        d.write_all(last).unwrap();
+                        d.shutdown(Shutdown::Write).unwrap();
+                    };
+                    let result = run(&CONNECT, RECEIVE_TIMEOUT, device, connect);
+                    if expect_error {
+                        assert_error_0d(result);
+                    } else {
+                        result.expect("connect");
+                    }
+                }
+            }
+
+            /// The device sends notifications for [`HANG_LIMIT`] or until
+            /// the client closes, and never the answer.
+            #[test]
+            fn notifications_do_not_stretch_the_wait_for_the_last_answer() {
+                let device = |d: &mut MemoryStream| {
+                    d.write_all(&PROCESSING).unwrap();
+                    expect(d, &QUESTION);
+                    d.write_all(&RESULT).unwrap();
+                    let start = Instant::now();
+                    while start.elapsed() < HANG_LIMIT && d.write_all(&NOTIFICATION).is_ok() {
+                        thread::sleep(Duration::from_millis(1));
+                    }
+                };
+                let took = run(&CONNECT, None, device, |io| {
+                    // The client has to be woken up for its question.
+                    io.set_read_timeout(RECEIVE_TIMEOUT).unwrap();
+                    let start = Instant::now();
+                    write_paired_within(io, &CONNECT, &PEER.b, FAR, Some(TIMES)).expect("connect");
+                    start.elapsed()
+                });
+                assert!(took < HANG_LIMIT / 2, "took {took:?}");
+            }
+
+            /// Due at once, the question goes out with the RESULT waiting.
+            #[test]
+            fn a_question_does_not_drop_a_waiting_result() {
+                let times = QuestionTimes {
+                    first: Duration::ZERO,
+                    ..TIMES
+                };
+                let (result, _) = connect_then_battery(RECEIVE_TIMEOUT, times, FAR, |d| {
+                    d.write_all(&[&PROCESSING[..], &RESULT].concat()).unwrap();
+                    expect(d, &QUESTION);
+                    d.write_all(&status(PEER, 0x00)).unwrap();
+                });
+                result.expect("connect");
+            }
+
+            #[test]
+            fn a_question_that_cannot_be_sent_reports_the_lost_link_after_the_last_packet() {
+                let times = QuestionTimes {
+                    first: Duration::ZERO,
+                    ..TIMES
+                };
+                // The device stays open for `open` after its last packet.
+                let connect = |last: &[u8], open: Duration| {
+                    let device = |d: &mut MemoryStream| {
+                        d.shutdown(Shutdown::Read).unwrap();
+                        d.write_all(&[&PROCESSING[..], last].concat()).unwrap();
+                        thread::sleep(open);
+                    };
+                    run(&CONNECT, RECEIVE_TIMEOUT, device, |io| {
+                        write_paired_within(io, &CONNECT, &PEER.b, FAR, Some(times))
+                    })
+                };
+                connect(&RESULT, Duration::ZERO).expect("connect");
+                assert_error_0d(connect(&ERROR_0D, Duration::ZERO));
+                let result = connect(&NOTIFICATION, Duration::from_millis(300));
+                assert!(
+                    matches!(
+                        &result,
+                        Err(BoseError::Io(e)) if e.kind() == std::io::ErrorKind::BrokenPipe
+                    ),
+                    "got {result:?}"
+                );
+            }
+
+            /// The public functions, with their real times.
+            #[test]
+            fn only_connect_device_asks_and_a_second_after_the_processing() {
+                let second = Duration::from_secs(1);
+                let packet = |header: [u8; 4]| [&header[..], &PEER.b].concat();
+                type Command = fn(&mut MemoryStream, BdAddr) -> BoseResult<()>;
+                let silent: [(u8, Command); 2] = [(0x02, disconnect_device), (0x03, remove_device)];
+                thread::scope(|scope| {
+                    scope.spawn(|| {
+                        let device = |d: &mut MemoryStream| {
+                            let start = Instant::now();
+                            d.write_all(&PROCESSING).unwrap();
+                            expect(d, &QUESTION);
+                            assert!(start.elapsed() >= second, "asked too soon");
+                            d.write_all(&status(PEER, 0x01)).unwrap();
+                        };
+                        let connect = |io: &mut _| connect_device(io, PEER);
+                        run(&CONNECT, RECEIVE_TIMEOUT, device, connect).expect("connect");
+                    });
+                    for (function, command) in silent {
+                        scope.spawn(move || {
+                            let device = |d: &mut MemoryStream| {
+                                d.write_all(&packet([0x04, function, 0x07, 0x06])).unwrap();
+                                assert_nothing_asked(d, second + Duration::from_millis(100));
+                                d.write_all(&packet([0x04, function, 0x06, 0x06])).unwrap();
+                            };
+                            let request = packet([0x04, function, 0x05, 0x06]);
+                            run(&request, RECEIVE_TIMEOUT, device, |io| command(io, PEER))
+                                .expect("command");
+                        });
+                    }
+                });
+            }
         }
     }
 }

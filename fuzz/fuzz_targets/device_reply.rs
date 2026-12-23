@@ -4,7 +4,9 @@
 //! The first byte of the input picks the function from [`READERS`] and
 //! the rest is what the device sends, as raw packets one after another.
 //! The setters are left out: they decode their replies with the same
-//! code, and some of them wait on purpose.
+//! code, and some of them wait on purpose. `connect_device` is in, for
+//! its own loop over the replies. The questions it asks from 1 s after
+//! the PROCESSING are out of reach here: the device has closed by then.
 #![no_main]
 
 use std::io::{Read, Write};
@@ -16,7 +18,7 @@ use std::thread;
 use audiovek::protocol;
 use audiovek::test_util::MemoryStream;
 use audiovek::types::MAX_AUDIO_MODES;
-use audiovek::{BdAddr, NoiseCancelling};
+use audiovek::{BdAddr, BoseError, NoiseCancelling};
 use libfuzzer_sys::{fuzz_mutator, fuzz_target, fuzzer_mutate};
 
 /// The paired device asked about; a reply has to repeat its address.
@@ -59,11 +61,11 @@ const DEVICE_STATUS: &str = "00 03 03 03 40 20 02 01 01 07 00 01 02 03 05 00 42 
 type Reader = fn(&mut MemoryStream) -> bool;
 
 /// Every public function of `protocol` that reads from the device
-/// without changing anything on it, after the most requests it sends
-/// and a reply it decodes (the layouts of `docs/protocol.md`, with
-/// made-up names and addresses). `send_packet`, which decodes nothing,
-/// and the two that only wrap another one (`get_active_device`,
-/// `get_device_info`) are left out.
+/// without changing anything on it, and `connect_device`, after the most
+/// requests it sends and a reply it decodes (the layouts of
+/// `docs/protocol.md`, with made-up names and addresses). `send_packet`,
+/// which decodes nothing, and the two that only wrap another one
+/// (`get_active_device`, `get_device_info`) are left out.
 const READERS: &[(usize, &str, Reader)] = &[
     // These two send no request: they read what is already waiting.
     (0, "05 05 03 02 64 3c", |io| {
@@ -129,6 +131,18 @@ const READERS: &[(usize, &str, Reader)] = &[
         1,
         "04 05 03 0e 11 22 33 44 55 66 c4 40 0d 01 42 6f 73 65",
         |io| protocol::get_paired_device(io, PEER).is_ok(),
+    ),
+    // The late ERROR of a connect: with no reply at all it succeeds, so a
+    // RESULT would not tell that the reply got here.
+    (
+        1,
+        "04 01 07 06 11 22 33 44 55 66 04 01 04 07 0d 11 22 33 44 55 66",
+        |io| {
+            matches!(
+                protocol::connect_device(io, PEER),
+                Err(BoseError::DeviceError { code: 0x0d, .. })
+            )
+        },
     ),
     (1, "1f 03 03 01 01", |io| {
         protocol::get_audio_mode(io).is_ok()

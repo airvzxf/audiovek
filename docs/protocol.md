@@ -730,7 +730,7 @@ bits (`c4` here, `54` in an earlier capture of the same speaker).
 > 04 01 05 07 00 <addr>
 < 04 01 07 06 <addr>               # PROCESSING (the C acknowledgement)
   ... notifications (05 01 active source) ...
-< 04 01 06 07 <addr> cc            # RESULT, up to ~8 s later
+< 04 01 06 07 <addr> cc            # RESULT, up to ~8 s later; none on the QC Ultra
 ```
 
 Captures on the SoundLink Color II and the QC35 II, reconnecting the
@@ -743,8 +743,58 @@ PROCESSING and `RESULT … 07` at once. Errors:
 < 04 01 07 06 <addr>  04 01 04 07 0d <addr>   # QC Ultra, its own address
 ```
 
-The library returns on the RESULT that carries the address, waiting
-up to 15 s, and reports any ERROR.
+The QC Ultra never sends the RESULT, but its `04 05` tells when the
+phone is connected. The connect of a phone, measured on 2026-12-22 in
+seconds after the request (one value per connect):
+
+| Device (firmware)          | PROCESSING | First RESULT `04 01 06 07 <phone> 01` | `04 05` first reads connected |
+| -------------------------- | ---------- | ------------------------------------- | ----------------------------- |
+| QC Ultra (1.6.7)           | 0.1–0.2    | never (32 s)                          | 2.22, 0.73, 1.79, 1.08, 1.75  |
+| QC35 II (4.8.1)            | 0.05–0.07  | 3.46, 2.30 (2.54 without asking)      | 3.80, 2.63                    |
+| SoundLink Color II (4.0.1) | 0.15       | 0.86                                  | 1.10                          |
+
+Asking `04 05 01 06 <phone>` every 0.5 s while the connect was pending
+disturbed none of them; the answers took 0.1 to 0.4 s.
+
+The library returns on the RESULT that carries the address and reports
+any ERROR of `04 01`. From 1 s after the PROCESSING it also asks
+`04 05 01 06 <addr>` about once per second, and returns when the answer
+to its question reads connected (`01`). It asks one question at a time,
+none in the last second before the limit, and no more after an ERROR of
+`04 05` or an answer of "this device" (`03`): the QC Ultra reports that
+connect with a late ERROR. A question still without an answer at the end
+is read past, for about 1 s at most, so that the next `device_info` does
+not get it. After 15 s with a PROCESSING and nothing else it reports
+success, and the caller has to check the state. `04 02` and `04 03` ask
+nothing.
+
+Verified on real devices on 2026-12-22, as the time of the whole
+`--connect-device` command:
+
+| Device (firmware)          | Before           | Now                       |
+| -------------------------- | ---------------- | ------------------------- |
+| QC Ultra (1.6.7)           | 16.0 s (one run) | 1.5 to 4.1 s, 11 connects |
+| QC35 II (4.8.1)            | 1.1, 1.7 s       | 0.8, 1.1 s                |
+| SoundLink Color II (4.0.1) | not measured     | 4.5 s, one run            |
+
+In the SoundLink Color II run, whether the phone was disconnected before
+was not checked.
+
+On the QC Ultra, connected means the link, not the audio: the phone's
+A2DP was connected 2.0 to 2.7 s after the link in nine connects. In
+another one, 15 s after the phone's Bluetooth was switched on, the phone
+had not started its audio 5 s after the link. `04 05` does not tell when
+the audio is ready. A `04 02` sent early on the QC Ultra:
+
+* At once, on the same connection (four times): ERROR `09` after about
+  3 s in three and a RESULT in one. The phone was disconnected in all
+  four, so check the state after that ERROR.
+* From a new command, started 2 s after the connect (five times): three
+  worked. One, sent 5 s after the connect while the phone started its
+  audio, got ERROR `09` and the phone stayed connected. In the other the
+  headphones did not answer the computer for 17 s and closed the phone's
+  link; then the phone connected again. Its cause is not known.
+* 12 s after the connect: worked (2 of 2).
 
 **Side effects.** Asking a SoundLink Color II to connect a paired
 source that is switched off made it drop the laptop to free a slot
@@ -1643,6 +1693,23 @@ one source at a time, so the laptop needs multipoint on to connect
 next to the phone. Refuses a new connection for about a second after
 the previous one. Sends notifications to a second client only after a
 subscription (see `09 02`).
+
+It answers a connect (`04 01`) with PROCESSING after 0.1 to 0.2 s and
+never sends the RESULT (none in 32 s). `04 05` read the phone as
+connected 0.73 to 2.22 s after the request (five connects, 2026-12-22;
+see block 04). With the phone's Bluetooth off it sent PROCESSING and
+then neither RESULT nor ERROR in 25 s, and `04 05` kept reading
+disconnected; another time, with the phone's Bluetooth switched off a few
+seconds before, it sent ERROR `0d` after 13 s.
+
+Verified on a QC Ultra, firmware 1.6.7, 2026-12-22: after a connect to a
+phone whose Bluetooth was off, later connects to that phone were
+acknowledged but the phone never saw a connection, with its Bluetooth on
+again (2 of 2). Reconnecting the computer did not help (tried once);
+switching the headphones off and on did (1 of 1). Switching the phone's
+Bluetooth off and on without a connect in between did no harm (1 of 1).
+After the connect that ended in ERROR `0d`, the phone connected by itself
+when its Bluetooth came back; a connect from the headphones was not tried.
 
 Checked against the Bose app 13.4.2 (2026-12-06), with its traffic
 captured: the app offers the audio modes and their noise-cancelling
