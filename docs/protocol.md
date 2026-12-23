@@ -768,6 +768,34 @@ not get it. After 15 s with a PROCESSING and nothing else it reports
 success, and the caller has to check the state. `04 02` and `04 03` ask
 nothing.
 
+Verified on real devices on 2026-12-22, as the time of the whole
+`--connect-device` command:
+
+| Device (firmware)          | Before           | Now                       |
+| -------------------------- | ---------------- | ------------------------- |
+| QC Ultra (1.6.7)           | 16.0 s (one run) | 1.5 to 4.1 s, 11 connects |
+| QC35 II (4.8.1)            | 1.1, 1.7 s       | 0.8, 1.1 s                |
+| SoundLink Color II (4.0.1) | not measured     | 4.5 s, one run            |
+
+In the SoundLink Color II run, whether the phone was disconnected before
+was not checked.
+
+On the QC Ultra, connected means the link, not the audio: the phone's
+A2DP was connected 2.0 to 2.7 s after the link in nine connects. In
+another one, 15 s after the phone's Bluetooth was switched on, the phone
+had not started its audio 5 s after the link. `04 05` does not tell when
+the audio is ready. A `04 02` sent early on the QC Ultra:
+
+* At once, on the same connection (four times): ERROR `09` after about
+  3 s in three and a RESULT in one. The phone was disconnected in all
+  four, so check the state after that ERROR.
+* From a new command, started 2 s after the connect (five times): three
+  worked. One, sent 5 s after the connect while the phone started its
+  audio, got ERROR `09` and the phone stayed connected. In the other the
+  headphones did not answer the computer for 17 s and closed the phone's
+  link; then the phone connected again. Its cause is not known.
+* 12 s after the connect: worked (2 of 2).
+
 **Side effects.** Asking a SoundLink Color II to connect a paired
 source that is switched off made it drop the laptop to free a slot
 and then announce "device not found". Asking the QC Ultra to connect
@@ -1671,7 +1699,8 @@ never sends the RESULT (none in 32 s). `04 05` read the phone as
 connected 0.73 to 2.22 s after the request (five connects, 2026-12-22;
 see block 04). With the phone's Bluetooth off it sent PROCESSING and
 then neither RESULT nor ERROR in 25 s, and `04 05` kept reading
-disconnected.
+disconnected; another time, with the phone's Bluetooth switched off a few
+seconds before, it sent ERROR `0d` after 13 s.
 
 Verified on a QC Ultra, firmware 1.6.7, 2026-12-22: after a connect to a
 phone whose Bluetooth was off, later connects to that phone were
@@ -1679,6 +1708,8 @@ acknowledged but the phone never saw a connection, with its Bluetooth on
 again (2 of 2). Reconnecting the computer did not help (tried once);
 switching the headphones off and on did (1 of 1). Switching the phone's
 Bluetooth off and on without a connect in between did no harm (1 of 1).
+After the connect that ended in ERROR `0d`, the phone connected by itself
+when its Bluetooth came back; a connect from the headphones was not tried.
 
 Checked against the Bose app 13.4.2 (2026-12-06), with its traffic
 captured: the app offers the audio modes and their noise-cancelling

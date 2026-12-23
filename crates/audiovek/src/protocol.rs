@@ -1662,6 +1662,12 @@ fn read_audio_mode_switch<I: BoseIo>(io: &mut I) -> BoseResult<u8> {
 /// once per second from 1 s after they acknowledge the connect. With
 /// neither it succeeds after 15 s if the device acknowledged the
 /// connect, so check the state with [`get_device_info`].
+///
+/// Connected means the link, not the audio: on a QC Ultra (firmware
+/// 1.6.7) the phone's audio usually follows 2 to 3 s later. A
+/// [`disconnect_device`] sent before that can fail with ERROR `09`,
+/// with or without the phone disconnected, so check the state; once the
+/// headphones did not answer for 17 s.
 pub fn connect_device<I: BoseIo>(io: &mut I, address: BdAddr) -> BoseResult<()> {
     let mut send = [0u8; BYTES_POSITION_11];
     send[..5].copy_from_slice(&CONNECT_DEVICE_SEND_PREFIX);

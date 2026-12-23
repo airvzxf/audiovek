@@ -55,7 +55,7 @@ the project uses [Semantic Versioning](https://semver.org/).
   because it waited for the whole time limit. From 1 s after the
   headphones acknowledge the connect, the library now asks them about
   once per second whether the phone is connected (`04 05`). A phone that
-  does not connect still takes the 15 s. Disconnecting and removing a
+  does not connect can still take the 15 s. Disconnecting and removing a
   device wait as before.
 
 ## [0.18.0][] - 2026-12-21
