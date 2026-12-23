@@ -27,6 +27,13 @@ the project uses [Semantic Versioning](https://semver.org/).
   for confirmation and before it connects to the speaker: it used to
   switch the speaker off and then say that its count started from zero,
   with nothing saved.
+* `--reset-sessions` also refuses to run when it cannot save the session
+  count in its folder, such as one on a read-only or full disk, and
+  says which path failed and why. It finds out with a real write that
+  changes no count (`SessionStore::check_writable`, new in the library)
+  before it asks for confirmation and before it connects to the
+  speaker: it used to switch the speaker off and then say that its
+  count started from zero, with nothing saved.
 * Media keys, connecting, disconnecting and removing a paired device,
   and joining and leaving party mode no longer wait for ever for a
   device that keeps sending other packets and never the result. The time

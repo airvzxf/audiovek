@@ -189,6 +189,40 @@ impl SessionStore {
         self.update(address, |_| None).map(drop)
     }
 
+    /// Check that a change of the count can be saved, with a real write:
+    /// it takes the lock and replaces the count file with the same text,
+    /// so it changes no count. When they are missing it creates the
+    /// folder, the lock file and a count file that lists no speaker. The
+    /// error names the path that failed.
+    pub fn check_writable(&self) -> io::Result<()> {
+        fn at(path: &Path, e: io::Error) -> io::Error {
+            io::Error::new(e.kind(), format!("{}: {e}", path.display()))
+        }
+        let _lock = self.lock(true).map_err(|e| {
+            let folder = self.folder();
+            if folder.is_dir() {
+                at(&folder.join(LOCK_NAME), e)
+            } else {
+                at(folder, e)
+            }
+        })?;
+        let text = self
+            .read_text()
+            .map_err(|e| at(&self.path, e))?
+            // Writing nothing would work on a full disk.
+            .filter(|text| !text.is_empty())
+            .unwrap_or_else(|| Counts::default().render());
+        let temporary = self.temporary();
+        let was_there = temporary.symlink_metadata().is_ok();
+        self.write_text(&text).map_err(|(path, e)| {
+            // A write that fails halfway, as on a full disk, leaves it.
+            if !was_there {
+                let _ = std::fs::remove_file(&temporary);
+            }
+            at(&path, e)
+        })
+    }
+
     /// Take the lock. A reader (`write` false) creates nothing: with no
     /// lock file nothing was ever written, so there is nothing to wait
     /// for.
@@ -219,25 +253,44 @@ impl SessionStore {
             .unwrap_or(Path::new("."))
     }
 
+    /// The file a change is written to before it replaces the count file.
+    fn temporary(&self) -> PathBuf {
+        self.path.with_extension("tmp")
+    }
+
     fn read(&self) -> io::Result<Counts> {
+        Ok(Counts::parse(&self.read_text()?.unwrap_or_default()))
+    }
+
+    /// The text of the count file, or `None` when there is no file.
+    fn read_text(&self) -> io::Result<Option<String>> {
         let mut text = String::new();
         match File::open(&self.path) {
             Ok(mut file) => file.read_to_string(&mut text)?,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Counts::default()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e),
         };
-        Ok(Counts::parse(&text))
+        Ok(Some(text))
     }
 
     fn write(&self, counts: &Counts) -> io::Result<()> {
-        let temporary = self.path.with_extension("tmp");
-        let mut file = File::create(&temporary)?;
-        file.write_all(counts.render().as_bytes())?;
-        file.sync_all()?;
-        // Closed before the rename, which Windows can refuse on an
-        // open file.
-        drop(file);
-        std::fs::rename(&temporary, &self.path)
+        self.write_text(&counts.render()).map_err(|(_, e)| e)
+    }
+
+    /// Replace the count file with `text`. An error comes with the path
+    /// that failed: the temporary file, or the count file when it cannot
+    /// be replaced.
+    fn write_text(&self, text: &str) -> Result<(), (PathBuf, io::Error)> {
+        let temporary = self.temporary();
+        // It closes the file before the rename, which Windows can refuse
+        // on an open file.
+        let fill = || {
+            let mut file = File::create(&temporary)?;
+            file.write_all(text.as_bytes())?;
+            file.sync_all()
+        };
+        fill().map_err(|e| (temporary.clone(), e))?;
+        std::fs::rename(&temporary, &self.path).map_err(|e| (self.path.clone(), e))
     }
 }
 
@@ -876,6 +929,79 @@ mod tests {
         );
         assert_eq!(counts.get(WHITE), Some(6));
         assert_eq!(counts.get(BLACK), None);
+    }
+
+    #[test]
+    fn checking_that_the_count_can_be_saved_changes_no_count() {
+        let store = store("check");
+        // With nothing there yet, it creates a file without speakers.
+        store.check_writable().unwrap();
+        let text = std::fs::read_to_string(store.path()).unwrap();
+        assert_eq!(text, Counts::default().render());
+        assert_eq!(store.used(WHITE).unwrap(), None);
+
+        // Lines that do not parse stay too.
+        let text = "# a note\r\n2C:41:A1:0B:7C:82 4\n04:52:C7:BA:68:0D 6 later\n\n";
+        std::fs::write(store.path(), text).unwrap();
+        store.check_writable().unwrap();
+        assert_eq!(std::fs::read_to_string(store.path()).unwrap(), text);
+        assert_eq!(store.used(BLACK).unwrap(), Some(4));
+        assert!(!store.temporary().exists());
+
+        // An empty file gets the text of one without speakers: writing
+        // nothing would not tell whether there is room.
+        std::fs::write(store.path(), "").unwrap();
+        store.check_writable().unwrap();
+        let text = std::fs::read_to_string(store.path()).unwrap();
+        assert_eq!(text, Counts::default().render());
+    }
+
+    #[test]
+    fn a_count_that_cannot_be_saved_names_the_path_that_failed() {
+        // A file where the folder should be.
+        let blocked = store("check-folder");
+        let folder = blocked.folder();
+        std::fs::create_dir_all(folder.parent().unwrap()).unwrap();
+        std::fs::write(folder, "").unwrap();
+        let error = blocked.check_writable().unwrap_err().to_string();
+        assert!(
+            error.starts_with(&format!("{}: ", folder.display())),
+            "{error}"
+        );
+
+        // A folder where each of the files should be.
+        for name in [LOCK_NAME, FILE_NAME, "session-count.tmp"] {
+            let store = store(&format!("check-{name}"));
+            let blocked = store.folder().join(name);
+            std::fs::create_dir_all(&blocked).unwrap();
+            let error = store.check_writable().unwrap_err().to_string();
+            assert!(
+                error.starts_with(&format!("{}: ", blocked.display())),
+                "{error}"
+            );
+            assert!(blocked.is_dir());
+        }
+
+        // The rename fails: a folder where the count file should be, seen
+        // only now because nothing read it first.
+        let store = store("check-rename");
+        std::fs::create_dir_all(store.path()).unwrap();
+        let (path, _) = store.write_text("").unwrap_err();
+        assert_eq!(path, store.path());
+    }
+
+    /// `/dev/full` fails every write as a full disk does.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_full_disk_fails_the_check_and_keeps_the_count() {
+        let store = store("check-full");
+        store.update(BLACK, |_| Some(4)).unwrap();
+        std::os::unix::fs::symlink("/dev/full", store.temporary()).unwrap();
+        let error = store.check_writable().unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::StorageFull, "{error}");
+        assert_eq!(store.used(BLACK).unwrap(), Some(4));
+        // It deletes no temporary file that was there before.
+        store.temporary().symlink_metadata().unwrap();
     }
 
     #[test]
