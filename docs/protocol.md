@@ -1444,7 +1444,7 @@ assistant only when one is chosen, see `01 09`.
 
 Captured on a QC Ultra, firmware 1.6.7. The QC45 differences are below;
 the QuietComfort Headphones (2nd Gen) send a 48-byte payload (the
-47-byte layout plus a trailing `01`) and have 11 slots, see its device
+47-byte layout plus one more byte) and have 11 slots, see its device
 note.
 
 ```text
@@ -1671,7 +1671,8 @@ Audio modes instead of noise-cancelling levels: `01 06` answers ERROR
 03`) but a write is answered with ERROR `05`. Block `1f` has four
 built-in modes (slots 0..=3) and seven editable slots (4..=10); slot 11
 answers ERROR `08`. Its `1f 06` payload is 48 bytes (`30`), the 47-byte
-layout plus a trailing `01`:
+layout plus one more byte, of unknown meaning: `01` in the four built-in
+modes and in the free slot 4, `00` in the custom mode of slot 10 below:
 
 ```text
 > 1f 03 01 00
@@ -1688,7 +1689,8 @@ layout plus a trailing `01`:
 
 Switching modes (`1f 03 05 02 <slot> 00`) was verified between Quiet and
 Aware; creating and deleting a custom mode in slot 4 was verified. A
-custom mode saved in slot 10 (`--save-mode name=Slot10Test,nc=7,immersive=still`)
+custom mode saved in slot 10, with slots 4 to 9 in use (`--save-mode
+name=Slot10Test,nc=7,immersive=still` takes the first free slot),
 answers:
 
 ```text
@@ -1698,14 +1700,14 @@ answers:
 < 1f 03 03 01 0a                 # switched to slot 10
 ```
 
-Deleting it (`1f 09 05 01 0a`) returns the free-slot payload. `01 0e`,
-`01 0f`, `01 14`, `05 0f`, `01 18`, `01 1b`, `1f 05` and `04 0b`
-answer ERROR `04`. Self voice (`01 0b`), the equalizer (`01
-07`) and pairing mode (`04 08`) answer; self-voice and equalizer writes
-were verified. The battery-prompt write is ignored. `01 09` reads the
-11-byte QC45 payload and writes work for voice assistant (`01`), Spotify
-(`10`), immersive audio (`13`) and off (`0e`); battery level (`03`) and
-noise cancelling (`02`) were ignored.
+After deleting it (`1f 09 05 01 0a`), the slot reads as free again, with
+the same payload as before. `01 0e`, `01 0f`, `01 14`, `05 0f`, `01 18`,
+`01 1b`, `1f 05` and `04 0b` answer ERROR `04`. Self voice (`01 0b`),
+the equalizer (`01 07`) and pairing mode (`04 08`) answer; self-voice
+and equalizer writes were verified. The battery-prompt write is ignored.
+`01 09` reads the 11-byte QC45 payload and writes work for voice
+assistant (`01`), Spotify (`10`), immersive audio (`13`) and off (`0e`);
+battery level (`03`) and noise cancelling (`02`) were ignored.
 
 ### SoundLink Color II
 
