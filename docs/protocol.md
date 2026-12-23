@@ -1687,9 +1687,20 @@ layout plus a trailing `01`:
 ```
 
 Switching modes (`1f 03 05 02 <slot> 00`) was verified between Quiet and
-Aware; creating and deleting a custom mode in slot 4 was verified.
-`01 0e`, `01 0f`, `01 14`, `05 0f`, `01 18`, `01 1b`, `1f 05` and
-`04 0b` answer ERROR `04`. Self voice (`01 0b`), the equalizer (`01
+Aware; creating and deleting a custom mode in slot 4 was verified. A
+custom mode saved in slot 10 (`--save-mode name=Slot10Test,nc=7,immersive=still`)
+answers:
+
+```text
+> 1f 06 01 01 0a
+< 1f 06 03 30 0a 00 00 01 01 00 53 6c 6f 74 31 30 54 65 73 74 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 1d 03 00 01 01 00 00
+> 1f 03 05 02 0a 00
+< 1f 03 03 01 0a                 # switched to slot 10
+```
+
+Deleting it (`1f 09 05 01 0a`) returns the free-slot payload. `01 0e`,
+`01 0f`, `01 14`, `05 0f`, `01 18`, `01 1b`, `1f 05` and `04 0b`
+answer ERROR `04`. Self voice (`01 0b`), the equalizer (`01
 07`) and pairing mode (`04 08`) answer; self-voice and equalizer writes
 were verified. The battery-prompt write is ignored. `01 09` reads the
 11-byte QC45 payload and writes work for voice assistant (`01`), Spotify
