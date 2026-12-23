@@ -16,8 +16,8 @@
 //!
 //! The service is **optional**: when BlueZ is not running (the
 //! common case in `cargo check` smoke tests and CI), `connect()`
-//! returns a handle whose `available()` is `false` and the GUI
-//! continues without a discover list.
+//! still returns a handle and the GUI continues without a discover
+//! list.
 
 use std::sync::Arc;
 
@@ -89,9 +89,8 @@ pub struct BluetoothDiscovery {
 }
 
 impl BluetoothDiscovery {
-    /// Construct an empty discovery handle (no BlueZ
-    /// connection). The mpsc receiver stays silent until
-    /// `spawn_simulated_events` is called externally.
+    /// Construct an empty discovery handle, without a BlueZ
+    /// connection. It sends no events.
     pub fn empty() -> Self {
         let (tx, _rx) = mpsc::unbounded_channel::<DiscoveryEvent>();
         Self {
@@ -104,8 +103,8 @@ impl BluetoothDiscovery {
 
     /// Connect to the system bus and start listening on the
     /// BlueZ ObjectManager. When BlueZ isn't running, this
-    /// returns a handle with `available() == false`; the GUI
-    /// keeps working but the discovery panel stays empty.
+    /// still returns a handle; the GUI keeps working but the
+    /// discovery panel stays empty.
     pub async fn connect() -> Result<(Self, mpsc::UnboundedReceiver<DiscoveryEvent>)> {
         let (tx, rx) = mpsc::unbounded_channel::<DiscoveryEvent>();
         let conn =
@@ -192,24 +191,6 @@ impl BluetoothDiscovery {
         }
 
         Ok((discovery, rx))
-    }
-
-    /// True when the system bus connection succeeded and BlueZ
-    /// is reachable.
-    pub fn available(&self) -> bool {
-        self.conn.is_some()
-    }
-
-    /// Snapshot of known devices, useful for tests / GUI that
-    /// needs the current list without consuming the mpsc.
-    pub fn snapshot(&self) -> Vec<DiscoveredDevice> {
-        self.snapshot.lock().clone()
-    }
-
-    /// Filter helper: true when the supplied UUID string matches
-    /// the Bose Connect service UUID.
-    pub fn is_bose_uuid(uuid: &str) -> bool {
-        uuid.eq_ignore_ascii_case(BOSE_UUID)
     }
 
     /// Run `GetManagedObjects` once at startup, walking the

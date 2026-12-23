@@ -360,7 +360,6 @@ fn activate(
             );
         }
     }
-    let mut tray_handle_opt = tray_handle_opt;
     let tray_rx_opt = tray_rx_opt;
 
     // Push the initial tray snapshot to the SNI immediately. Without
@@ -646,8 +645,8 @@ fn activate(
     // subscribes to its object and property changes. The
     // mpsc is polled on a slow (500 ms) glib timer so we can stay
     // on the main thread. If BlueZ is not running,
-    // `BluetoothDiscovery::connect` returns a handle with
-    // `available() == false` and no events arrive.
+    // `BluetoothDiscovery::connect` still returns a handle and
+    // no events arrive.
     let (bt_handle, bt_rx) = match runtime()
         .block_on(audiovek_gui::services::bluetooth::BluetoothDiscovery::connect())
     {

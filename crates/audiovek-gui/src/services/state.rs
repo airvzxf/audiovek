@@ -122,15 +122,6 @@ impl Profiles {
             },
         }
     }
-
-    pub fn all() -> &'static [ProfileName] {
-        &[
-            ProfileName::Focus,
-            ProfileName::Travel,
-            ProfileName::Home,
-            ProfileName::Quiet,
-        ]
-    }
 }
 
 /// Move the settings that versions up to 0.10.0 saved under the old
