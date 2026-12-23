@@ -20,6 +20,7 @@ static const char *const FEATURES[] = {
     "equalizer",          "battery prompt",           "immersive audio",
     "auto play/pause",    "auto answer",              "shortcut",
     "pairing toggle",     "party mode",               "pause key",
+    "audio-mode favourites",
 };
 
 static const char *state(int support) {
