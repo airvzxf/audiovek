@@ -571,6 +571,8 @@ pub(crate) const QC_ULTRA_HEADPHONES: u16 = 0x4066;
 pub(crate) const QC45_HEADPHONES: u16 = 0x4039;
 /// Device ID 0x4024 — Bose NC 700 Headphones (`goodyear`).
 pub(crate) const NC700_HEADPHONES: u16 = 0x4024;
+/// Device ID 0x4083 — Bose QuietComfort Headphones (2nd Gen).
+pub(crate) const QC_HEADPHONES_2ND_GEN: u16 = 0x4083;
 
 /// `CN_BASE_PACK_LEN + MAX_NAME_LEN - 1` — the worst-case length of
 /// a `SET_NAME` packet (4-byte prefix plus 31 name bytes). Re-exported

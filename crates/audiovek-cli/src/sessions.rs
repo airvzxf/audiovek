@@ -202,16 +202,24 @@ impl Counter {
 
     /// `--reset-sessions`: open sessions until the speaker switches
     /// itself off, then start its count from zero (see
-    /// [`SessionCounter::reset`]). Refused without a folder for the
-    /// count: the speaker would switch off and the count stay unknown.
+    /// [`SessionCounter::reset`]). Refused, before it asks, when the
+    /// count cannot be saved (no folder for it, or one that cannot be
+    /// written): the speaker would switch off for nothing.
     pub fn reset<F>(&self, yes: bool, open: F) -> Result<()>
     where
         F: Fn() -> BoseResult<BoseDevice>,
     {
-        if self.counter.store().is_none() {
+        let Some(store) = self.counter.store() else {
             bail!(
                 "--reset-sessions has no folder to keep the count in, because {NO_STATE_FOLDER}: \
                  the speaker would switch itself off and its count would stay unknown here"
+            );
+        };
+        if let Err(e) = store.check_writable() {
+            bail!(
+                "--reset-sessions cannot save the session count in {} ({e}): the speaker would \
+                 switch itself off and its count would not start from zero here",
+                self.path()
             );
         }
         self.confirm(yes)?;
@@ -323,8 +331,10 @@ where
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
-    use std::path::PathBuf;
+    use std::path::{Path, PathBuf};
     use std::time::SystemTime;
+
+    use audiovek::session_count::ResetError;
 
     use super::*;
 
@@ -527,6 +537,80 @@ mod tests {
                 .to_string();
             assert!(error.contains("no folder"), "{error}");
             assert!(error.contains(NO_STATE_FOLDER), "{error}");
+        }
+    }
+
+    /// Check that `counter` refuses a reset before asking and before
+    /// opening a session, and that the error names the count file, the
+    /// `blocked` path and the `cause`.
+    fn assert_reset_refused(counter: &Counter, blocked: &Path, cause: &std::io::Error) {
+        // Without --yes too: it is refused before asking.
+        for yes in [false, true] {
+            let error = counter
+                .reset(yes, || panic!("opened a session"))
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains(&counter.path()), "{error}");
+            let reason = format!("{}: {cause}", blocked.display());
+            assert!(error.contains(&reason), "{error}");
+        }
+    }
+
+    // What these two tests put in the way stops root too, and on every
+    // system, unlike the permissions of a folder.
+
+    #[test]
+    fn a_reset_that_cannot_create_the_folder_of_the_count_is_refused() {
+        let folder = TempFolder::new("no-folder");
+        // A file where the folder should be: a write fails at its start.
+        let blocked = folder.0.join("audiovek");
+        std::fs::write(&blocked, "").unwrap();
+        let cause = std::fs::create_dir(&blocked).unwrap_err();
+        let store = SessionStore::new(blocked.join("session-count"));
+        assert_reset_refused(
+            &counter(Some(store), OpenChannels::default()),
+            &blocked,
+            &cause,
+        );
+    }
+
+    #[test]
+    fn a_reset_that_cannot_write_the_count_is_refused() {
+        let folder = TempFolder::new("no-temporary");
+        let counter = counter_with(&folder, ONE_LEFT);
+        // A folder where the temporary file should be: a write fails
+        // once it has the lock and has read the count.
+        let blocked = folder.0.join("session-count.tmp");
+        std::fs::create_dir(&blocked).unwrap();
+        let cause = std::fs::File::create(&blocked).unwrap_err();
+        assert_reset_refused(&counter, &blocked, &cause);
+        assert_eq!(counter.used(), Some(ONE_LEFT));
+    }
+
+    #[test]
+    fn a_reset_that_can_write_the_count_opens_sessions() {
+        let folder = TempFolder::new("can-write");
+        let existing = counter_with(&folder, ONE_LEFT);
+        // The first write creates the folders that are missing.
+        let store = SessionStore::new(folder.0.join("state/audiovek/session-count"));
+        let missing = counter(Some(store), OpenChannels::default());
+
+        for (counter, used) in [(existing, Some(ONE_LEFT)), (missing, None)] {
+            let opened = Cell::new(0);
+            // An error that ends the reset at its first session.
+            let error = counter
+                .reset(true, || {
+                    opened.set(opened.get() + 1);
+                    Err(BoseError::SocketOpen(std::io::ErrorKind::Other.into()))
+                })
+                .unwrap_err();
+            assert!(
+                matches!(error.downcast_ref(), Some(ResetError::Open(_))),
+                "{error}"
+            );
+            assert_eq!(opened.get(), 1);
+            assert_eq!(counter.used(), used);
+            assert!(counter.counter.store().unwrap().path().is_file());
         }
     }
 
