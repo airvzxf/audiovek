@@ -179,8 +179,13 @@ library does not do, did add them on a SoundLink Color II, although
 Windows had set up none of its services: it returned 4 records, the
 same lookup in the records Windows keeps, empty until then, returned
 them right after, and none of the library's 10 connections of the next
-66 s asked the speaker again (USB capture; seen once, 2026-12-21). How
-long Windows keeps them is not known.
+66 s asked the speaker again (USB capture of one run, 2026-12-21). On
+another SoundLink Color II (firmware 4.0.1, 2026-12-23), also with none
+of its services set up and no records kept, not even after looking up
+the serial ports on the device, the same lookup added the same 4
+records, and the lookup in the records Windows keeps still returned them
+30 minutes later without asking the speaker again. How much longer
+Windows keeps them is not known.
 
 Winsock reports a refused channel as `WSAEHOSTDOWN` (Linux:
 `ECONNREFUSED`), a busy one as `WSAEADDRINUSE`, a device that does not
