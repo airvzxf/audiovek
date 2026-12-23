@@ -6,6 +6,18 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Added
+
+* The profile of the Bose QuietComfort Headphones (2nd Gen) (product
+  `0x4083`, firmware 10.12.14): audio modes Quiet, Aware, Immersion and
+  Cinema with seven editable slots, self voice, equalizer and the
+  shortcut (voice assistant, Spotify, immersive audio, off). The
+  headphones use audio modes instead of the QC35 noise-cancelling
+  levels and do not remember the last mode, so `--remember-mode` is
+  refused and `--device-status` omits it. `get_audio_modes_for` and
+  `BoseDevice::audio_modes_for` read a product's slot count, so the
+  command-line tool lists all 11 slots.
+
 ### Fixed
 
 * Without a folder to keep the session count in (on Linux, with neither

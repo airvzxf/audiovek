@@ -77,9 +77,9 @@ pub use crate::profile::{Feature, Profile, Support};
 pub use crate::protocol::get_active_device;
 pub use crate::protocol::{
     enable_notifications, get_active_source, get_audio_mode, get_audio_mode_name,
-    get_audio_mode_slot, get_audio_modes, get_auto_answer_calls, get_auto_play_pause,
-    get_battery_level, get_battery_prompt, get_device_bd_addr, get_device_id, get_device_info,
-    get_device_status, get_equalizer, get_firmware_version, get_immersive_audio,
+    get_audio_mode_slot, get_audio_modes, get_audio_modes_for, get_auto_answer_calls,
+    get_auto_play_pause, get_battery_level, get_battery_prompt, get_device_bd_addr, get_device_id,
+    get_device_info, get_device_status, get_equalizer, get_firmware_version, get_immersive_audio,
     get_motion_auto_off, get_music_status, get_noise_cancelling_favorites,
     get_noise_cancelling_steps, get_paired_device, get_paired_devices, get_pairing, get_party_mode,
     get_remember_audio_mode, get_remember_noise_cancelling, get_self_voice, get_serial_number,
@@ -282,6 +282,12 @@ impl BoseDevice {
     /// Fetch every configured audio mode as `(index, name)`.
     pub fn audio_modes(&mut self) -> BoseResult<Vec<(u8, String)>> {
         get_audio_modes(&mut self.conn)
+    }
+
+    /// Every configured audio mode, reading `slots` slots; see
+    /// [`get_audio_modes_for`].
+    pub fn audio_modes_for(&mut self, slots: u8) -> BoseResult<Vec<(u8, String)>> {
+        get_audio_modes_for(&mut self.conn, slots)
     }
 
     /// Switch to the audio mode in slot `index`.

@@ -430,6 +430,24 @@ The QC35 II and the SoundLink Color II also only play a phone with the
 play key, so `pause` reads the state on them too; `pause-only` works
 there. See [`docs/protocol.md`](docs/protocol.md) for the captures.
 
+## QuietComfort Headphones (2nd Gen)
+
+The QuietComfort Headphones (2nd Gen) (device id `0x4083`) use audio
+modes instead of noise-cancelling levels, like the QC Ultra. The four
+built-in modes are Quiet, Aware, Immersion and Cinema, with seven
+editable slots:
+
+```bash
+audiovek AA:BB:CC:DD:EE:FF --audio-mode quiet
+audiovek AA:BB:CC:DD:EE:FF --shortcut spotify   # assistant, spotify, immersive, off
+```
+
+`--info`, `--device-status`, `--audio-mode`, `--self-voice`,
+`--equalizer`, `--shortcut`, `--save-mode` and `--delete-mode` work.
+`--noise-cancelling` is refused (use `--audio-mode`), and the headphones
+do not remember the last audio mode (`--remember-mode` is refused).
+See [`docs/protocol.md`](docs/protocol.md) for the captures.
+
 ## NC 700 Headphones
 
 The NC 700 Headphones (device id `0x4024`) use RFCOMM channel 8 and
@@ -590,8 +608,9 @@ This has only been tested on Bose `QuietComfort 35's` with
 firmware 1.3.2, 1.2.9, 1.06, `QuietComfort 35 II` with firmware
 4.8.1, `SoundLink II's` with firmware 2.1.1, `SoundLink Color II`
 with firmware 4.0.1, `QuietComfort Ultra Headphones` with
-firmware 1.6.7, `QuietComfort 45` with firmware 4.0.4 and
-`NC 700 Headphones` with firmware 1.8.2.
+firmware 1.6.7, `QuietComfort 45` with firmware 4.0.4,
+`NC 700 Headphones` with firmware 1.8.2 and `QuietComfort Headphones
+(2nd Gen)` with firmware 10.12.14.
 I cannot ensure that this program works on any
 other devices.
 
