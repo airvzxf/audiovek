@@ -1830,8 +1830,8 @@ speaker, as described below the table:
 | PBAP (with HFP), with or without music playing   | the opening of the 10th     |
 | PBAP and AVRCP, no music playing                 | the closing of the 9th      |
 | PBAP and AVRCP, music playing                    | the opening of the 9th      |
-| AVRCP without PBAP, no music playing             | the opening of the 10th     |
-| AVRCP without PBAP, music playing                | the closing of the 9th      |
+| HFP, A2DP and AVRCP, no PBAP, no music playing   | the opening of the 10th     |
+| HFP, A2DP and AVRCP, no PBAP, music playing      | the closing of the 9th      |
 
 The older observations further down that ended at the 9th connection
 did not record which of these channels were open.
