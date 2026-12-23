@@ -1671,8 +1671,8 @@ Audio modes instead of noise-cancelling levels: `01 06` answers ERROR
 03`) but a write is answered with ERROR `05`. Block `1f` has four
 built-in modes (slots 0..=3) and seven editable slots (4..=10); slot 11
 answers ERROR `08`. Its `1f 06` payload is 48 bytes (`30`), the 47-byte
-layout plus one more byte, of unknown meaning: `01` in the four built-in
-modes and in the free slot 4, `00` in the custom mode of slot 10 below:
+layout plus one more byte: `00` when the slot holds a custom mode, `01`
+when it holds a built-in one or is free:
 
 ```text
 > 1f 03 01 00
@@ -1686,6 +1686,14 @@ modes and in the free slot 4, `00` in the custom mode of slot 10 below:
 > 1f 06 01 01 03
 < 1f 06 03 30 03 00 24 00 00 00 "Cinema" ... 01
 ```
+
+garionberg tested that last byte on these headphones (comment on #265).
+It was `01` in the built-in slots 0 to 3 and in the free slots 4 to 10.
+It was `00` in custom modes in slots 4, 5 and 6, also with the name of a
+built-in mode, after modifying the mode, while it was the current mode
+and after reconnecting, and `01` again once the mode was deleted. The
+custom mode of slot 10 below has `00` too. Observed on this product
+only.
 
 Switching modes (`1f 03 05 02 <slot> 00`) was verified between Quiet and
 Aware; creating and deleting a custom mode in slot 4 was verified. A
