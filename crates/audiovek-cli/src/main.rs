@@ -805,6 +805,9 @@ fn dispatch(cli: Cli) -> Result<()> {
             device.set_remember_noise_cancelling(on)?;
         } else {
             check_feature(device_id, Feature::AudioModes, x)?;
+            if !audiovek::profile::remembers_audio_mode(device_id) {
+                bail!("this device does not remember the last audio mode");
+            }
             device.set_remember_audio_mode(on)?;
         }
     } else if let Some(switch) = cli.motion_auto_off.as_deref() {
@@ -975,7 +978,7 @@ fn do_device_status(device: &mut BoseDevice, experimental: bool) -> Result<()> {
     let id = status.device_id;
     let x = experimental;
     show(device, id, Feature::AudioModes, x, |device| {
-        let modes = device.audio_modes()?;
+        let modes = device.audio_modes_for(audiovek::profile::audio_mode_slots(id))?;
         let current = device.audio_mode()?;
         let name = modes.iter().find(|(index, _)| *index == current).map_or(
             // `ff`: the current mode was changed away from its slot,
@@ -988,11 +991,14 @@ fn do_device_status(device: &mut BoseDevice, experimental: bool) -> Result<()> {
             |(_, name)| name.as_str(),
         );
         let names: Vec<&str> = modes.iter().map(|(_, name)| name.as_str()).collect();
-        Ok(vec![
+        let mut lines = vec![
             ("Audio Mode", name.to_owned()),
             ("Audio Modes Available", names.join(", ")),
-            ("Remember Mode", on_off(device.remember_audio_mode()?)),
-        ])
+        ];
+        if audiovek::profile::remembers_audio_mode(id) {
+            lines.push(("Remember Mode", on_off(device.remember_audio_mode()?)));
+        }
+        Ok(lines)
     })?;
     print_settings(device, id, x)
 }
@@ -1137,8 +1143,8 @@ fn eq_band_name(band: EqBand) -> &'static str {
 }
 
 fn do_set_audio_mode(device: &mut BoseDevice, mode: &str, experimental: bool) -> Result<()> {
-    require(device, Feature::AudioModes, experimental)?;
-    let modes = device.audio_modes()?;
+    let device_id = require(device, Feature::AudioModes, experimental)?;
+    let modes = device.audio_modes_for(audiovek::profile::audio_mode_slots(device_id))?;
     let (index, name) = modes
         .iter()
         .find(|(index, name)| name.eq_ignore_ascii_case(mode) || index.to_string() == mode)

@@ -1490,8 +1490,16 @@ pub fn get_audio_mode_name<I: BoseIo>(io: &mut I, index: u8) -> BoseResult<Optio
 /// (QC Ultra, from slot 10 on). An error on slot 0 is returned as an
 /// error: the device probably has no audio modes.
 pub fn get_audio_modes<I: BoseIo>(io: &mut I) -> BoseResult<Vec<(u8, String)>> {
+    get_audio_modes_for(io, MAX_AUDIO_MODES)
+}
+
+/// Like [`get_audio_modes`], reading `slots` slots (`0..slots`). Use
+/// [`crate::profile::audio_mode_slots`] for the product's count: the
+/// QuietComfort Headphones (2nd Gen) have 11, one more than
+/// [`MAX_AUDIO_MODES`].
+pub fn get_audio_modes_for<I: BoseIo>(io: &mut I, slots: u8) -> BoseResult<Vec<(u8, String)>> {
     let mut modes = Vec::new();
-    for index in 0..MAX_AUDIO_MODES {
+    for index in 0..slots {
         match get_audio_mode_name(io, index) {
             Ok(Some(name)) => modes.push((index, name)),
             Ok(None) => {}

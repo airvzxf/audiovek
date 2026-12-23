@@ -15,10 +15,11 @@ const SLC_II: u16 = 0x400d;
 const QC_ULTRA: u16 = 0x4066;
 const QC45: u16 = 0x4039;
 const NC700: u16 = 0x4024;
+const QC2G: u16 = 0x4083;
 
 /// Every known product plus a few unknown ids.
-const IDS: [u16; 10] = [
-    QC35, QC35_II, NC_0C, SLC_II, QC_ULTRA, QC45, NC700, 0x0000, 0x4021, 0xffff,
+const IDS: [u16; 11] = [
+    QC35, QC35_II, NC_0C, SLC_II, QC_ULTRA, QC45, NC700, QC2G, 0x0000, 0x4021, 0xffff,
 ];
 
 type Predicate = fn(u16) -> bool;
@@ -38,16 +39,24 @@ const MATRIX: [(&str, Predicate, &[u16]); 14] = [
     (
         "self_voice",
         has_self_voice,
-        &[QC35, QC35_II, QC_ULTRA, QC45, NC700],
+        &[QC35, QC35_II, QC_ULTRA, QC45, NC700, QC2G],
     ),
-    ("audio_modes", has_audio_modes, &[QC_ULTRA, QC45]),
-    ("custom_audio_modes", has_custom_audio_modes, &[QC_ULTRA]),
-    ("equalizer", has_equalizer, &[QC_ULTRA, QC45, NC700]),
+    ("audio_modes", has_audio_modes, &[QC_ULTRA, QC45, QC2G]),
+    (
+        "custom_audio_modes",
+        has_custom_audio_modes,
+        &[QC_ULTRA, QC2G],
+    ),
+    ("equalizer", has_equalizer, &[QC_ULTRA, QC45, NC700, QC2G]),
     ("battery_prompt", has_battery_prompt, &[QC_ULTRA]),
     ("immersive_audio", has_immersive_audio, &[QC_ULTRA]),
     ("auto_play_pause", has_auto_play_pause, &[QC_ULTRA]),
     ("auto_answer", has_auto_answer, &[QC_ULTRA]),
-    ("shortcut", has_shortcut, &[QC35_II, QC_ULTRA, QC45, NC700]),
+    (
+        "shortcut",
+        has_shortcut,
+        &[QC35_II, QC_ULTRA, QC45, NC700, QC2G],
+    ),
     (
         "pairing_toggle",
         has_pairing_toggle,
