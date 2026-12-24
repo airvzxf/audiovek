@@ -737,40 +737,6 @@ impl ShortcutAction {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn prompt_language_from_status_byte_ignores_the_flag_bits() {
-        // QC Ultra, firmware 1.6.7: bits 7 and 6 set, English.
-        assert_eq!(
-            PromptLanguage::from_status_byte(0xe1),
-            Some(PromptLanguage::En)
-        );
-        // QC Ultra, firmware 1.6.7, Spanish; and with bit 6 as well.
-        assert_eq!(
-            PromptLanguage::from_status_byte(0xa6),
-            Some(PromptLanguage::Es)
-        );
-        assert_eq!(
-            PromptLanguage::from_status_byte(0xe6),
-            Some(PromptLanguage::Es)
-        );
-        // Voice prompts off.
-        assert_eq!(
-            PromptLanguage::from_status_byte(0x06),
-            Some(PromptLanguage::Es)
-        );
-        // Plain QC35 byte, and a code with no language.
-        assert_eq!(
-            PromptLanguage::from_status_byte(PromptLanguage::Sv as u8),
-            Some(PromptLanguage::Sv)
-        );
-        assert_eq!(PromptLanguage::from_status_byte(0x25), None);
-    }
-}
-
 /// Play state of the music source, from the device's `05 04` packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum PlayState {
@@ -812,4 +778,38 @@ pub struct MusicStatus {
     pub artist: Option<String>,
     /// Album.
     pub album: Option<String>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prompt_language_from_status_byte_ignores_the_flag_bits() {
+        // QC Ultra, firmware 1.6.7: bits 7 and 6 set, English.
+        assert_eq!(
+            PromptLanguage::from_status_byte(0xe1),
+            Some(PromptLanguage::En)
+        );
+        // QC Ultra, firmware 1.6.7, Spanish; and with bit 6 as well.
+        assert_eq!(
+            PromptLanguage::from_status_byte(0xa6),
+            Some(PromptLanguage::Es)
+        );
+        assert_eq!(
+            PromptLanguage::from_status_byte(0xe6),
+            Some(PromptLanguage::Es)
+        );
+        // Voice prompts off.
+        assert_eq!(
+            PromptLanguage::from_status_byte(0x06),
+            Some(PromptLanguage::Es)
+        );
+        // Plain QC35 byte, and a code with no language.
+        assert_eq!(
+            PromptLanguage::from_status_byte(PromptLanguage::Sv as u8),
+            Some(PromptLanguage::Sv)
+        );
+        assert_eq!(PromptLanguage::from_status_byte(0x25), None);
+    }
 }
