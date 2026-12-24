@@ -1241,15 +1241,32 @@ fn lose_device(model: &mut AppModel, address: Option<String>) {
 
 /// What the device card says about a connection that failed: the
 /// library's message, or a translated one when the device did not
-/// answer.
+/// answer the connection, or accepted it and does not answer.
 fn connect_error_text(e: &anyhow::Error) -> String {
     if is_no_sessions_left(e) {
         return t!("hero-no-sessions-left");
     }
     match e.downcast_ref::<audiovek::BoseError>() {
         Some(audiovek::BoseError::Unreachable { .. }) => t!("hero-failed-unreachable"),
+        Some(e) if e.is_no_answer() => t!("hero-failed-no-answer"),
         _ => e.to_string(),
     }
+}
+
+/// `e` and its causes, as `{e:#}` shows them, without the OS error
+/// behind a device that did not answer in time: it says nothing more.
+fn swap_error_text(e: &anyhow::Error) -> String {
+    let mut causes = Vec::new();
+    for cause in e.chain() {
+        causes.push(cause.to_string());
+        if cause
+            .downcast_ref::<audiovek::BoseError>()
+            .is_some_and(audiovek::BoseError::is_no_answer)
+        {
+            break;
+        }
+    }
+    causes.join(": ")
 }
 
 /// The window refused the connection: the session would switch a
@@ -1905,8 +1922,9 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                     }
                 }
                 Err(e) => {
-                    model.party_error = Some(format!("{e:#}"));
-                    model.log_error(format!("swap left and right: {e:#}"));
+                    let error = swap_error_text(&e);
+                    model.log_error(format!("swap left and right: {error}"));
+                    model.party_error = Some(error);
                     // It stopped on the other speaker: show that one.
                     let moved = e
                         .downcast_ref::<audiovek_gui::services::swap::MovedTo>()
@@ -2241,6 +2259,18 @@ mod tests {
         assert!(
             matches!(&m.connection, ConnectionState::Error(e) if *e == t!("hero-failed-unreachable"))
         );
+        // So does one that accepted the connection and does not answer.
+        apply(
+            &mut m,
+            AppMsg::Connect(LOST.to_owned()),
+            Outcome::Snapshot(Err(audiovek::BoseError::Io(
+                std::io::ErrorKind::WouldBlock.into(),
+            )
+            .into())),
+        );
+        assert!(
+            matches!(&m.connection, ConnectionState::Error(e) if *e == t!("hero-failed-no-answer"))
+        );
     }
 
     #[test]
@@ -2468,6 +2498,51 @@ mod tests {
         // Once it is back, the old error goes.
         before_call(&mut m, &AppMsg::Connect(LOST.to_owned()));
         assert_eq!(m.party_error, None);
+    }
+
+    #[test]
+    fn a_failed_swap_shows_every_cause_but_the_os_error_of_a_silent_speaker() {
+        use audiovek::BoseError;
+        use audiovek_gui::services::swap::MovedTo;
+        let failed = |e: BoseError| {
+            anyhow::Error::from(e)
+                .context("join A to B")
+                .context(MovedTo(LOST.to_owned()))
+        };
+        // What the page and the log show.
+        let shown = |e: anyhow::Error| {
+            let mut m = model();
+            let peer = audiovek::BdAddr::from_canonical(LOST).unwrap();
+            apply(
+                &mut m,
+                AppMsg::SwapStereo { peer, source: None },
+                Outcome::Party {
+                    result: Err(e),
+                    restart: None,
+                },
+            );
+            let logged = m.log.last().unwrap().message.clone();
+            (m.party_error.unwrap(), logged)
+        };
+        let silent = || BoseError::Io(std::io::ErrorKind::WouldBlock.into());
+        let text = format!(
+            "stopped after moving to {LOST}: join A to B: the device did not answer in time"
+        );
+        assert_eq!(
+            shown(failed(silent())),
+            (text.clone(), format!("swap left and right: {text}"))
+        );
+        // Every other error reads as `{e:#}`, its causes included.
+        let refused = || BoseError::Connect {
+            address: LOST.to_owned(),
+            source: std::io::Error::other("Connection refused"),
+        };
+        let text = format!("{:#}", failed(refused()));
+        assert!(text.ends_with(": Connection refused: Connection refused"));
+        assert_eq!(
+            shown(failed(refused())),
+            (text.clone(), format!("swap left and right: {text}"))
+        );
     }
 
     #[test]

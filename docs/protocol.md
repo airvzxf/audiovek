@@ -179,8 +179,13 @@ library does not do, did add them on a SoundLink Color II, although
 Windows had set up none of its services: it returned 4 records, the
 same lookup in the records Windows keeps, empty until then, returned
 them right after, and none of the library's 10 connections of the next
-66 s asked the speaker again (USB capture; seen once, 2026-12-21). How
-long Windows keeps them is not known.
+66 s asked the speaker again (USB capture of one run, 2026-12-21). On
+another SoundLink Color II (firmware 4.0.1, 2026-12-23), also with none
+of its services set up and no records kept, not even after looking up
+the serial ports on the device, the same lookup added the same 4
+records, and the lookup in the records Windows keeps still returned them
+30 minutes later without asking the speaker again. How much longer
+Windows keeps them is not known.
 
 Winsock reports a refused channel as `WSAEHOSTDOWN` (Linux:
 `ECONNREFUSED`), a busy one as `WSAEADDRINUSE`, a device that does not
@@ -1848,10 +1853,11 @@ RFCOMM client that reads every byte of each reply.
 
 **The speaker switches itself off at its 10th RFCOMM connection to
 channel 8, or at its 9th while other channels are open.** On one
-speaker, every count seen fits this rule. Every opening and every
-closing of a connection to channel 8 uses one of 19 places for good,
-so each connection uses two. A few other channels each take one of the
-places while they are open and give it back when they close:
+speaker, every count seen fits this rule, and so do the runs from
+Windows 11 on a second one. Every opening and every closing of a
+connection to channel 8 uses one of 19 places for good, so each
+connection uses two. A few other channels each take one of the places
+while they are open and give it back when they close:
 
 * the phonebook (PBAP) channel the speaker opens to the computer
   after the hands-free link comes up, when the computer offers PBAP
@@ -1865,12 +1871,15 @@ A2DP channel needs a free place at that moment, even though an open
 A2DP stream then takes none; a request the speaker refuses needs none.
 The speaker switches itself off at the first request that needs a
 place when none is left: an opening or a closing on channel 8, or a
-new AVRCP or A2DP channel it would accept. AVRCP and music playing
-were only tested with the PBAP channel open.
+new AVRCP or A2DP channel it would accept. Music playing while AVRCP is
+closed, and a new AVRCP channel when no place is left, were only tested
+with the PBAP channel open.
 
-Verified on one SoundLink Color II (firmware 4.0.1, 2026-12-12 to
-2026-12-15), with the phone's Bluetooth off and the laptop opening one
-connection after another, each row seen at least twice:
+The first four rows were measured from Linux on one SoundLink Color II
+(firmware 4.0.1, 2026-12-12 to 2026-12-15), with the phone's Bluetooth
+off and the laptop opening one connection after another, each row seen
+at least twice. The last two were measured from Windows 11 on another
+speaker, as described below the table:
 
 | Open during the laptop's connections             | The speaker switches off at |
 | ------------------------------------------------ | --------------------------- |
@@ -1878,6 +1887,8 @@ connection after another, each row seen at least twice:
 | PBAP (with HFP), with or without music playing   | the opening of the 10th     |
 | PBAP and AVRCP, no music playing                 | the closing of the 9th      |
 | PBAP and AVRCP, music playing                    | the opening of the 9th      |
+| HFP, A2DP and AVRCP, no PBAP, no music playing   | the opening of the 10th     |
+| HFP, A2DP and AVRCP, no PBAP, music playing      | the closing of the 9th      |
 
 The older observations further down that ended at the 9th connection
 did not record which of these channels were open.
@@ -1888,8 +1899,32 @@ connections to channel 8 and no other channel open, every one answered;
 the speaker never answered the DISC frame of the 10th and beeped 2.5 s
 later, the link dropped at its 20 s supervision timeout, and the 11th
 command got no answer. Windows had the speaker's link key from Linux
-and had set up none of its services, so the limit with its audio
-channels open there is not known.
+and had set up none of its services.
+
+The last two rows were measured from Windows 11 (Intel AC 9260 adapter,
+2026-12-23) on the speaker of that 2026-12-21 run, not the one of the
+first four rows; model and firmware are the same. It was paired in the
+normal way from the Windows Settings, so that Windows set up its audio
+services: HFP, A2DP and AVRCP were open in every run, and PBAP was not,
+because Windows set up no such service. Windows opened the channels in
+the first of the four runs, right after the pairing; in the other three
+the speaker did, when it reconnected by itself after being switched on.
+Each row was seen in both of its two runs, with the phone's Bluetooth
+off, the count starting from zero and the command-line tool run once per
+connection:
+
+* No music playing (the A2DP stream open but not started): 9 connections
+  and AVRCP use the 19 places, so the opening of the 10th finds none.
+* Music playing (a 400 Hz tone over A2DP, without a gap during the whole
+  run): the opening of the 9th takes the last place (9 openings, 8
+  closings, AVRCP and the music), so its closing finds none. The AVRCP
+  play status Windows gave the speaker was "Stopped" all the time.
+
+In the four runs the beep came 2.1 to 2.5 s after that last opening or
+closing, and the link dropped at its 20 s supervision timeout. The
+laptop was the central, also when the speaker had reconnected by itself.
+A play status of "Playing" and a call (an open SCO link) were not tested
+in these runs.
 
 On a closing, the speaker acknowledges the RFCOMM DISC frame at the
 baseband but never answers it (no UA). On an opening, it accepts the
