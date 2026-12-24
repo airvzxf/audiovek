@@ -652,7 +652,8 @@ const AUDIO_PROFILE_UUIDS: [&str; 4] = [
 /// Disconnect this computer's audio profiles from the device at
 /// `address` (`org.bluez.Device1.DisconnectProfile`), keeping the
 /// Bluetooth link the open control connection uses. Returns how many
-/// profiles BlueZ disconnected. Blocking.
+/// requests BlueZ accepted; BlueZ (5.88) also accepts one for a
+/// profile that is not connected. Blocking.
 pub fn disconnect_audio_profiles(address: &str) -> Result<usize> {
     let path = device_object_path(address)?;
     let mut disconnected = 0;
@@ -665,7 +666,7 @@ pub fn disconnect_audio_profiles(address: &str) -> Result<usize> {
         );
         match result {
             Ok(_) => disconnected += 1,
-            // "Not connected" and the like: nothing to drop.
+            // Refused or timed out: only logged, the others go on.
             Err(e) => tracing::debug!(target: "bluez", "DisconnectProfile {uuid}: {e}"),
         }
     }

@@ -1439,14 +1439,7 @@ impl DeviceService for RealService {
                 // at the join while this computer had an audio link
                 // too; without the audio profiles the link survives.
                 let address = self.inner.lock().address.clone().unwrap_or_default();
-                match crate::services::bluetooth::disconnect_audio_profiles(&address) {
-                    Ok(0) => {}
-                    Ok(n) => {
-                        tracing::info!(target: "party", "dropped {n} audio profiles before the join");
-                        std::thread::sleep(PROFILE_DROP_SETTLE);
-                    }
-                    Err(e) => tracing::warn!(target: "party", "drop the audio profiles: {e}"),
-                }
+                drop_audio_profiles(&address);
                 source
             }
             None => crate::services::bluetooth::adapter_address()
@@ -1510,6 +1503,21 @@ impl DeviceService for RealService {
 /// Wait after dropping this computer's audio profiles, before a join.
 const PROFILE_DROP_SETTLE: Duration = Duration::from_secs(2);
 
+/// Ask BlueZ to disconnect this computer's audio profiles from the
+/// speaker at `address`, and wait [`PROFILE_DROP_SETTLE`] when it
+/// accepted any request, which it does even with no profile connected.
+/// No failure reaches the caller, which goes on without the drop.
+fn drop_audio_profiles(address: &str) {
+    match crate::services::bluetooth::disconnect_audio_profiles(address) {
+        Ok(0) => {}
+        Ok(n) => {
+            tracing::info!(target: "party", "asked BlueZ to disconnect {n} audio profiles of {address}");
+            std::thread::sleep(PROFILE_DROP_SETTLE);
+        }
+        Err(e) => tracing::warn!(target: "party", "drop the audio profiles of {address}: {e}"),
+    }
+}
+
 impl RealService {
     /// The steps of [`DeviceService::swap_stereo`], in the order that
     /// worked on two SoundLink Color II (firmware 4.0.1) with this
@@ -1563,6 +1571,13 @@ impl RealService {
         self.wait_quiet(&new, source).map_err(moved)?;
 
         swap::set_stage(Some(SwapStage::Joining));
+        if source.is_some() {
+            // A precaution: `move_source` dropped this computer's audio
+            // about a minute ago, and the speaker or the system could
+            // have connected it again since then. With this computer as
+            // the source, the speaker needs that link.
+            drop_audio_profiles(&new);
+        }
         let source_address = source.unwrap_or(computer);
         self.with_device(|dev| {
             require_party_mode(dev, experimental)?;
@@ -1602,15 +1617,7 @@ impl RealService {
         // only the control connection. The speaker connects this
         // computer's audio again along with the phone, so drop it
         // once more afterwards.
-        let drop_audio = || match bluetooth::disconnect_audio_profiles(new) {
-            Ok(0) => {}
-            Ok(n) => {
-                tracing::info!(target: "party", "dropped {n} audio profiles of {new}");
-                std::thread::sleep(PROFILE_DROP_SETTLE);
-            }
-            Err(e) => tracing::warn!(target: "party", "drop the audio profiles: {e}"),
-        };
-        drop_audio();
+        drop_audio_profiles(new);
         self.with_device(|dev| dev.connect_device(phone))
             .map_err(|e| {
                 e.context(format!(
@@ -1618,7 +1625,7 @@ impl RealService {
                 ))
             })?;
         std::thread::sleep(swap::LINK_SETTLE);
-        drop_audio();
+        drop_audio_profiles(new);
         Ok(())
     }
 
