@@ -17,7 +17,8 @@ the project uses [Semantic Versioning](https://semver.org/).
   `AUDIOVEK_FEATURE_AUDIO_MODE_FAVORITES` (15).
 * The profile of the Bose QuietComfort Headphones (2nd Gen) (product
   `0x4083`, firmware 10.12.14): audio modes Quiet, Aware, Immersion and
-  Cinema with seven editable slots, self voice, equalizer and the
+  Cinema with seven editable slots, self voice, equalizer, pairing mode,
+  the play and pause keys, the volume notifications of `--watch` and the
   shortcut (voice assistant, Spotify, immersive audio, off). The
   headphones use audio modes instead of the QC35 noise-cancelling
   levels and do not remember the last mode, so `--remember-mode` is
@@ -29,6 +30,13 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 * Library (breaking): `Feature::ALL` grows from 15 to 16 features, so its
   type is now `[Feature; 16]`.
+* Desktop app: with a phone as the music source, swapping left and right
+  disconnects this computer's audio from the speaker once more, right
+  before the speakers join again. Until now the last time was about a
+  minute earlier, and with an audio link opened since then the speaker
+  could drop this computer at the join. It is a precaution: in the two
+  swaps measured with a phone, no audio link was opened again before the
+  join.
 
 ### Fixed
 
@@ -69,6 +77,20 @@ the project uses [Semantic Versioning](https://semver.org/).
   once per second whether the phone is connected (`04 05`). A phone that
   does not connect can still take the 15 s. Disconnecting and removing a
   device wait as before.
+* A clear message when a device accepts the connection and then does not
+  answer. The command-line tool used to end with the system's error,
+  `i/o error: Resource temporarily unavailable (os error 11)` on Linux
+  and `os error 10035` on Windows, and the desktop app showed the same
+  text. The command-line tool now says that the device accepted the
+  connection but did not answer, and the desktop app that it does not
+  answer; both say to check that it is still on, or to switch it off and
+  on again. A later command that gets no answer says `the device did not
+  answer in time`, and so does swapping left and right in the desktop
+  app. C programs get that text in `message`, with the same code (-12).
+  In the library, `BoseError::is_no_answer`, new, tells this case apart;
+  the error is still a `BoseError::Io` with the same system error
+  inside. Seen with a SoundLink Color II from Windows 11; the new
+  message was tested from Linux with the same model.
 
 ## [0.18.0][] - 2026-12-21
 

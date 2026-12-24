@@ -65,7 +65,7 @@ const MATRIX: [(&str, Predicate, &[u16]); 15] = [
     (
         "pairing_toggle",
         has_pairing_toggle,
-        &[QC35, QC35_II, SLC_II, QC_ULTRA, NC700],
+        &[QC35, QC35_II, SLC_II, QC_ULTRA, NC700, QC2G],
     ),
     ("party_mode", has_party_mode, &[SLC_II]),
 ];
