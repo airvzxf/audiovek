@@ -1597,6 +1597,19 @@ favourite modes: removing the star of Aware (slot 1) in the Bose app
 changed `00 07` to `00 05`. `1f 02` reads the same in the three built-in
 modes, and did not change when a mode was added, edited or deleted.
 
+On the QuietComfort Headphones (2nd Gen), firmware 10.12.14+gde0210e,
+`1f 08` has 11 slots (`0b`) and the write works:
+
+```text
+> 1f 08 02 03 0b 00 0f
+< 1f 08 03 03 0b 00 0f
+```
+
+The Action button cycles the favourite modes: with `00 07` (slots 0-2)
+it went Quiet -> Aware -> Immersion -> Quiet, skipping Cinema; after
+starring Cinema (`00 0f`) it went Quiet -> Aware -> Immersion -> Cinema
+-> Quiet. Restoring `00 07` removed Cinema from the cycle.
+
 `1f 05 02 01 xx` sets "Remember my mode" (verified).
 
 ### Audio modes on the QC45
@@ -1651,7 +1664,7 @@ known ones are in the sections above. Some others:
 | `00 11`    | `00` + own address                           |                              |
 | `04 09`    | the laptop's address                         | the requesting device?       |
 | `05 0f`    | `00`/`01`/`02`                               | immersive audio, see below   |
-| `05 11`    | 98 bytes                                     | unknown                      |
+| `05 11`    | 98 bytes                                     | unknown; see 2nd Gen's note  |
 | `07 01`    | `08 73`                                      | unknown                      |
 | `0d 01`    | `1f 83`                                      | unknown                      |
 | `12 09`    | a PEM public key                             | authentication               |
@@ -1788,6 +1801,50 @@ and equalizer writes were verified. The battery-prompt write is ignored.
 `01 09` reads the 11-byte QC45 payload and writes work for voice
 assistant (`01`), Spotify (`10`), immersive audio (`13`) and off (`0e`);
 battery level (`03`) and noise cancelling (`02`) were ignored.
+
+Further captures on 2026-12-23, same firmware:
+
+Pairing mode (`04 08`) writes work:
+
+```text
+> 04 08 05 01 01
+< 04 08 07 00
+> 04 08 01 00
+< 04 08 03 01 01
+> 04 08 05 01 00
+< 04 08 07 00
+> 04 08 01 00
+< 04 08 03 01 00
+```
+
+Media keys: `05 03 05 01 01` (play) while playing returned ERROR `06`
+without locking the media keys; `05 03 05 01 02` (pause) paused; `05 03
+05 01 01` while paused played. Volume notifications: no `05 05`
+notifications arrived in 20 s without a subscription while the volume
+controls were pressed; after `09 02` subscription, `05 05` notifications
+`[1f 11]` and `[1f 0f]` arrived.
+
+garionberg then ran the command-line tool on these headphones, same
+firmware (comment on #272). `--pairing on` put them in pairing mode, and
+after `--pairing off`, `04 08 01 00` read `04 08 03 01 00`.
+`--send-media-key pause` paused the music and, repeated while it was
+paused, sent play and resumed it. `--watch 30` subscribed with
+`09 02 02 04 01 05 02 37` (mask `01`, blocks 0, 1, 2, 4, 5, 9, 16 and
+18), and the volume controls sent `05 05` notifications: `[1f 10]` at
+6.9 s and `[1f 0e]` at 8.3 s.
+
+`1f 0a` reads `1f 0a 03 05 00 00 00 00 01`; byte 2 is `00` off, `01`
+still and `02` motion. The first byte was `00` or `0a` depending on the
+state and is not decoded. The app's notifications carried `1f 0a [00 00
+01 00 01]` for Still and `1f 0a [00 00 02 00 01]` for Motion.
+
+`05 11` returns a 98-byte payload. Running "Calibrate Immersive Audio"
+in the Bose app changed only `05 11`; all other settings, slots,
+favourites, mode, volume and `--info` stayed the same. In the 98-byte
+payload, byte 0 changed `00` to `01`, bytes 50-59 and 62-65 changed, and
+bytes 80-81 and 96-97 changed from `ff ff` to `f7 9d`. The calibrated
+state persisted across a Bluetooth disconnect/reconnect. The semantics
+are unknown and the app offered no reset.
 
 ### SoundLink Color II
 

@@ -397,7 +397,10 @@ pub static PROFILES: &[Profile] = &[
         // current mode's level but a write is answered with ERROR
         // `05`; `01 0e`, `01 0f`, `01 14`, `05 0f`, `01 18`, `01 1b`
         // and `04 0b` answer ERROR `04`. The battery-prompt write is
-        // ignored; `1f 05` is answered with ERROR `04`.
+        // ignored; `1f 05` is answered with ERROR `04`. Pairing mode
+        // (`04 08`) writes work. Media keys: `01` only plays and `02`
+        // only pauses, without locking the keys; volume notifications
+        // need a subscription.
         product_id: QC_HEADPHONES_2ND_GEN,
         name: "QuietComfort Headphones (2nd Gen)",
         features: &[
@@ -413,7 +416,9 @@ pub static PROFILES: &[Profile] = &[
             (F::AutoPlayPause, NO),
             (F::AutoAnswer, NO),
             (F::Shortcut, YES),
+            (F::PairingToggle, YES),
             (F::PartyMode, NO),
+            (F::PauseKey, YES),
         ],
         // Written on hardware: voice assistant, Spotify, immersive
         // audio and off. Battery level (`03`) and noise cancelling
@@ -427,6 +432,8 @@ pub static PROFILES: &[Profile] = &[
         // Slot 11 is answered with ERROR `08`.
         audio_mode_slots: Some(11),
         remember_audio_mode: false,
+        volume_subscription: true,
+        play_pause_by_state: true,
         ..BASE
     },
     Profile {
@@ -555,6 +562,7 @@ mod tests {
         assert!(is_unsupported(QC45_HEADPHONES, Feature::PauseKey));
         assert!(!is_unsupported(SOUNDLINK_COLOR_II, Feature::PauseKey));
         assert!(!is_unsupported(NC700_HEADPHONES, Feature::PauseKey));
+        assert!(!is_unsupported(QC_HEADPHONES_2ND_GEN, Feature::PauseKey));
         assert!(!is_unsupported(0x0000, Feature::PauseKey));
     }
 
@@ -563,6 +571,7 @@ mod tests {
         assert!(quirk(QC_ULTRA_HEADPHONES, |p| p.play_pause_by_state));
         assert!(quirk(NOISE_CANCELLING_20, |p| p.play_pause_by_state));
         assert!(quirk(SOUNDLINK_COLOR_II, |p| p.play_pause_by_state));
+        assert!(quirk(QC_HEADPHONES_2ND_GEN, |p| p.play_pause_by_state));
         assert!(!quirk(QC45_HEADPHONES, |p| p.play_pause_by_state));
         assert!(!quirk(NOISE_CANCELLING_14, |p| p.play_pause_by_state));
         assert!(!quirk(NC700_HEADPHONES, |p| p.play_pause_by_state));
@@ -590,7 +599,9 @@ mod tests {
         assert_eq!(support(id, Feature::Equalizer), Support::Supported);
         assert_eq!(support(id, Feature::SelfVoice), Support::Supported);
         assert_eq!(support(id, Feature::Shortcut), Support::Supported);
+        assert_eq!(support(id, Feature::PairingToggle), Support::Supported);
         assert_eq!(support(id, Feature::PartyMode), Support::Unsupported);
+        assert_eq!(support(id, Feature::PauseKey), Support::Supported);
         assert!(!remembers_audio_mode(id));
         assert!(remembers_audio_mode(QC_ULTRA_HEADPHONES));
         assert!(remembers_audio_mode(0x0000));
@@ -607,7 +618,7 @@ mod tests {
         };
         assert_eq!(
             with(|p| p.volume_subscription),
-            [QC_ULTRA_HEADPHONES, NC700_HEADPHONES]
+            [QC_ULTRA_HEADPHONES, QC_HEADPHONES_2ND_GEN, NC700_HEADPHONES]
         );
         assert_eq!(with(|p| p.avrcp_player), [SOUNDLINK_COLOR_II]);
         assert_eq!(with(|p| p.speaker), [SOUNDLINK_COLOR_II]);
