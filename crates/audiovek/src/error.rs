@@ -103,8 +103,11 @@ pub enum BoseError {
     #[error("connection is closed")]
     Closed,
 
-    /// Catch-all for unexpected `std::io::Error`s from `read`/`write`.
-    #[error("i/o error: {0}")]
+    /// Catch-all for `std::io::Error`s from `read`/`write`: a device
+    /// that did not answer in time (see
+    /// [`BoseError::is_no_answer`]), whose text says so instead of
+    /// the OS error, or an unexpected error.
+    #[error("{}", io_text(.0))]
     Io(#[from] std::io::Error),
 
     /// The device answered a request with an ERROR packet (for
@@ -139,6 +142,20 @@ impl BoseError {
         )
     }
 
+    /// True when the connection is open and the device did not answer,
+    /// or did not take the data sent to it, before the socket's timeout
+    /// expired: a [`BoseError::Io`] of kind
+    /// [`WouldBlock`](std::io::ErrorKind::WouldBlock), which is `EAGAIN`
+    /// on Linux and `WSAEWOULDBLOCK` on Windows. It does not say why the
+    /// device is silent.
+    ///
+    /// A command whose final RESULT does not arrive within its own time
+    /// limit is of kind [`TimedOut`](std::io::ErrorKind::TimedOut), and
+    /// does not count.
+    pub fn is_no_answer(&self) -> bool {
+        matches!(self, BoseError::Io(e) if is_would_block(e))
+    }
+
     /// Integer error code for the C FFI. Stable across versions;
     /// new variants append.
     #[doc(hidden)]
@@ -159,6 +176,20 @@ impl BoseError {
             BoseError::DeviceError { .. } => -13,
             BoseError::Unreachable { .. } => -14,
         }
+    }
+}
+
+/// See [`BoseError::is_no_answer`].
+fn is_would_block(error: &std::io::Error) -> bool {
+    error.kind() == std::io::ErrorKind::WouldBlock
+}
+
+/// The text of [`BoseError::Io`].
+fn io_text(error: &std::io::Error) -> String {
+    if is_would_block(error) {
+        "the device did not answer in time".to_string()
+    } else {
+        format!("i/o error: {error}")
     }
 }
 
@@ -209,5 +240,71 @@ mod tests {
         ] {
             assert!(error.reached_device(), "{error:?}");
         }
+    }
+
+    /// `error` as a [`BoseError::Io`] reads as a device that did not
+    /// answer, and is otherwise the same error as before that text.
+    fn assert_no_answer(error: std::io::Error) {
+        use std::error::Error;
+        let (os_code, os_text) = (error.raw_os_error(), error.to_string());
+        let error = BoseError::from(error);
+        assert_eq!(error.to_string(), "the device did not answer in time");
+        assert!(error.is_no_answer());
+        assert!(error.reached_device());
+        assert_eq!(error.rc_code(), -12);
+        assert_eq!(error.source().unwrap().to_string(), os_text);
+        let BoseError::Io(io) = error else {
+            panic!("not an i/o error: {error:?}");
+        };
+        assert_eq!(io.kind(), std::io::ErrorKind::WouldBlock);
+        assert_eq!(io.raw_os_error(), os_code);
+    }
+
+    #[test]
+    fn an_expired_receive_timeout_reads_as_no_answer() {
+        assert_no_answer(std::io::ErrorKind::WouldBlock.into());
+        // EAGAIN.
+        #[cfg(target_os = "linux")]
+        assert_no_answer(std::io::Error::from_raw_os_error(11));
+        // WSAEWOULDBLOCK.
+        #[cfg(windows)]
+        assert_no_answer(std::io::Error::from_raw_os_error(10035));
+    }
+
+    #[test]
+    fn other_io_errors_show_the_os_error() {
+        use std::io::{Error, ErrorKind};
+        for (error, text) in [
+            (
+                Error::new(ErrorKind::TimedOut, "the device sent no final result"),
+                "i/o error: the device sent no final result",
+            ),
+            (ErrorKind::TimedOut.into(), "i/o error: timed out"),
+            (
+                ErrorKind::ConnectionReset.into(),
+                "i/o error: connection reset",
+            ),
+        ] {
+            let error = BoseError::Io(error);
+            assert_eq!(error.to_string(), text);
+            assert!(!error.is_no_answer(), "{error:?}");
+        }
+        assert!(!BoseError::InitFailed.is_no_answer());
+    }
+
+    #[test]
+    fn a_device_that_takes_a_request_and_does_not_answer_gives_that_text() {
+        use std::io::Read;
+        let (mut client, mut device) = crate::test_util::MemoryStream::pair();
+        client
+            .set_read_timeout(Some(std::time::Duration::from_millis(50)))
+            .unwrap();
+        let error = crate::protocol::get_battery_level(&mut client).unwrap_err();
+        assert_eq!(error.to_string(), "the device did not answer in time");
+        assert!(error.is_no_answer());
+        // The request did reach the device.
+        let mut request = [0u8; 4];
+        device.read_exact(&mut request).unwrap();
+        assert_eq!(request, [0x02, 0x02, 0x01, 0x00]);
     }
 }
