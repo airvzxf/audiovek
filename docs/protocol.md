@@ -1659,7 +1659,7 @@ known ones are in the sections above. Some others:
 | `00 11`    | `00` + own address                           |                              |
 | `04 09`    | the laptop's address                         | the requesting device?       |
 | `05 0f`    | `00`/`01`/`02`                               | immersive audio, see below   |
-| `05 11`    | 98 bytes                                     | unknown; calibration data on the 2nd Gen, see its device note |
+| `05 11`    | 98 bytes                                     | unknown; see 2nd Gen's note  |
 | `07 01`    | `08 73`                                      | unknown                      |
 | `0d 01`    | `1f 83`                                      | unknown                      |
 | `12 09`    | a PEM public key                             | authentication               |
@@ -1818,6 +1818,15 @@ without locking the media keys; `05 03 05 01 02` (pause) paused; `05 03
 notifications arrived in 20 s without a subscription while the volume
 controls were pressed; after `09 02` subscription, `05 05` notifications
 `[1f 11]` and `[1f 0f]` arrived.
+
+garionberg then ran the command-line tool on these headphones, same
+firmware (comment on #272). `--pairing on` put them in pairing mode, and
+after `--pairing off`, `04 08 01 00` read `04 08 03 01 00`.
+`--send-media-key pause` paused the music and, repeated while it was
+paused, sent play and resumed it. `--watch 30` subscribed with
+`09 02 02 04 01 05 02 37` (mask `01`, blocks 0, 1, 2, 4, 5, 9, 16 and
+18), and the volume controls sent `05 05` notifications: `[1f 10]` at
+6.9 s and `[1f 0e]` at 8.3 s.
 
 `1f 0a` reads `1f 0a 03 05 00 00 00 00 01`; byte 2 is `00` off, `01`
 still and `02` motion. The first byte was `00` or `0a` depending on the
