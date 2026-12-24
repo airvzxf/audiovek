@@ -26,6 +26,17 @@ the project uses [Semantic Versioning](https://semver.org/).
   refused and `--device-status` omits it. `get_audio_modes_for` and
   `BoseDevice::audio_modes_for` read a product's slot count, so the
   command-line tool lists all 11 slots.
+* Desktop app: a "Profiles" group for the headphones with
+  noise-cancelling levels (QC35 series), right before the headset
+  controls. Each of the four profiles (Focus, Travel, Home and Quiet)
+  sets the noise cancelling, the voice prompts and the auto-off in one
+  go; the one marked is the one whose settings the headphones report.
+  Below them, the quiet mode uses the settings of the Quiet profile;
+  turning it off brings back the three settings from before, also after
+  closing the app, using another device, or an error half way through
+  turning it on. With the experimental features on, the group also shows
+  for products whose noise-cancelling levels nobody has tested. The
+  SoundLink Color II, the QC Ultra and the NC 700 do not have it.
 
 ### Changed
 

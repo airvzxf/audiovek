@@ -10,6 +10,7 @@
 pub mod model;
 pub mod modes;
 pub mod party;
+pub mod profiles;
 pub mod sessions;
 pub mod view;
 pub mod widgets;

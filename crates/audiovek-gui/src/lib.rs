@@ -16,8 +16,8 @@
 //! * BlueZ device discovery, also over `gio::DBus`, that lets
 //!   the user pick an address without leaving the app.
 //!
-//! * Persistent state (last-connected address, active profile) under
-//!   `~/.config/audiovek/state.json`.
+//! * Persistent state (last-connected address, last page, the settings
+//!   from before the quiet mode) under `~/.config/audiovek/state.json`.
 //!
 //! ## Architecture
 //!
@@ -48,12 +48,13 @@
 //! ## Screen tour
 //!
 //! The mockup is intentionally simple. A single toolbar at the top
-//! (menu / refresh / quiet-mode pill), then a stacked layout:
+//! (menu / refresh), then a stacked layout:
 //!
 //!   * Connection banner
 //!   * Hero battery card (left = identity, right = battery %)
 //!   * Quick setting tiles (NC / voice / language / auto-off)
-//!   * Profiles + Paired devices, side by side
+//!   * Profiles and quiet mode
+//!   * Paired devices
 //!   * Activity log
 //!
 //! Battery and connection state are also reflected in the tray

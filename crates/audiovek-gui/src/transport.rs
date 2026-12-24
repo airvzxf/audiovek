@@ -184,7 +184,26 @@ pub struct MockState {
     pub audio_modes: AudioModes,
     /// The simulated source plays; the play/pause keys switch it.
     pub playing: bool,
+    /// How many more requests of `DeviceService::status` and
+    /// `DeviceService::apply_settings` the simulated device answers;
+    /// `None`: all of them. For the tests of a change that fails half
+    /// way.
+    pub answers_left: Option<u8>,
 }
+
+impl MockState {
+    /// Count one of the requests of `answers_left`.
+    pub fn answer(&mut self) -> anyhow::Result<()> {
+        if let Some(left) = &mut self.answers_left {
+            anyhow::ensure!(*left > 0, NO_ANSWER);
+            *left -= 1;
+        }
+        Ok(())
+    }
+}
+
+/// The error of a simulated device that does not answer.
+pub const NO_ANSWER: &str = "no answer (simulated)";
 
 impl From<MockSeed> for MockState {
     fn from(seed: MockSeed) -> Self {
@@ -224,6 +243,7 @@ impl From<MockSeed> for MockState {
             party_mode: audiovek::PartyMode::Off,
             audio_modes: demo_audio_modes(),
             playing: true,
+            answers_left: None,
         }
     }
 }
