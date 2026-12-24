@@ -11,7 +11,8 @@ the project uses [Semantic Versioning](https://semver.org/).
 * Audio-mode favourites (`1f 08`): `AudioModeFavorites`,
   `get_audio_mode_favorites`, `set_audio_mode_favorites`,
   `BoseDevice::audio_mode_favorites`, `BoseDevice::set_audio_mode_favorites`,
-  `Feature::AudioModeFavorites` and the `--audio-mode-favorites` option.
+  `Feature::AudioModeFavorites`, `has_audio_mode_favorites` and the
+  `--audio-mode-favorites` option.
   `--device-status` prints the favourites. Verified on the QuietComfort
   Headphones (2nd Gen) and the QC Ultra. The C API has the new number
   `AUDIOVEK_FEATURE_AUDIO_MODE_FAVORITES` (15).

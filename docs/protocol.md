@@ -1592,11 +1592,11 @@ Other functions of the block:
 > 1f 08 01 00   < 1f 08 03 03 0a 00 07         # favourite modes
 ```
 
-`1f 08` is the number of slots (10) and a big-endian bit set of the
-favourite modes: removing the star of Aware (slot 1) in the Bose app
-changed `00 07` to `00 05`. `1f 02` reads the same in the three built-in
-modes, and did not change when a mode was added, edited or deleted. The
-write of `1f 08` is below.
+The payload of `1f 08` is the number of slots (10 on the QC Ultra) and a
+big-endian bit set of the favourite modes: removing the star of Aware
+(slot 1) in the Bose app changed `00 07` to `00 05`. `1f 02` reads the
+same in the three built-in modes, and did not change when a mode was
+added, edited or deleted. The write of `1f 08` is below.
 
 `1f 05 02 01 xx` sets "Remember my mode" (verified).
 

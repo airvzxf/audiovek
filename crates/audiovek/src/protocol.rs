@@ -1647,6 +1647,12 @@ pub fn get_audio_mode_favorites<I: BoseIo>(io: &mut I) -> BoseResult<AudioModeFa
 /// it from [`get_audio_mode_favorites`]. The QuietComfort Headphones
 /// (2nd Gen) answer another count, or an empty mask, with ERROR `08`.
 /// Verified on the same devices as the read.
+///
+/// # Errors
+///
+/// Returns [`BoseError::InvalidArgument`], without sending anything,
+/// when `slot_count` is above 16 or the mask has bits from `slot_count`
+/// up.
 pub fn set_audio_mode_favorites<I: BoseIo>(
     io: &mut I,
     favorites: &AudioModeFavorites,
