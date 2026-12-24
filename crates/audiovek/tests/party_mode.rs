@@ -15,7 +15,8 @@ use std::thread;
 use std::time::Duration;
 
 use audiovek::protocol::{
-    disconnect_device, get_battery_level, get_party_mode, join_party, set_party_mode,
+    disconnect_device, get_battery_level, get_party_mode, join_party, join_party_tracked,
+    leave_party, set_party_mode,
 };
 use audiovek::{BdAddr, BoseError, PartyMode};
 
@@ -132,7 +133,13 @@ fn join_reports_error_0d_when_the_peer_does_not_answer() {
             error.extend_from_slice(&PROMPTS_ON);
             answer(device, &error);
         },
-        |client| join_party(client, BdAddr { b: BLACK }, BdAddr { b: LAPTOP }),
+        |client| {
+            let mut sent = false;
+            let peer = BdAddr { b: BLACK };
+            let result = join_party_tracked(client, peer, BdAddr { b: LAPTOP }, &mut sent);
+            assert!(sent, "the request reached the speaker");
+            result
+        },
     );
     assert!(
         matches!(
@@ -244,4 +251,32 @@ fn leave_is_a_disconnect_of_the_peer() {
         |client| disconnect_device(client, BdAddr { b: BLACK }),
     );
     result.expect("leave");
+}
+
+/// The RESULT confirms the separation; a speaker that sends none, here
+/// because its link is gone, does not.
+#[test]
+fn leave_tells_whether_the_speaker_confirmed_it() {
+    let request = || packet(&[0x04, 0x02, 0x05, 0x06], BLACK, &[]);
+    let leave = |client: &mut MemoryStream| leave_party(client, BdAddr { b: BLACK });
+    let confirmed = run_against_device(
+        move |device| {
+            expect_request(device, &request());
+            let mut reply = packet(&[0x04, 0x02, 0x07, 0x06], BLACK, &[]);
+            reply.extend(packet(&[0x04, 0x02, 0x06, 0x06], BLACK, &[]));
+            answer(device, &reply);
+        },
+        leave,
+    );
+    assert!(confirmed.expect("leave"));
+    let silent = run_against_device(
+        move |device| {
+            expect_request(device, &request());
+            device
+                .shutdown(std::net::Shutdown::Write)
+                .expect("shutdown");
+        },
+        leave,
+    );
+    assert!(!silent.expect("leave"));
 }

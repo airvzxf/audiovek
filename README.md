@@ -192,7 +192,7 @@ Session count (SoundLink Color II):
       --sessions        Print how many sessions a SoundLink Color II has left before it switches itself off, without connecting. Every command is one session
       --reset-sessions  Open sessions on a SoundLink Color II until it switches itself off, so that its count starts from zero. It then has to be put on charge and switched on with its button. Asks first
       --yes             Do not ask before --reset-sessions
-      --force           Run the command even when the count says its session switches the SoundLink Color II off
+      --force           Run the command even when the count says its session or its join switches a SoundLink Color II off
 ```
 
 When a device is connected but this computer has no audio stream to
@@ -570,6 +570,11 @@ starts from zero; do it before a party-mode session, with the speaker
 on charge. The count is kept in `~/.local/state/audiovek/session-count`
 (`$XDG_STATE_HOME/audiovek` when that is set). It is an upper bound:
 the CLI does not see the sessions the phone's Bose Connect app opens.
+A join uses places too, besides the sessions: the count takes 4 of the
+19 on each speaker while it lasts and gives 2 back when it ends, and
+`--party-join` is refused, unless `--force` is given, when one of the
+speakers has fewer than 4 free. The desktop app refuses "Join with…"
+and "Swap left/right" for the same reason.
 The desktop app shares this count: the speaker's page shows it and can
 reset it, and the window refuses the last session unless "Connect
 anyway" is clicked. The window's connection is one session while it

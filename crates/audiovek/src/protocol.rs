@@ -1756,10 +1756,19 @@ pub fn connect_device<I: BoseIo>(io: &mut I, address: BdAddr) -> BoseResult<()> 
 
 /// `int disconnect_device(int sock, bdaddr_t address)` in `based.c`.
 pub fn disconnect_device<I: BoseIo>(io: &mut I, address: BdAddr) -> BoseResult<()> {
+    leave_party(io, address).map(drop)
+}
+
+/// Separate the speaker `peer` from this one: the request of
+/// [`disconnect_device`], which also succeeds on a device that never
+/// sends the RESULT. True when the speaker sent it (`04 02 06 06 <peer>`
+/// on a SoundLink Color II, firmware 4.0.1), so the separation is
+/// confirmed; false when the caller has to check it.
+pub fn leave_party<I: BoseIo>(io: &mut I, peer: BdAddr) -> BoseResult<bool> {
     let mut send = [0u8; BYTES_POSITION_10];
     send[..4].copy_from_slice(&DISCONNECT_DEVICE_SEND_PREFIX);
-    send[BYTES_POSITION_4..BYTES_POSITION_4 + BT_ADDR_LEN].copy_from_slice(&address.b);
-    write_paired(io, &send, &address.b)
+    send[BYTES_POSITION_4..BYTES_POSITION_4 + BT_ADDR_LEN].copy_from_slice(&peer.b);
+    write_paired_confirmed(io, &send, &peer.b, PAIRED_RESULT_TIMEOUT, None)
 }
 
 /// Join the speaker `peer` to this one (party mode). No C counterpart.
@@ -1775,23 +1784,39 @@ pub fn disconnect_device<I: BoseIo>(io: &mut I, address: BdAddr) -> BoseResult<(
 /// `04 01 04 07 0d <peer> 01` instead, returned as
 /// [`BoseError::DeviceError`] with code `0x0d`.
 ///
-/// To leave party mode, disconnect `peer` with [`disconnect_device`].
+/// To leave party mode, disconnect `peer` with [`leave_party`].
 pub fn join_party<I: BoseIo>(io: &mut I, peer: BdAddr, source: BdAddr) -> BoseResult<()> {
-    join_party_within(io, peer, source, JOIN_PARTY_TIMEOUT)
+    join_party_tracked(io, peer, source, &mut false)
 }
 
-/// [`join_party`], waiting up to `limit` for the RESULT.
+/// [`join_party`], setting `sent` right before the request is written. An
+/// error with `sent` still false came before that, so no join can follow;
+/// after any other error the speakers may still finish the join.
+pub fn join_party_tracked<I: BoseIo>(
+    io: &mut I,
+    peer: BdAddr,
+    source: BdAddr,
+    sent: &mut bool,
+) -> BoseResult<()> {
+    join_party_within(io, peer, source, JOIN_PARTY_TIMEOUT, sent)
+}
+
+/// [`join_party_tracked`], waiting up to `limit` for the RESULT.
 fn join_party_within<I: BoseIo>(
     io: &mut I,
     peer: BdAddr,
     source: BdAddr,
     limit: Duration,
+    sent: &mut bool,
 ) -> BoseResult<()> {
     let mut send = [0u8; JOIN_PARTY_SEND_PREFIX.len() + 2 * BT_ADDR_LEN];
     send[..5].copy_from_slice(&JOIN_PARTY_SEND_PREFIX);
     send[5..5 + BT_ADDR_LEN].copy_from_slice(&peer.b);
     send[5 + BT_ADDR_LEN..].copy_from_slice(&source.b);
-    io.bose_send(&send)?;
+    // The two steps of `bose_send`.
+    io.bose_discard_pending()?;
+    *sent = true;
+    io.bose_write_all(&send)?;
 
     let deadline = Instant::now() + limit;
     loop {
@@ -2269,6 +2294,18 @@ fn write_paired_within<I: BoseIo>(
     limit: Duration,
     questions: Option<QuestionTimes>,
 ) -> BoseResult<()> {
+    write_paired_confirmed(io, send, address, limit, questions).map(drop)
+}
+
+/// [`write_paired_within`], telling a success the device confirmed (rules
+/// 2 and 7: true) from one it did not (rules 1 and 5: false).
+fn write_paired_confirmed<I: BoseIo>(
+    io: &mut I,
+    send: &[u8],
+    address: &[u8; 6],
+    limit: Duration,
+    questions: Option<QuestionTimes>,
+) -> BoseResult<bool> {
     io.bose_send(send)?;
 
     let first_byte_deadline = Instant::now() + PAIRED_FIRST_BYTE_TIMEOUT;
@@ -2276,7 +2313,7 @@ fn write_paired_within<I: BoseIo>(
         match read_first_byte(io)? {
             FirstByte::Byte(byte) => break byte,
             FirstByte::Timeout if Instant::now() < first_byte_deadline => {}
-            FirstByte::Timeout | FirstByte::Closed => return Ok(()),
+            FirstByte::Timeout | FirstByte::Closed => return Ok(false),
         }
     };
     let deadline = Instant::now() + limit;
@@ -2288,30 +2325,31 @@ fn write_paired_within<I: BoseIo>(
         unsent: None,
     };
     let outcome = wait_for_paired_result(io, send, packet, deadline, &mut questions);
-    if matches!(outcome, Ok(()) | Err(BoseError::DeviceError { .. })) {
+    if matches!(outcome, Ok(_) | Err(BoseError::DeviceError { .. })) {
         questions.read_past_answer(io);
     }
     outcome
 }
 
 /// Read packets, starting with `packet`, until one ends the wait of
-/// [`write_paired`] for the request `send`, or until `deadline`.
+/// [`write_paired`] for the request `send`, or until `deadline`. The
+/// result is that of [`write_paired_confirmed`].
 fn wait_for_paired_result<I: BoseIo>(
     io: &mut I,
     send: &[u8],
     mut packet: Packet,
     deadline: Instant,
     questions: &mut Questions<'_>,
-) -> BoseResult<()> {
+) -> BoseResult<bool> {
     let address = questions.address;
     let mut acknowledged = false;
     loop {
         let (header, payload) = packet;
         if questions.read_connected(header, &payload) {
-            return Ok(());
+            return Ok(true);
         }
         match check_reply(send[0], send[1], header, payload)? {
-            Some((OP_RESULT, result)) if result.starts_with(address) => return Ok(()),
+            Some((OP_RESULT, result)) if result.starts_with(address) => return Ok(true),
             Some((OP_PROCESSING, result)) if result.starts_with(address) && !acknowledged => {
                 acknowledged = true;
                 questions.start();
@@ -2320,7 +2358,7 @@ fn wait_for_paired_result<I: BoseIo>(
         }
         packet = match questions.next_packet(io, deadline) {
             Ok(packet) => packet,
-            Err(e) if acknowledged && is_receive_timeout(&e) => return Ok(()),
+            Err(e) if acknowledged && is_receive_timeout(&e) => return Ok(false),
             Err(e) => return Err(e),
         };
     }
@@ -3266,7 +3304,7 @@ mod tests {
 
         #[test]
         fn a_join_without_a_result_times_out() {
-            let join = |io: &mut _| join_party_within(io, PEER, SOURCE, LIMIT);
+            let join = |io: &mut _| join_party_within(io, PEER, SOURCE, LIMIT, &mut false);
             assert_timed_out(then_silence(&PROCESSING, join));
             assert_timed_out(then_flood(&PROCESSING, join));
         }
@@ -3277,6 +3315,13 @@ mod tests {
             let connect = |io: &mut _| write_paired_within(io, &CONNECT, &PEER.b, LIMIT, None);
             then_silence(&PROCESSING, connect).expect("silence");
             then_flood(&PROCESSING, connect).expect("flood");
+            // The caller can tell that it was not confirmed.
+            then_silence(&PROCESSING, |io| {
+                let confirmed = write_paired_confirmed(io, &CONNECT, &PEER.b, LIMIT, None)?;
+                assert!(!confirmed);
+                Ok(())
+            })
+            .expect("not confirmed");
         }
 
         #[test]

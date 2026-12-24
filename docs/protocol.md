@@ -2019,6 +2019,26 @@ not open channel 8 of this speaker in the cases tried: the speaker or
 another headset connecting to the phone, and the app open on screen
 for 60 s.
 
+**Joining two speakers (party mode) uses places on both.** Measured on
+two speakers (firmware 4.0.1, 2026-12-24) with the laptop as the source,
+no sound, the phone's Bluetooth off, party mode only (no stereo) and
+both counts at zero before each run. Places used besides those of the
+laptop's own connections, on the speaker asked for the join and on the
+one joined to it:
+
+| Run                       | On the first speaker         | On the joined one                              |
+| ------------------------- | ---------------------------- | ---------------------------------------------- |
+| 4 joins and 4 separations | 8                            | 8                                              |
+| 4 joins and 3 separations | 10, still joined (seen once) | 8, after the first one had switched itself off |
+
+So every join that finished left 2 places used on each speaker, however
+it ended, and took 4 on the first one while it lasted. Not measured:
+what it takes on the joined speaker while it lasts, whether the 2 that
+stay are used at the join or at the separation, a join that fails,
+stereo mode, music playing, and a phone as the source. The library
+counts 4 places on both speakers while a join lasts, in all of those
+cases too (see `session_count::JoinCounter`).
+
 After it powers on again from that switch-off, the speaker answers no
 request until a client sends the handshake (`00 01 01 00`): 8
 connections that sent only a battery query got no reply. Once one

@@ -410,10 +410,28 @@ impl BoseDevice {
         join_party(&mut self.conn, peer, source)
     }
 
+    /// [`BoseDevice::join_party`], setting `sent` right before the
+    /// request is written, as [`session_count::JoinCounter::join`] needs.
+    /// See [`protocol::join_party_tracked`].
+    pub fn join_party_tracked(
+        &mut self,
+        peer: BdAddr,
+        source: BdAddr,
+        sent: &mut bool,
+    ) -> BoseResult<()> {
+        protocol::join_party_tracked(&mut self.conn, peer, source, sent)
+    }
+
     /// Separate the speaker `peer` from this one, ending party or
     /// stereo mode. The same request as [`BoseDevice::disconnect_device`].
     pub fn leave_party(&mut self, peer: BdAddr) -> BoseResult<()> {
-        protocol::disconnect_device(&mut self.conn, peer)
+        self.leave_party_confirmed(peer).map(drop)
+    }
+
+    /// [`BoseDevice::leave_party`], telling whether the speaker confirmed
+    /// the separation. See [`protocol::leave_party`].
+    pub fn leave_party_confirmed(&mut self, peer: BdAddr) -> BoseResult<bool> {
+        protocol::leave_party(&mut self.conn, peer)
     }
 
     /// Party mode: off, party or stereo (SoundLink Color II).

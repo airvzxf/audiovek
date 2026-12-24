@@ -7,14 +7,17 @@
 //! until the speaker switches itself off, so that its count starts from
 //! zero; it runs in one call on the device thread, and the window reads
 //! how it goes from [`state`].
+//!
+//! Joining two of them (party mode) takes places on both: the device
+//! service counts it with [`join_counter`].
 
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use audiovek::session_count::{
-    sessions_left, OpenChannels, ResetEnd, ResetError, ResetEvent, ResetHost, SessionCounter,
-    SessionStore,
+    sessions_left, JoinCounter, OpenChannels, ResetEnd, ResetError, ResetEvent, ResetHost,
+    SessionCounter, SessionStore,
 };
 use audiovek::{BdAddr, BoseDevice, BoseResult};
 
@@ -88,6 +91,22 @@ pub fn counter(address: &str) -> Option<Counter> {
         tracing::warn!(target: "sessions", "no state folder: sessions are not counted");
     }
     Some(Counter::new(store, parsed, open))
+}
+
+/// The counts of the speaker at `address` and of `peer`, which joins it
+/// or is joined to it. Blocking.
+pub fn join_counter(address: &str, peer: BdAddr) -> JoinCounter {
+    let first = counter(address);
+    let second = counter(&crate::i18n::format_address(peer));
+    JoinCounter::new(
+        first.as_ref().map(|c| &c.sessions),
+        second.as_ref().map(|c| &c.sessions),
+    )
+}
+
+/// Log an error of the count file: it never stops what is counted.
+pub fn warn(e: &std::io::Error) {
+    tracing::warn!(target: "sessions", "cannot update the session count: {e}");
 }
 
 /// What the device page shows for the speaker at `address`; `None`
@@ -341,9 +360,7 @@ impl ResetHost for WindowHost<'_> {
                     waiting: true,
                 });
             }
-            ResetEvent::Store(e) => {
-                tracing::warn!(target: "sessions", "cannot update the session count: {e}");
-            }
+            ResetEvent::Store(e) => warn(e),
             _ => {}
         }
     }

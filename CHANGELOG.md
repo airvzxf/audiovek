@@ -16,6 +16,13 @@ the project uses [Semantic Versioning](https://semver.org/).
   `--device-status` prints the favourites. Verified on the QuietComfort
   Headphones (2nd Gen) and the QC Ultra. The C API has the new number
   `AUDIOVEK_FEATURE_AUDIO_MODE_FAVORITES` (15).
+* Library: `session_count::JoinCounter` counts the places a join takes on
+  two SoundLink Color II, and `SessionCounter::read_mode` corrects the
+  count with the party mode a speaker reports. `SessionStore::count` and
+  `SessionCounter::count` also tell whether a join is counted.
+  `join_party_tracked` tells whether a join that failed was sent, and
+  `leave_party` whether the speaker confirmed the separation; both are
+  methods of `BoseDevice` too (`leave_party_confirmed`).
 * The profile of the Bose QuietComfort Headphones (2nd Gen) (product
   `0x4083`, firmware 10.12.14): audio modes Quiet, Aware, Immersion and
   Cinema with seven editable slots, self voice, equalizer, pairing mode,
@@ -41,6 +48,19 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+* The session count of a SoundLink Color II includes the places its joins
+  use (party mode); it said that more sessions were left than there were.
+  On two speakers, firmware 4.0.1, every join left 2 of the 19 places
+  used on each one and took 4 on the first one while it lasted. The
+  command-line tool and the desktop app now count 4 on both speakers
+  before a join and give 2 back when it ends: when the speaker confirms
+  the separation or its party mode reads off. A speaker found joined by
+  another program, such as the phone's app, is counted too.
+  `--party-join` is refused when a speaker has fewer than 4 free places,
+  unless `--force` is given, and so are the desktop app's join and its
+  left and right swap, the swap before it separates the speakers.
+  `--sessions` says when a join is taking places. The count file has a
+  new `joined` line for each joined speaker, which older versions ignore.
 * Without a folder to keep the session count in (on Linux, with neither
   `XDG_STATE_HOME` nor `HOME` set), the command-line tool no longer
   suggests `--reset-sessions`, which would leave the count unknown.

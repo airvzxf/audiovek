@@ -211,6 +211,7 @@ party-leave = Separate
 party-leave-unknown = Join the other speaker from this app to separate it here
 party-busy = Waiting for the speaker…
 party-error = The speaker did not do it
+party-no-places = { $name } ({ $address }) has fewer than the { $places } free places a join needs, by its session count: the join could switch it off. Connect to it here and start its count from zero (“Reset”), then try again.
 party-lockup-title = These speakers lock up now and then
 party-lockup-body = In party mode a SoundLink Color II sometimes stops responding, also with a phone and the Bose app. Switch it off and on again.
 party-volume-title = Volume

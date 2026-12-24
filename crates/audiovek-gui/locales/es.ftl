@@ -210,6 +210,7 @@ party-leave = Separar
 party-leave-unknown = Une la otra bocina desde esta aplicación para poder separarla aquí
 party-busy = Esperando a la bocina…
 party-error = La bocina no lo hizo
+party-no-places = Según su cuenta de sesiones, { $name } ({ $address }) tiene menos de los { $places } lugares libres que necesita una unión: la unión podría apagarla. Conéctate a ella aquí y empieza su cuenta desde cero (“Reiniciar”); después inténtalo de nuevo.
 party-lockup-title = Estas bocinas se bloquean a veces
 party-lockup-body = En modo fiesta una SoundLink Color II a veces deja de responder, también con un teléfono y la aplicación de Bose. Apágala y vuelve a encenderla.
 party-volume-title = Volumen

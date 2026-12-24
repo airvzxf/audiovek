@@ -7,16 +7,21 @@
 //! speaker off unless `--force` is given. `--sessions` prints the count
 //! without connecting, and `--reset-sessions` opens sessions until the
 //! speaker switches itself off, so that its count starts from zero.
+//!
+//! `--party-join` takes places on both speakers: [`Join`] counts them
+//! and refuses the join that would leave one without, also unless
+//! `--force` is given.
 
 use std::io::{BufRead, IsTerminal, Write};
 use std::time::Duration;
 
 use anyhow::{bail, Result};
 use audiovek::session_count::{
-    sessions_left, OpenChannels, OpenError, ResetEvent, ResetHost, SessionCounter, SessionStore,
-    PLACES, RESET_MAX_SESSIONS, RESET_RETRY,
+    sessions_left, BeforeJoin, JoinCounter, JoinError, OpenChannels, OpenError, ResetEvent,
+    ResetHost, SessionCounter, SessionStore, SpeakerCount, PLACES, PLACES_KEPT_BY_JOIN,
+    PLACES_PER_JOIN, RESET_MAX_SESSIONS, RESET_RETRY,
 };
-use audiovek::{BdAddr, BoseDevice, BoseError, BoseResult};
+use audiovek::{BdAddr, BoseDevice, BoseError, BoseResult, PartyMode};
 
 use crate::bluez;
 
@@ -41,6 +46,8 @@ pub struct Counter {
     text: String,
     /// `--force`: open the session that switches the speaker off.
     force: bool,
+    /// The command joins another speaker, which takes places too.
+    joins: bool,
 }
 
 impl Counter {
@@ -85,6 +92,7 @@ impl Counter {
             counter: SessionCounter::new(store, parsed, open),
             text: address.to_string(),
             force: false,
+            joins: false,
         })
     }
 
@@ -96,9 +104,10 @@ impl Counter {
             .unwrap_or_default()
     }
 
-    /// Places used, or `None` when the count is unknown.
-    fn used(&self) -> Option<u32> {
-        self.counter.used().unwrap_or_else(|e| {
+    /// Places used and the mark of a join, or `None` when the count is
+    /// unknown.
+    fn count(&self) -> Option<SpeakerCount> {
+        self.counter.count().unwrap_or_else(|e| {
             eprintln!(
                 "warning: cannot read the session count in {}: {e}",
                 self.path()
@@ -107,10 +116,12 @@ impl Counter {
         })
     }
 
-    /// Sessions left, or `None` when the count is unknown.
-    fn left(&self) -> Option<u32> {
-        self.used()
-            .map(|used| sessions_left(used, self.counter.open_channels()))
+    /// Say that the count could not be updated.
+    fn warn(&self, error: &std::io::Error) {
+        eprintln!(
+            "warning: cannot update the session count in {}: {error}",
+            self.path()
+        );
     }
 
     /// Before a command's session: refuse it when the count says it
@@ -122,10 +133,18 @@ impl Counter {
         Ok(())
     }
 
+    /// The command joins another speaker: what [`Counter::check`] says is
+    /// left leaves the places of the join out.
+    pub fn will_join(&mut self) {
+        self.joins = true;
+    }
+
     /// What [`Counter::check`] prints, or the error that refuses the
     /// command.
     fn notice(&self) -> Result<String> {
-        Ok(match self.left() {
+        let open = self.counter.open_channels();
+        let count = self.count();
+        Ok(match count.map(|count| sessions_left(count.used, open)) {
             None if self.counter.store().is_none() => format!(
                 "note: {LEGEND} Its count stays unknown here: there is no folder to keep it in."
             ),
@@ -142,11 +161,17 @@ impl Counter {
             Some(0) => "warning: --force: this session will probably switch the speaker off; the \
                         count shows no sessions left until `--reset-sessions`"
                 .to_string(),
-            Some(left) => format!(
-                "note: after this command, this SoundLink Color II has at most {} sessions left \
-                 before it switches itself off.",
-                left - 1
-            ),
+            Some(left) => {
+                let left = match count.filter(|_| self.joins) {
+                    Some(count) => sessions_left(count.used + count.places_of_a_join(), open),
+                    None => left,
+                };
+                format!(
+                    "note: after this command, this SoundLink Color II has at most {} sessions \
+                     left before it switches itself off.",
+                    left.saturating_sub(1)
+                )
+            }
         })
     }
 
@@ -154,11 +179,8 @@ impl Counter {
     /// Refuses, without `--force`, when the count says the session
     /// switches the speaker off.
     pub fn open<T>(&self, open: impl FnOnce() -> BoseResult<T>) -> BoseResult<T> {
-        let path = self.path();
         self.counter
-            .open(!self.force, open, |e| {
-                eprintln!("warning: cannot update the session count in {path}: {e}")
-            })
+            .open(!self.force, open, |e| self.warn(e))
             .map_err(|e| match e {
                 OpenError::Device(e) => e,
                 OpenError::NoSessionsLeft => BoseError::InvalidArgument(
@@ -169,19 +191,39 @@ impl Counter {
             })
     }
 
+    /// Read the party mode with `read`, and correct the count with the
+    /// answer (see [`SessionCounter::read_mode`]).
+    pub fn read_mode(&self, read: impl FnOnce() -> BoseResult<PartyMode>) -> BoseResult<PartyMode> {
+        self.counter.read_mode(false, read, |e| self.warn(e))
+    }
+
     /// `--sessions`: print the count.
     pub fn print(&self) {
-        let open = self.counter.open_channels();
-        match self.used() {
-            Some(used) => println!(
-                "Sessions left: at most {} before it switches itself off ({used} of {PLACES} \
-                 places used, {} taken by open channels)",
-                sessions_left(used, open),
-                open.places()
-            ),
+        match self.count() {
+            Some(count) => println!("{}", self.known_count(count)),
             None => println!("{}", self.unknown_count(bluez::AVAILABLE)),
         }
         println!("{LEGEND}");
+    }
+
+    /// What `--sessions` prints when the count is known.
+    fn known_count(&self, SpeakerCount { used, joined }: SpeakerCount) -> String {
+        let open = self.counter.open_channels();
+        let mut text = format!(
+            "Sessions left: at most {} before it switches itself off ({used} of {PLACES} \
+             places used, {} taken by open channels)",
+            sessions_left(used, open),
+            open.places()
+        );
+        if joined {
+            text.push_str(&format!(
+                "\nA join with another speaker (party mode) takes {PLACES_PER_JOIN} of the places \
+                 used: {} of them come back once the speakers are separated or `--party-mode \
+                 status` reads \"off\".",
+                PLACES_PER_JOIN - PLACES_KEPT_BY_JOIN
+            ));
+        }
+        text
     }
 
     /// What `--sessions` prints when the count is unknown. It names
@@ -268,6 +310,96 @@ impl Counter {
             bail!("cancelled; nothing was sent");
         }
         Ok(())
+    }
+}
+
+/// The counts of the two speakers of a `--party-join` or `--party-leave`.
+/// A speaker without a counter is not a SoundLink Color II to BlueZ and
+/// is not counted.
+pub struct Join<'a> {
+    speakers: [Option<&'a Counter>; 2],
+    counter: JoinCounter,
+    /// `--force`: join also without the places for it.
+    force: bool,
+}
+
+impl<'a> Join<'a> {
+    /// The `speaker` the command talks to and its `peer`.
+    pub fn new(speaker: Option<&'a Counter>, peer: Option<&'a Counter>, force: bool) -> Self {
+        let counter = |c: &'a Counter| &c.counter;
+        Self {
+            speakers: [speaker, peer],
+            counter: JoinCounter::new(speaker.map(counter), peer.map(counter)),
+            force,
+        }
+    }
+
+    fn warn(&self, error: &std::io::Error) {
+        if let Some(counter) = self.speakers.into_iter().flatten().next() {
+            counter.warn(error);
+        }
+    }
+
+    /// Before the command's session: refuse the join, unless `--force`,
+    /// when the count says that a speaker will lack the places for it. The
+    /// join itself checks again.
+    pub fn check(&self) -> Result<()> {
+        let lacking = self
+            .counter
+            .lacking(BeforeJoin::Session)
+            .unwrap_or_else(|e| {
+                self.warn(&e);
+                Vec::new()
+            });
+        if lacking.is_empty() {
+            return Ok(());
+        }
+        let refused = self.no_places(&lacking);
+        if !self.force {
+            bail!("{refused} Give --force to join them anyway. See `--sessions`.");
+        }
+        eprintln!("warning: --force: {refused}");
+        Ok(())
+    }
+
+    /// Ask for the join with `request` and count it (see
+    /// [`JoinCounter::join`]).
+    pub fn join(&self, request: impl FnOnce(&mut bool) -> BoseResult<()>) -> Result<()> {
+        self.counter
+            .join(!self.force, request, |e| self.warn(e))
+            .map_err(|e| match e {
+                JoinError::Device(e) => e.into(),
+                JoinError::NoPlaces(lacking) => anyhow::anyhow!(
+                    "{} Give --force to join them anyway. See `--sessions`.",
+                    self.no_places(&lacking)
+                ),
+            })
+    }
+
+    /// Separate the speakers with `request` and count the end of their join
+    /// (see [`JoinCounter::separate`]).
+    pub fn separate(&self, request: impl FnOnce() -> BoseResult<bool>) -> BoseResult<()> {
+        self.counter
+            .separate(request, |e| self.warn(e))
+            .map(|_confirmed| ())
+    }
+
+    /// Which speakers lack the places for a join, and the way out.
+    fn no_places(&self, lacking: &[BdAddr]) -> String {
+        let of = |c: &&Counter| lacking.contains(&c.counter.address());
+        let speakers = self.speakers.into_iter().flatten().filter(of);
+        let speakers: Vec<&str> = speakers.map(|c| c.text.as_str()).collect();
+        let resets: Vec<String> = speakers
+            .iter()
+            .map(|speaker| format!("`audiovek {speaker} --reset-sessions`"))
+            .collect();
+        format!(
+            "a join needs {PLACES_PER_JOIN} free places on each SoundLink Color II, and the \
+             session count says that {} has fewer left: the join could switch it off. {} starts \
+             its count from zero.",
+            speakers.join(" and "),
+            resets.join(" and ")
+        )
     }
 }
 
@@ -382,6 +514,7 @@ mod tests {
             counter: SessionCounter::new(store, address, open),
             text: ADDRESS.to_string(),
             force: false,
+            joins: false,
         }
     }
 
@@ -391,6 +524,13 @@ mod tests {
         let counter = counter(Some(folder.store()), OpenChannels::default());
         set_used(&counter, used);
         counter
+    }
+
+    impl Counter {
+        /// Places used, or `None` when the count is unknown.
+        fn used(&self) -> Option<u32> {
+            self.count().map(|count| count.used)
+        }
     }
 
     fn set_used(counter: &Counter, used: u32) {
@@ -689,5 +829,116 @@ mod tests {
             assert!(text.contains(reason), "{text}");
             assert!(!text.contains("--reset-sessions"), "{text}");
         }
+    }
+
+    const PEER: &str = "11:22:33:44:55:66";
+
+    /// The counter of the other speaker, in the same store.
+    fn peer_with(folder: &TempFolder, used: u32) -> Counter {
+        let address = BdAddr::from_canonical(PEER).unwrap();
+        let store = folder.store();
+        store.update(address, |_| Some(used)).unwrap();
+        Counter {
+            counter: SessionCounter::new(Some(store), address, OpenChannels::default()),
+            text: PEER.to_string(),
+            force: false,
+            joins: false,
+        }
+    }
+
+    fn sent(sent: &mut bool) -> BoseResult<()> {
+        *sent = true;
+        Ok(())
+    }
+
+    #[test]
+    fn a_join_without_places_is_refused_before_its_session_unless_forced() {
+        let folder = TempFolder::new("join-refused");
+        // The speaker needs two more places for the command's session.
+        for (used, peer_used, lacks) in [
+            (PLACES - 5, 0, vec![ADDRESS]),
+            (0, PLACES - 3, vec![PEER]),
+            (PLACES - 5, PLACES - 3, vec![ADDRESS, PEER]),
+        ] {
+            let speaker = counter_with(&folder, used);
+            let peer = peer_with(&folder, peer_used);
+            let join = Join::new(Some(&speaker), Some(&peer), false);
+            let error = join.check().unwrap_err().to_string();
+            for address in [ADDRESS, PEER] {
+                let reset = format!("`audiovek {address} --reset-sessions`");
+                assert_eq!(error.contains(&reset), lacks.contains(&address), "{error}");
+            }
+            assert!(error.contains("--force"), "{error}");
+            assert_eq!((speaker.used(), peer.used()), (Some(used), Some(peer_used)));
+
+            let forced = Join::new(Some(&speaker), Some(&peer), true);
+            forced.check().unwrap();
+            forced.join(sent).unwrap();
+            assert_eq!(speaker.used(), Some(used + 4));
+            assert_eq!(peer.used(), Some(peer_used + 4));
+            for counter in [speaker, peer] {
+                folder.store().forget(counter.counter.address()).unwrap();
+            }
+        }
+    }
+
+    #[test]
+    fn a_join_whose_places_were_taken_after_the_check_is_refused() {
+        let folder = TempFolder::new("join-taken");
+        let speaker = counter_with(&folder, 0);
+        let peer = peer_with(&folder, 0);
+        let join = Join::new(Some(&speaker), Some(&peer), false);
+        join.check().unwrap();
+        set_used(&peer, PLACES - 3);
+        let error = join.join(|_| panic!("sent")).unwrap_err().to_string();
+        assert!(error.contains(PEER) && !error.contains(ADDRESS), "{error}");
+        assert_eq!((speaker.used(), peer.used()), (Some(0), Some(PLACES - 3)));
+    }
+
+    #[test]
+    fn a_join_keeps_its_places_until_the_separation() {
+        let folder = TempFolder::new("join-leave");
+        let mut speaker = counter_with(&folder, 0);
+        speaker.will_join();
+        // The session, then the join.
+        let notice = speaker.notice().unwrap();
+        assert!(notice.contains("at most 6 sessions left"), "{notice}");
+        let peer = peer_with(&folder, 0);
+        assert!(!speaker
+            .known_count(speaker.count().unwrap())
+            .contains("join"));
+
+        let join = Join::new(Some(&speaker), Some(&peer), false);
+        join.join(sent).unwrap();
+        for counter in [&speaker, &peer] {
+            let text = counter.known_count(counter.count().unwrap());
+            assert!(text.contains("at most 7 before"), "{text}");
+            assert!(text.contains("takes 4 of the places used: 2 of"), "{text}");
+        }
+        // On a marked speaker another join adds only 2.
+        let notice = speaker.notice().unwrap();
+        assert!(notice.contains("at most 5 sessions left"), "{notice}");
+
+        join.separate(|| Ok(true)).unwrap();
+        for counter in [&speaker, &peer] {
+            assert_eq!(counter.used(), Some(2));
+            let text = counter.known_count(counter.count().unwrap());
+            assert!(!text.contains("join"), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_command_that_reads_the_mode_corrects_the_count() {
+        let folder = TempFolder::new("mode");
+        let counter = counter_with(&folder, 0);
+        counter.read_mode(|| Ok(PartyMode::Stereo)).unwrap();
+        assert_eq!(counter.used(), Some(4));
+        counter.read_mode(|| Ok(PartyMode::Off)).unwrap();
+        assert_eq!(counter.used(), Some(2));
+        // Without a counter nothing is counted or refused.
+        let join = Join::new(None, None, false);
+        join.check().unwrap();
+        join.join(sent).unwrap();
+        join.separate(|| Ok(true)).unwrap();
     }
 }

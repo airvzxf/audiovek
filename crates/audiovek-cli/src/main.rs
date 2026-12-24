@@ -511,8 +511,8 @@ struct Cli {
     )]
     yes: bool,
 
-    /// Run the command even when the count says its session switches
-    /// the SoundLink Color II off.
+    /// Run the command even when the count says its session or its join
+    /// switches a SoundLink Color II off.
     #[arg(help_heading = "Session count (SoundLink Color II)", long = "force")]
     force: bool,
 }
@@ -608,12 +608,24 @@ fn dispatch(cli: Cli) -> Result<()> {
              from BlueZ, which runs only on Linux"
         );
     }
+    // A wrong address must not cost a session.
+    let peer_text = cli.party_join.as_deref().or(cli.party_leave.as_deref());
+    let peer = peer_text.map(parse_address).transpose()?;
     let mut counter = sessions::Counter::for_device(&cli.address, cli.sessions);
+    // A join takes places on the other speaker too.
+    let peer_counter = peer_text.and_then(|peer| sessions::Counter::for_device(peer, false));
+    if cli.party_join.is_some() {
+        sessions::Join::new(counter.as_ref(), peer_counter.as_ref(), cli.force).check()?;
+    }
     if !(cli.sessions || cli.reset_sessions) {
         if let Some(counter) = &mut counter {
+            if cli.party_join.is_some() {
+                counter.will_join();
+            }
             counter.check(cli.force)?;
         }
     }
+    let join = sessions::Join::new(counter.as_ref(), peer_counter.as_ref(), cli.force);
     let open_uncounted = || match cli.channel {
         Some(channel) => BoseDevice::open_channel(&cli.address, channel),
         None => BoseDevice::open(&cli.address),
@@ -727,29 +739,39 @@ fn dispatch(cli: Cli) -> Result<()> {
     } else if let Some(addr) = cli.remove_device.as_deref() {
         let addr = parse_address(addr)?;
         do_paired_op_verify(&mut device, "remove", addr, |d, a| d.remove_device(a))?;
-    } else if let Some(peer) = cli.party_join.as_deref() {
-        let peer = parse_address(peer)?;
+    } else if let (Some(peer), true) = (peer, cli.party_join.is_some()) {
         let source = match cli.party_source.as_deref() {
             Some(addr) => parse_address(addr)?,
             None => parse_address(&bluez::adapter_address()?)?,
         };
         require(&mut device, Feature::PartyMode, x)?;
-        device.join_party(peer, source)?;
+        join.join(|sent| device.join_party_tracked(peer, source, sent))?;
         println!("Joined {}; party mode", format_address(&peer));
-    } else if let Some(peer) = cli.party_leave.as_deref() {
-        let peer = parse_address(peer)?;
+    } else if let Some(peer) = peer {
         require(&mut device, Feature::PartyMode, x)?;
-        device.leave_party(peer)?;
+        join.separate(|| device.leave_party_confirmed(peer))?;
         println!("Separated {}", format_address(&peer));
     } else if let Some(mode) = cli.party_mode.as_deref() {
         require(&mut device, Feature::PartyMode, x)?;
-        match mode {
-            "status" => {}
-            "party" => device.set_party_mode(PartyMode::Party)?,
-            "stereo" => device.set_party_mode(PartyMode::Stereo)?,
+        let switched = match mode {
+            "status" => Ok(()),
+            "party" => device.set_party_mode(PartyMode::Party),
+            "stereo" => device.set_party_mode(PartyMode::Stereo),
             other => bail!("invalid party mode: {other} (status, party, stereo)"),
+        };
+        let mut read_mode = || match &counter {
+            Some(counter) => counter.read_mode(|| device.party_mode()),
+            None => device.party_mode(),
+        };
+        if let Err(e) = switched {
+            // A speaker that did not switch may not be joined any more:
+            // its count needs the mode.
+            if matches!(e, BoseError::UnconfirmedValue { .. }) {
+                let _ = read_mode();
+            }
+            return Err(e.into());
         }
-        println!("Party mode: {}", party_mode_name(device.party_mode()?));
+        println!("Party mode: {}", party_mode_name(read_mode()?));
     } else if let Some(mode) = cli.audio_mode.as_deref() {
         do_set_audio_mode(&mut device, mode, x)?;
     } else if let Some(settings) = cli.save_mode.as_deref() {

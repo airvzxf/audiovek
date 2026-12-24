@@ -6,7 +6,7 @@ use adw::prelude::*;
 use gtk::glib;
 use once_cell::sync::OnceCell;
 
-use audiovek::session_count::OpenError;
+use audiovek::session_count::{JoinError, OpenError, PLACES_PER_JOIN};
 use audiovek_gui::app::model::{
     AppModel, AppMsg, ConnectionState, LostDevice, Page, TICK_INTERVAL_MS,
 };
@@ -1253,6 +1253,26 @@ fn connect_error_text(e: &anyhow::Error) -> String {
     }
 }
 
+/// What the page says when the session count refused a join, or a swap,
+/// which ends with one: the speakers without the places for it, and the
+/// way out. `None` for any other error.
+fn no_places_text(model: &AppModel, e: &anyhow::Error) -> Option<String> {
+    let Some(JoinError::NoPlaces(speakers)) = e.downcast_ref::<JoinError>() else {
+        return None;
+    };
+    let texts = speakers.iter().map(|speaker| {
+        let address = audiovek_gui::i18n::format_address(*speaker);
+        let name = model.device_name(&address);
+        t!(
+            "party-no-places",
+            name = name,
+            address = address,
+            places = PLACES_PER_JOIN
+        )
+    });
+    Some(texts.collect::<Vec<_>>().join("\n"))
+}
+
 /// `e` and its causes, as `{e:#}` shows them, without the OS error
 /// behind a device that did not answer in time: it says nothing more.
 fn swap_error_text(e: &anyhow::Error) -> String {
@@ -1878,7 +1898,8 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                     }
                 }
                 Err(e) => {
-                    model.party_error = Some(e.to_string());
+                    let refused = no_places_text(model, &e);
+                    model.party_error = Some(refused.unwrap_or_else(|| e.to_string()));
                     model.log_error(format!("join {formatted}: {e}"));
                 }
             }
@@ -1924,7 +1945,7 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                 Err(e) => {
                     let error = swap_error_text(&e);
                     model.log_error(format!("swap left and right: {error}"));
-                    model.party_error = Some(error);
+                    model.party_error = Some(no_places_text(model, &e).unwrap_or(error));
                     // It stopped on the other speaker: show that one.
                     let moved = e
                         .downcast_ref::<audiovek_gui::services::swap::MovedTo>()
@@ -2542,6 +2563,42 @@ mod tests {
         assert_eq!(
             shown(failed(refused())),
             (text.clone(), format!("swap left and right: {text}"))
+        );
+    }
+
+    #[test]
+    fn a_join_or_a_swap_without_places_names_the_speaker_and_the_reset() {
+        const OTHER: &str = "02:00:00:00:00:02";
+        let address = |text| audiovek::BdAddr::from_canonical(text).unwrap();
+        let peer = address(LOST);
+        let shown = |msg: AppMsg, error: anyhow::Error| {
+            let mut m = model();
+            m.host_devices = Some(vec![device(LOST, true)]);
+            let result = Err(error);
+            let restart = None;
+            apply(&mut m, msg, Outcome::Party { result, restart });
+            assert!(m.connect_next.is_none());
+            m.party_error.expect("an error")
+        };
+        let text = |name: &str, address: &str| {
+            t!(
+                "party-no-places",
+                name = name,
+                address = address,
+                places = PLACES_PER_JOIN
+            )
+        };
+        let name = device(LOST, true).name;
+        let refused = |speakers| anyhow::Error::from(JoinError::NoPlaces(speakers));
+        let join = AppMsg::JoinParty { peer, source: None };
+        assert_eq!(shown(join, refused(vec![peer])), text(&name, LOST));
+        // Refused before the separation, for both. BlueZ does not list
+        // the other one, so its address stands for its name.
+        let swap = AppMsg::SwapStereo { peer, source: None };
+        let error = refused(vec![address(OTHER), peer]).context("separate the speakers");
+        assert_eq!(
+            shown(swap, error),
+            format!("{}\n{}", text(OTHER, OTHER), text(&name, LOST))
         );
     }
 

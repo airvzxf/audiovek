@@ -16,6 +16,12 @@
 //!   they last ([`OpenChannels`]).
 //! * The speaker switches itself off at the first opening or closing
 //!   that needs a place when none is left.
+//! * Joining two speakers (party mode) uses places on both, besides the
+//!   sessions. Measured on two speakers with a computer as the source,
+//!   no sound, party mode only and the phone's Bluetooth off: every join
+//!   that finished left 2 places used on each speaker, and it took 4 on
+//!   the first one, which was asked for the join, while it lasted (seen
+//!   once).
 //!
 //! [`sessions_left`] turns the places used into the sessions the
 //! speaker can still open and close before the one that switches it
@@ -27,6 +33,28 @@
 //! speaker, refuses the one that would switch it off, and resets the
 //! count by opening sessions until the speaker switches itself off
 //! ([`SessionCounter::reset`]).
+//!
+//! # Joins
+//!
+//! [`JoinCounter`] counts the joins a program asks for. Not measured, and
+//! so counted on the high side: the 4 places are taken on the joined
+//! speaker too, and by a join that fails, in stereo, with music playing
+//! or with a phone as the source.
+//!
+//! * A join adds [`PLACES_PER_JOIN`] to the count of each speaker before
+//!   it is asked for, and marks both as joined in the file: a join
+//!   outlives the program that asked for it. Both need that many free
+//!   places, or it is refused.
+//! * Its end gives back all but [`PLACES_KEPT_BY_JOIN`] and removes the
+//!   mark: on both speakers when the first one confirms the separation,
+//!   and on one speaker when its party mode reads `00`
+//!   ([`SessionCounter::read_mode`]).
+//! * A join that failed once it was asked for stays counted until then:
+//!   the speakers may still finish it.
+//! * A speaker in party mode without the mark was joined by another
+//!   program, such as the phone's app: reading its mode counts the join on
+//!   it. Nothing tells which speaker it is joined to, so that one's count
+//!   misses the join until its own mode is read.
 
 use std::ffi::OsString;
 use std::fs::{File, OpenOptions};
@@ -36,13 +64,20 @@ use std::time::{Duration, Instant};
 
 use crate::address::{parse_bdaddr, reverse_ba2str};
 use crate::error::{BoseError, BoseResult};
-use crate::types::BdAddr;
+use crate::types::{BdAddr, PartyMode};
 
 /// Places of a SoundLink Color II for control connections.
 pub const PLACES: u32 = 19;
 
 /// Places a session uses: its opening and its closing.
 pub const PLACES_PER_SESSION: u32 = 2;
+
+/// Places a join is counted to take on each speaker while it lasts, and
+/// the free places each one needs for it.
+pub const PLACES_PER_JOIN: u32 = 4;
+
+/// Of [`PLACES_PER_JOIN`], those that stay used once the join ends.
+pub const PLACES_KEPT_BY_JOIN: u32 = 2;
 
 /// The `Modalias` BlueZ reports for a SoundLink Color II (vendor
 /// `009e`, product `400d`, version `0401`), read from both test
@@ -77,6 +112,15 @@ impl OpenChannels {
             + u32::from(self.remote_control)
             + u32::from(self.remote_control && self.music)
     }
+
+    /// The channels open in either.
+    fn or(self, other: Self) -> Self {
+        Self {
+            phonebook: self.phonebook || other.phonebook,
+            remote_control: self.remote_control || other.remote_control,
+            music: self.music || other.music,
+        }
+    }
 }
 
 /// Sessions a SoundLink Color II can still open and close after `used`
@@ -84,7 +128,60 @@ impl OpenChannels {
 /// these switches it off. `used` counts the closing of a connection
 /// that is still open, as [`SessionStore::reserve_session`] does.
 pub fn sessions_left(used: u32, open: OpenChannels) -> u32 {
-    PLACES.saturating_sub(used).saturating_sub(open.places()) / PLACES_PER_SESSION
+    free_places(used, open) / PLACES_PER_SESSION
+}
+
+/// Places left after `used`, with `open` taking theirs.
+fn free_places(used: u32, open: OpenChannels) -> u32 {
+    PLACES.saturating_sub(used).saturating_sub(open.places())
+}
+
+/// The count of one speaker, as the file keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SpeakerCount {
+    /// Places used, those of a counted join included.
+    pub used: u32,
+    /// The mark of a counted join whose end nobody has seen yet.
+    pub joined: bool,
+}
+
+impl SpeakerCount {
+    /// Places a join asked for now adds. A marked speaker already has a
+    /// join counted, and the places it gives back at its end pay for the
+    /// new one: either that join has ended, or the new request fails.
+    pub fn places_of_a_join(self) -> u32 {
+        if self.joined {
+            PLACES_KEPT_BY_JOIN
+        } else {
+            PLACES_PER_JOIN
+        }
+    }
+
+    /// Count a join.
+    fn start_join(&mut self) {
+        self.used = self.used.saturating_add(self.places_of_a_join());
+        self.joined = true;
+    }
+
+    /// Take off a join that was never asked for, counted when the mark
+    /// was as `was_joined`. If another program has read mode `00` since
+    /// then, it gave back the places of its end already.
+    fn undo_join(&mut self, was_joined: bool) {
+        if !was_joined {
+            self.end_join();
+        }
+        self.used = self.used.saturating_sub(PLACES_KEPT_BY_JOIN);
+    }
+
+    /// Give back what a join takes only while it lasts. Without the mark
+    /// there is none to end.
+    fn end_join(&mut self) {
+        if self.joined {
+            let back = PLACES_PER_JOIN - PLACES_KEPT_BY_JOIN;
+            self.used = self.used.saturating_sub(back);
+            self.joined = false;
+        }
+    }
 }
 
 /// Name of the count file inside its folder.
@@ -145,8 +242,16 @@ impl SessionStore {
         Ok(self.read()?.get(address))
     }
 
+    /// The count of the speaker at `address` and the mark of its join, or
+    /// `None` when its count is unknown.
+    pub fn count(&self, address: BdAddr) -> io::Result<Option<SpeakerCount>> {
+        let _lock = self.lock(false)?;
+        Ok(self.read()?.speaker(address))
+    }
+
     /// Replace the count of the speaker at `address` with what
-    /// `change` returns for it (`None`: unknown), and return that.
+    /// `change` returns for it (`None`: unknown), and return that. The
+    /// mark of a join stays, unless the count becomes unknown.
     pub fn update<F>(&self, address: BdAddr, change: F) -> io::Result<Option<u32>>
     where
         F: FnOnce(Option<u32>) -> Option<u32>,
@@ -157,6 +262,19 @@ impl SessionStore {
         counts.set(address, new);
         self.write(&counts)?;
         Ok(new)
+    }
+
+    /// Change the counts of any speakers at once. Writes nothing when
+    /// `change` leaves them as they were.
+    fn change<T>(&self, change: impl FnOnce(&mut Counts) -> T) -> io::Result<T> {
+        let _lock = self.lock(true)?;
+        let before = self.read()?;
+        let mut counts = before.clone();
+        let result = change(&mut counts);
+        if counts != before {
+            self.write(&counts)?;
+        }
+        Ok(result)
     }
 
     /// Count a session about to be opened: its opening and its closing,
@@ -178,13 +296,16 @@ impl SessionStore {
         })
     }
 
-    /// Start the count from zero: the speaker has just switched itself
-    /// off at its limit.
+    /// Start the count from zero, without the mark of a join: the speaker
+    /// has just switched itself off at its limit.
     pub fn reset(&self, address: BdAddr) -> io::Result<()> {
-        self.update(address, |_| Some(0)).map(drop)
+        self.change(|counts| {
+            counts.set(address, None);
+            counts.set(address, Some(0));
+        })
     }
 
-    /// Make the count unknown.
+    /// Make the count unknown, and remove the mark of a join.
     pub fn forget(&self, address: BdAddr) -> io::Result<()> {
         self.update(address, |_| None).map(drop)
     }
@@ -394,26 +515,43 @@ fn lock_exclusive(_file: &File) -> io::Result<()> {
 }
 
 /// The parsed count file: one `AA:BB:CC:DD:EE:FF <places>` line per
-/// speaker. Lines that do not parse are dropped, which leaves those
-/// speakers unknown.
-#[derive(Debug, Default, PartialEq, Eq)]
-struct Counts(Vec<(BdAddr, u32)>);
+/// speaker, and a `joined AA:BB:CC:DD:EE:FF` line for each one marked as
+/// joined. Lines that do not parse are dropped, which leaves those
+/// speakers unknown, or without the mark.
+///
+/// The mark has a line of its own because versions without it drop a
+/// count line with a third word. They drop the mark line instead, which
+/// can only make the count too high: reading the party mode of a speaker
+/// that is still joined counts its join again.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Counts(Vec<(BdAddr, SpeakerCount)>);
+
+/// First word of the line that marks a speaker as joined.
+const JOINED: &str = "joined";
 
 impl Counts {
     fn parse(text: &str) -> Self {
         let mut counts = Self::default();
+        let mut joined = Vec::new();
         for line in text.lines() {
             let line = line.trim();
             if line.is_empty() || line.starts_with('#') {
                 continue;
             }
             let mut words = line.split_whitespace();
-            let (Some(address), Some(used), None) = (words.next(), words.next(), words.next())
+            let (Some(first), Some(second), None) = (words.next(), words.next(), words.next())
             else {
                 continue;
             };
-            if let (Some(address), Ok(used)) = (parse_bdaddr(address), used.parse()) {
+            if first == JOINED {
+                joined.extend(parse_bdaddr(second));
+            } else if let (Some(address), Ok(used)) = (parse_bdaddr(first), second.parse()) {
                 counts.set(address, Some(used));
+            }
+        }
+        for address in joined {
+            if let Some(count) = counts.speaker_mut(address) {
+                count.joined = true;
             }
         }
         counts
@@ -422,26 +560,46 @@ impl Counts {
     fn render(&self) -> String {
         let mut text = String::from(
             "# AudioVek: places used on each SoundLink Color II since it last\n\
-             # switched itself off at its limit (19 places, two per session).\n",
+             # switched itself off at its limit (19 places, two per session).\n\
+             # joined: 2 of them come back when its join (party mode) ends.\n",
         );
-        for (address, used) in &self.0 {
+        for (address, count) in &self.0 {
             let canonical = reverse_ba2str(address);
             let canonical = std::str::from_utf8(&canonical[..17]).unwrap_or_default();
-            text.push_str(&format!("{canonical} {used}\n"));
+            text.push_str(&format!("{canonical} {}\n", count.used));
+            if count.joined {
+                text.push_str(&format!("{JOINED} {canonical}\n"));
+            }
         }
         text
     }
 
     fn get(&self, address: BdAddr) -> Option<u32> {
-        self.0.iter().find(|(a, _)| *a == address).map(|(_, n)| *n)
+        self.speaker(address).map(|count| count.used)
     }
 
+    /// Set the places used, keeping the mark; `None` drops the speaker.
     fn set(&mut self, address: BdAddr, used: Option<u32>) {
-        self.0.retain(|(a, _)| *a != address);
-        if let Some(used) = used {
-            self.0.push((address, used));
-            self.0.sort_by_key(|(a, _)| a.b);
+        match (used, self.speaker_mut(address)) {
+            (Some(used), Some(count)) => count.used = used,
+            (Some(used), None) => {
+                let joined = false;
+                self.0.push((address, SpeakerCount { used, joined }));
+                self.0.sort_by_key(|(a, _)| a.b);
+            }
+            (None, _) => self.0.retain(|(a, _)| *a != address),
         }
+    }
+
+    fn speaker(&self, address: BdAddr) -> Option<SpeakerCount> {
+        self.0.iter().find(|(a, _)| *a == address).map(|(_, c)| *c)
+    }
+
+    fn speaker_mut(&mut self, address: BdAddr) -> Option<&mut SpeakerCount> {
+        self.0
+            .iter_mut()
+            .find(|(a, _)| *a == address)
+            .map(|(_, c)| c)
     }
 }
 
@@ -522,6 +680,15 @@ impl SessionCounter {
         }
     }
 
+    /// Places used and the mark of a join, or `None` when the count is
+    /// unknown.
+    pub fn count(&self) -> io::Result<Option<SpeakerCount>> {
+        match &self.store {
+            Some(store) => store.count(self.address),
+            None => Ok(None),
+        }
+    }
+
     /// Sessions left, or `None` when the count is unknown.
     pub fn left(&self) -> io::Result<Option<u32>> {
         Ok(self.used()?.map(|used| sessions_left(used, self.open)))
@@ -582,6 +749,46 @@ impl SessionCounter {
             }
         }
         Ok(result?)
+    }
+
+    /// Read the speaker's party mode with `read`, and correct its count
+    /// with the answer:
+    ///
+    /// * [`PartyMode::Off`] ends the join of a marked speaker, unless its
+    ///   count changed since before `read`: another program may have
+    ///   counted a new join meanwhile.
+    /// * Any other mode counts a join on a speaker without the mark. On a
+    ///   marked one it changes nothing.
+    ///
+    /// Give `after_join` for a read that follows a join in the same
+    /// command or action: [`PartyMode::Off`] then changes nothing, because
+    /// the speakers may still finish that join. An error of the count file
+    /// goes to `warn`.
+    pub fn read_mode(
+        &self,
+        after_join: bool,
+        read: impl FnOnce() -> BoseResult<PartyMode>,
+        mut warn: impl FnMut(&io::Error),
+    ) -> BoseResult<PartyMode> {
+        let before = self.count().unwrap_or_else(|e| {
+            warn(&e);
+            None
+        });
+        let mode = read()?;
+        if let (Some(store), Some(before)) = (&self.store, before) {
+            let off = mode == PartyMode::Off;
+            if off == before.joined && !(off && after_join) {
+                let settled = store.change(|counts| match counts.speaker_mut(self.address) {
+                    Some(now) if off && *now == before => now.end_join(),
+                    Some(now) if !off && !now.joined => now.start_join(),
+                    _ => {}
+                });
+                if let Err(e) = settled {
+                    warn(&e);
+                }
+            }
+        }
+        Ok(mode)
     }
 
     /// Open sessions until the speaker switches itself off, then start
@@ -687,6 +894,264 @@ impl SessionCounter {
             }
         }
         ResetEnd { left, predicted }
+    }
+}
+
+/// The counts of the two speakers of a join. One that is not a SoundLink
+/// Color II has no counter and is left out; one with an unknown count is
+/// neither counted nor a reason to refuse the join.
+#[derive(Debug, Clone)]
+pub struct JoinCounter {
+    store: Option<SessionStore>,
+    /// The speaker asked for the join.
+    first: Option<Speaker>,
+    /// The speaker joined to it.
+    second: Option<Speaker>,
+}
+
+/// A speaker of a [`JoinCounter`].
+#[derive(Debug, Clone, Copy)]
+struct Speaker {
+    address: BdAddr,
+    open: OpenChannels,
+}
+
+/// What still happens before a join is asked for, for
+/// [`JoinCounter::lacking`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BeforeJoin {
+    /// Nothing.
+    Nothing,
+    /// A session opens on the first speaker, to ask it for the join.
+    Session,
+    /// The speakers trade places: they are separated, this computer's
+    /// link moves from the first one to the second one, and a session
+    /// opens there to join the first one to it. The channels open on the
+    /// first one now are taken as open on the second one then, except the
+    /// music, which has to stop before a join.
+    Swap,
+}
+
+/// Why [`JoinCounter::join`] or [`JoinCounter::separate_to_swap`] failed.
+#[derive(Debug, thiserror::Error)]
+pub enum JoinError {
+    /// The count says that these speakers lack the free places a join
+    /// needs. Nothing was sent or counted.
+    #[error(
+        "not enough free places for a join, which needs {PLACES_PER_JOIN} on each SoundLink Color \
+         II, on {}: start the session count of that speaker from zero first",
+        addresses(.0)
+    )]
+    NoPlaces(Vec<BdAddr>),
+    /// The request failed.
+    #[error(transparent)]
+    Device(#[from] BoseError),
+}
+
+/// The speakers a join was counted on, each with whether it was marked
+/// before.
+type Admitted = Vec<(BdAddr, bool)>;
+
+/// `AA:BB:CC:DD:EE:FF and AA:BB:CC:DD:EE:FF`.
+fn addresses(speakers: &[BdAddr]) -> String {
+    let text: Vec<_> = speakers
+        .iter()
+        .map(|address| String::from_utf8_lossy(&reverse_ba2str(address)[..17]).into_owned())
+        .collect();
+    text.join(" and ")
+}
+
+impl JoinCounter {
+    /// The counts of the speaker asked for the join, `first`, and of the
+    /// one joined to it, both kept in the same store. `None` for a speaker
+    /// that is not a SoundLink Color II.
+    pub fn new(first: Option<&SessionCounter>, second: Option<&SessionCounter>) -> Self {
+        let speaker = |counter: &SessionCounter| Speaker {
+            address: counter.address,
+            open: counter.open,
+        };
+        let store = first.into_iter().chain(second).find_map(|c| c.store());
+        let first = first.map(speaker);
+        Self {
+            store: store.cloned(),
+            first,
+            // A speaker joined to itself is one speaker.
+            second: second
+                .map(speaker)
+                .filter(|s| first.is_none_or(|f| f.address != s.address)),
+        }
+    }
+
+    fn speakers(&self) -> impl Iterator<Item = Speaker> {
+        self.first.into_iter().chain(self.second)
+    }
+
+    /// The speakers whose count says that, after `before`, they will not
+    /// have the free places the join needs: the join would be refused. The
+    /// count of a marked speaker is taken as it is, because its join may
+    /// still be on; only [`BeforeJoin::Swap`] ends it first.
+    pub fn lacking(&self, before: BeforeJoin) -> io::Result<Vec<BdAddr>> {
+        let Some(store) = &self.store else {
+            return Ok(Vec::new());
+        };
+        let _lock = store.lock(false)?;
+        Ok(self.lacking_in(&store.read()?, before))
+    }
+
+    fn lacking_in(&self, counts: &Counts, before: BeforeJoin) -> Vec<BdAddr> {
+        let lacks = |speaker: Speaker, session: bool| {
+            let mut count = counts.speaker(speaker.address)?;
+            if before == BeforeJoin::Swap {
+                count.end_join();
+            }
+            if session {
+                count.used = count.used.saturating_add(PLACES_PER_SESSION);
+            }
+            (free_places(count.used, speaker.open) < PLACES_PER_JOIN).then_some(speaker.address)
+        };
+        let first = self.first;
+        let mut second = self.second;
+        if let (BeforeJoin::Swap, Some(first), Some(second)) = (before, first, &mut second) {
+            second.open = second.open.or(OpenChannels {
+                music: false,
+                ..first.open
+            });
+        }
+        first
+            .and_then(|s| lacks(s, before == BeforeJoin::Session))
+            .into_iter()
+            .chain(second.and_then(|s| lacks(s, before == BeforeJoin::Swap)))
+            .collect()
+    }
+
+    /// Ask for the join with `request` and count it on both speakers: in
+    /// one change of the file, before the request is sent. With `refuse`,
+    /// a speaker without the free places it needs refuses the join
+    /// ([`JoinError::NoPlaces`]).
+    ///
+    /// `request` sets its argument right before it sends the join, as
+    /// [`crate::BoseDevice::join_party_tracked`] does. An error before that
+    /// takes the join off the counts; any other leaves it counted, because
+    /// the speakers may still finish it. An error of the count file goes to
+    /// `warn`, and the join is asked for anyway.
+    pub fn join(
+        &self,
+        refuse: bool,
+        request: impl FnOnce(&mut bool) -> BoseResult<()>,
+        mut warn: impl FnMut(&io::Error),
+    ) -> Result<(), JoinError> {
+        let added = match self.admit(refuse) {
+            Ok(admitted) => admitted.map_err(JoinError::NoPlaces)?,
+            Err(e) => {
+                warn(&e);
+                Vec::new()
+            }
+        };
+        let mut sent = false;
+        let result = request(&mut sent);
+        if result.is_err() && !sent {
+            if let Err(e) = self.undo(&added) {
+                warn(&e);
+            }
+        }
+        Ok(result?)
+    }
+
+    /// Count a join on both speakers; or, with `refuse`, on neither when one
+    /// lacks the places, and return those that do as the error.
+    fn admit(&self, refuse: bool) -> io::Result<Result<Admitted, Vec<BdAddr>>> {
+        let Some(store) = &self.store else {
+            return Ok(Ok(Vec::new()));
+        };
+        store.change(|counts| {
+            let lacking = self.lacking_in(counts, BeforeJoin::Nothing);
+            if refuse && !lacking.is_empty() {
+                return Err(lacking);
+            }
+            let add = |Speaker { address, .. }| {
+                let count = counts.speaker_mut(address)?;
+                let was_joined = count.joined;
+                count.start_join();
+                Some((address, was_joined))
+            };
+            Ok(self.speakers().filter_map(add).collect())
+        })
+    }
+
+    /// Take off what [`JoinCounter::admit`] added, and put the marks back.
+    fn undo(&self, added: &[(BdAddr, bool)]) -> io::Result<()> {
+        let Some(store) = &self.store else {
+            return Ok(());
+        };
+        store.change(|counts| {
+            for &(address, was_joined) in added {
+                if let Some(count) = counts.speaker_mut(address) {
+                    count.undo_join(was_joined);
+                }
+            }
+        })
+    }
+
+    /// Separate the speakers with `request`, which returns whether the
+    /// first one confirmed it, as
+    /// [`crate::BoseDevice::leave_party_confirmed`] does. That ends the
+    /// join in the count of each marked speaker, unless its count changed
+    /// since before the request: another program may have counted a new
+    /// join meanwhile. A separation that is not confirmed changes nothing.
+    /// An error of the count file goes to `warn`.
+    pub fn separate(
+        &self,
+        request: impl FnOnce() -> BoseResult<bool>,
+        mut warn: impl FnMut(&io::Error),
+    ) -> BoseResult<bool> {
+        let before = self.marked().unwrap_or_else(|e| {
+            warn(&e);
+            Vec::new()
+        });
+        let confirmed = request()?;
+        if let (true, false, Some(store)) = (confirmed, before.is_empty(), &self.store) {
+            let settled = store.change(|counts| {
+                for (address, before) in before {
+                    if let Some(now) = counts.speaker_mut(address).filter(|now| **now == before) {
+                        now.end_join();
+                    }
+                }
+            });
+            if let Err(e) = settled {
+                warn(&e);
+            }
+        }
+        Ok(confirmed)
+    }
+
+    /// The counts of the speakers marked as joined.
+    fn marked(&self) -> io::Result<Vec<(BdAddr, SpeakerCount)>> {
+        let Some(store) = &self.store else {
+            return Ok(Vec::new());
+        };
+        let _lock = store.lock(false)?;
+        let counts = store.read()?;
+        Ok(self
+            .speakers()
+            .filter_map(|s| Some((s.address, counts.speaker(s.address)?)))
+            .filter(|(_, count)| count.joined)
+            .collect())
+    }
+
+    /// [`JoinCounter::separate`] for a swap ([`BeforeJoin::Swap`]): refuses
+    /// it, before the request, when a speaker will lack the places of the
+    /// join that follows, which would leave the two of them separated.
+    pub fn separate_to_swap(
+        &self,
+        request: impl FnOnce() -> BoseResult<bool>,
+        mut warn: impl FnMut(&io::Error),
+    ) -> Result<bool, JoinError> {
+        match self.lacking(BeforeJoin::Swap) {
+            Ok(lacking) if !lacking.is_empty() => return Err(JoinError::NoPlaces(lacking)),
+            Ok(_) => {}
+            Err(e) => warn(&e),
+        }
+        Ok(self.separate(request, warn)?)
     }
 }
 
@@ -1323,6 +1788,564 @@ mod tests {
         let no_reply = counter.open(false, || Err::<(), _>(BoseError::InitFailed), warn);
         assert!(matches!(no_reply, Err(OpenError::Device(_))));
         assert_eq!(counter.used().unwrap(), Some(20));
+    }
+
+    // ---- Joins ----
+
+    fn no_warning(e: &io::Error) {
+        panic!("{e}")
+    }
+
+    /// White asked to join Black, with nothing open on either.
+    fn join_counter(store: &SessionStore) -> JoinCounter {
+        join_counter_with(store, NOTHING, NOTHING)
+    }
+
+    fn join_counter_with(
+        store: &SessionStore,
+        white: OpenChannels,
+        black: OpenChannels,
+    ) -> JoinCounter {
+        let counter = |address, open| SessionCounter::new(Some(store.clone()), address, open);
+        JoinCounter::new(Some(&counter(WHITE, white)), Some(&counter(BLACK, black)))
+    }
+
+    /// The counts of both speakers, White first; a `true` is the mark.
+    fn counts(store: &SessionStore) -> [Option<(u32, bool)>; 2] {
+        [WHITE, BLACK].map(|address| {
+            let count = store.count(address).unwrap();
+            count.map(|c| (c.used, c.joined))
+        })
+    }
+
+    /// A store with these places used on White and on Black.
+    fn store_with(name: &str, white: Option<u32>, black: Option<u32>) -> SessionStore {
+        let store = store(name);
+        store.update(WHITE, |_| white).unwrap();
+        store.update(BLACK, |_| black).unwrap();
+        store
+    }
+
+    /// The request is sent and `result` comes back.
+    fn sent(result: BoseResult<()>) -> impl FnOnce(&mut bool) -> BoseResult<()> {
+        move |sent| {
+            *sent = true;
+            result
+        }
+    }
+
+    fn lost_reply() -> BoseError {
+        BoseError::Io(io::ErrorKind::TimedOut.into())
+    }
+
+    fn join(store: &SessionStore) -> Result<(), JoinError> {
+        join_counter(store).join(true, sent(Ok(())), no_warning)
+    }
+
+    fn separate(store: &SessionStore) {
+        assert!(join_counter(store)
+            .separate(|| Ok(true), no_warning)
+            .unwrap());
+    }
+
+    /// Read `mode` from the speaker at `address`.
+    fn read(store: &SessionStore, address: BdAddr, mode: PartyMode) {
+        let counter = SessionCounter::new(Some(store.clone()), address, NOTHING);
+        let got = counter.read_mode(false, || Ok(mode), no_warning).unwrap();
+        assert_eq!(got, mode);
+    }
+
+    /// The speakers that refused a join.
+    #[track_caller]
+    fn lacking<T: std::fmt::Debug>(result: Result<T, JoinError>) -> Vec<BdAddr> {
+        match result {
+            Err(JoinError::NoPlaces(speakers)) => speakers,
+            other => panic!("not refused: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_join_is_counted_before_it_is_sent_and_its_separation_gives_back_two() {
+        let store = store_with("join", Some(2), Some(0));
+        join_counter(&store)
+            .join(
+                true,
+                |sent| {
+                    assert_eq!(counts(&store), [Some((6, true)), Some((4, true))]);
+                    *sent = true;
+                    Ok(())
+                },
+                no_warning,
+            )
+            .unwrap();
+        assert_eq!(counts(&store), [Some((6, true)), Some((4, true))]);
+        separate(&store);
+        assert_eq!(counts(&store), [Some((4, false)), Some((2, false))]);
+        // Without the mark there is no join to end.
+        separate(&store);
+        read(&store, WHITE, PartyMode::Off);
+        assert_eq!(counts(&store), [Some((4, false)), Some((2, false))]);
+    }
+
+    #[test]
+    fn the_joins_match_the_two_measured_runs() {
+        // docs/protocol.md, SoundLink Color II: places used beyond the
+        // sessions, from zero.
+        for (joins, separations, white, black) in [(4, 4, 8, 8), (4, 3, 10, 8)] {
+            let store = store_with("join-measured", Some(0), Some(0));
+            for n in 1..=joins {
+                join(&store).unwrap();
+                if n <= separations {
+                    separate(&store);
+                }
+            }
+            // The joined one was measured once the first one was off.
+            read(&store, BLACK, PartyMode::Off);
+            let used = counts(&store).map(|count| count.unwrap().0);
+            assert_eq!(used, [white, black], "{joins} and {separations}");
+        }
+    }
+
+    #[test]
+    fn a_join_without_four_free_places_on_each_speaker_changes_nothing() {
+        let full = PLACES - 3;
+        for (white, black, lacks) in [
+            (full, 0, vec![WHITE]),
+            (0, full, vec![BLACK]),
+            (full, full, vec![WHITE, BLACK]),
+        ] {
+            let store = store_with("join-refused", Some(white), Some(black));
+            let text = std::fs::read_to_string(store.path()).unwrap();
+            let refused = join_counter(&store).join(true, |_| panic!("sent"), no_warning);
+            assert_eq!(lacking(refused), lacks);
+            assert_eq!(std::fs::read_to_string(store.path()).unwrap(), text);
+
+            // Forced, it goes on and counts the same.
+            join_counter(&store)
+                .join(false, sent(Ok(())), no_warning)
+                .unwrap();
+            let forced = [Some((white + 4, true)), Some((black + 4, true))];
+            assert_eq!(counts(&store), forced);
+        }
+        let store = store_with("join-room", Some(PLACES - 4), Some(PLACES - 4));
+        join(&store).unwrap();
+    }
+
+    #[test]
+    fn the_open_channels_take_places_from_a_join() {
+        let remote_control = OpenChannels {
+            remote_control: true,
+            ..NOTHING
+        };
+        let store = store_with("join-channels", Some(PLACES - 4), Some(0));
+        let open = join_counter_with(&store, remote_control, NOTHING);
+        assert_eq!(open.lacking(BeforeJoin::Nothing).unwrap(), [WHITE]);
+        assert_eq!(
+            lacking(open.join(true, |_| panic!("sent"), no_warning)),
+            [WHITE]
+        );
+        join(&store).unwrap();
+    }
+
+    #[test]
+    fn a_command_needs_the_places_of_its_session_too() {
+        let store = store_with("join-command", Some(PLACES - 5), Some(PLACES - 5));
+        let join = join_counter(&store);
+        assert_eq!(join.lacking(BeforeJoin::Nothing).unwrap(), []);
+        assert_eq!(join.lacking(BeforeJoin::Session).unwrap(), [WHITE]);
+        store.update(WHITE, |_| Some(PLACES - 6)).unwrap();
+        assert_eq!(join.lacking(BeforeJoin::Session).unwrap(), []);
+    }
+
+    #[test]
+    fn an_unknown_count_is_neither_counted_nor_a_reason_to_refuse() {
+        let store = store_with("join-unknown", None, Some(1));
+        join(&store).unwrap();
+        assert_eq!(counts(&store), [None, Some((5, true))]);
+        read(&store, WHITE, PartyMode::Stereo);
+        separate(&store);
+        assert_eq!(counts(&store), [None, Some((3, false))]);
+        // The other one still refuses.
+        store.update(BLACK, |_| Some(PLACES)).unwrap();
+        assert_eq!(lacking(join(&store)), [BLACK]);
+
+        // Nor is a speaker that is not a SoundLink Color II counted, nor
+        // anything without a store.
+        store.update(BLACK, |_| Some(0)).unwrap();
+        store.update(WHITE, |_| Some(0)).unwrap();
+        let white = counter(&store, NOTHING);
+        JoinCounter::new(Some(&white), None)
+            .join(true, sent(Ok(())), no_warning)
+            .unwrap();
+        assert_eq!(counts(&store), [Some((4, true)), Some((0, false))]);
+        JoinCounter::new(None, None)
+            .join(true, sent(Ok(())), no_warning)
+            .unwrap();
+        let nowhere = SessionCounter::new(None, WHITE, NOTHING);
+        let nowhere = JoinCounter::new(Some(&nowhere), None);
+        nowhere.join(true, sent(Ok(())), no_warning).unwrap();
+        assert!(nowhere.separate(|| Ok(true), no_warning).unwrap());
+    }
+
+    #[test]
+    fn a_speaker_joined_to_itself_is_counted_once() {
+        let store = store_with("join-itself", Some(0), Some(0));
+        let white = counter(&store, NOTHING);
+        JoinCounter::new(Some(&white), Some(&white))
+            .join(true, sent(Err(BoseError::AckMismatch)), no_warning)
+            .unwrap_err();
+        assert_eq!(counts(&store), [Some((4, true)), Some((0, false))]);
+    }
+
+    #[test]
+    fn a_join_whose_reply_was_lost_stays_counted_until_the_mode_reads_off() {
+        for error in [
+            lost_reply(),
+            BoseError::ShortRead {
+                expected: 4,
+                actual: 0,
+            },
+            BoseError::DeviceError {
+                block: 0x04,
+                function: 0x01,
+                code: 0x0d,
+            },
+        ] {
+            let store = store_with("join-lost", Some(0), Some(0));
+            let result = join_counter(&store).join(true, sent(Err(error)), no_warning);
+            assert!(matches!(result, Err(JoinError::Device(_))), "{result:?}");
+            assert_eq!(counts(&store), [Some((4, true)), Some((4, true))]);
+
+            // The reads of the same command do not end it.
+            let white = counter(&store, NOTHING);
+            let off = || Ok(PartyMode::Off);
+            white.read_mode(true, off, no_warning).unwrap();
+            assert_eq!(counts(&store), [Some((4, true)), Some((4, true))]);
+
+            // A later one does, on the speaker asked only.
+            read(&store, WHITE, PartyMode::Off);
+            assert_eq!(counts(&store), [Some((2, false)), Some((4, true))]);
+            read(&store, BLACK, PartyMode::Off);
+            assert_eq!(counts(&store), [Some((2, false)), Some((2, false))]);
+        }
+    }
+
+    #[test]
+    fn a_join_that_finishes_late_never_counts_fewer_than_four() {
+        let store = store_with("join-late", Some(0), Some(0));
+        join_counter(&store)
+            .join(true, sent(Err(lost_reply())), no_warning)
+            .unwrap_err();
+        read(&store, WHITE, PartyMode::Off);
+        read(&store, WHITE, PartyMode::Party);
+        assert_eq!(counts(&store), [Some((6, true)), Some((4, true))]);
+        // Nor does it add any more while it lasts.
+        read(&store, WHITE, PartyMode::Stereo);
+        read(&store, WHITE, PartyMode::Party);
+        assert_eq!(counts(&store), [Some((6, true)), Some((4, true))]);
+    }
+
+    #[test]
+    fn a_join_by_another_program_is_counted_on_the_speaker_that_shows_it() {
+        for mode in [PartyMode::Party, PartyMode::Stereo] {
+            let store = store_with("join-app", Some(2), Some(0));
+            read(&store, WHITE, mode);
+            assert_eq!(counts(&store), [Some((6, true)), Some((0, false))]);
+            read(&store, WHITE, PartyMode::Off);
+            assert_eq!(counts(&store), [Some((4, false)), Some((0, false))]);
+        }
+    }
+
+    #[test]
+    fn a_mode_that_could_not_be_read_changes_nothing() {
+        let store = store_with("mode-error", Some(0), Some(0));
+        join(&store).unwrap();
+        let failed = counter(&store, NOTHING).read_mode(false, || Err(lost_reply()), no_warning);
+        assert!(matches!(failed, Err(BoseError::Io(_))), "{failed:?}");
+        assert_eq!(counts(&store), [Some((4, true)), Some((4, true))]);
+    }
+
+    #[test]
+    fn a_join_repeated_on_a_marked_speaker_adds_two() {
+        let store = store_with("join-again", Some(0), Some(0));
+        join(&store).unwrap();
+        // Black's own mode was read; White's was not.
+        read(&store, BLACK, PartyMode::Off);
+        join(&store).unwrap();
+        assert_eq!(counts(&store), [Some((6, true)), Some((6, true))]);
+        separate(&store);
+        assert_eq!(counts(&store), [Some((4, false)), Some((4, false))]);
+
+        // It needs four free places all the same: the first join may
+        // still be on.
+        let store = store_with("join-again-full", Some(PLACES - 7), Some(0));
+        join(&store).unwrap();
+        assert_eq!(lacking(join(&store)), [WHITE]);
+    }
+
+    #[test]
+    fn a_join_that_was_never_sent_is_undone_exactly() {
+        let not_sent = |_: &mut bool| Err(BoseError::Closed);
+        let store = store_with("join-undone", Some(1), Some(0));
+        join_counter(&store)
+            .join(true, not_sent, no_warning)
+            .unwrap_err();
+        assert_eq!(counts(&store), [Some((1, false)), Some((0, false))]);
+
+        // On a marked speaker the mark stays, and the other one gets back
+        // all four.
+        join_counter(&store)
+            .join(true, sent(Ok(())), no_warning)
+            .unwrap();
+        read(&store, BLACK, PartyMode::Off);
+        let before = [Some((5, true)), Some((2, false))];
+        assert_eq!(counts(&store), before);
+        join_counter(&store)
+            .join(true, not_sent, no_warning)
+            .unwrap_err();
+        assert_eq!(counts(&store), before);
+    }
+
+    #[test]
+    fn a_join_undone_after_another_program_ended_it_gives_back_nothing_twice() {
+        let store = store_with("join-undone-late", Some(0), Some(0));
+        join(&store).unwrap();
+        read(&store, BLACK, PartyMode::Off);
+        // White is marked at 4 places, Black is not at 2.
+        join_counter(&store)
+            .join(
+                true,
+                |_| {
+                    read(&store, WHITE, PartyMode::Off);
+                    read(&store, BLACK, PartyMode::Off);
+                    Err(BoseError::Closed)
+                },
+                no_warning,
+            )
+            .unwrap_err();
+        assert_eq!(counts(&store), [Some((2, false)), Some((2, false))]);
+    }
+
+    #[test]
+    fn a_join_counted_while_the_mode_was_read_or_the_separation_confirmed_stays() {
+        let store = store_with("join-between", Some(0), Some(0));
+        join(&store).unwrap();
+        // The mode is asked for; another program joins them again.
+        counter(&store, NOTHING)
+            .read_mode(
+                false,
+                || {
+                    join(&store).unwrap();
+                    Ok(PartyMode::Off)
+                },
+                no_warning,
+            )
+            .unwrap();
+        assert_eq!(counts(&store), [Some((6, true)), Some((6, true))]);
+        join_counter(&store)
+            .separate(
+                || {
+                    join(&store).unwrap();
+                    Ok(true)
+                },
+                no_warning,
+            )
+            .unwrap();
+        assert_eq!(counts(&store), [Some((8, true)), Some((8, true))]);
+    }
+
+    #[test]
+    fn only_a_confirmed_separation_ends_the_join() {
+        let store = store_with("join-unconfirmed", Some(0), Some(0));
+        join(&store).unwrap();
+        let join = join_counter(&store);
+        assert!(!join.separate(|| Ok(false), no_warning).unwrap());
+        join.separate(|| Err(lost_reply()), no_warning).unwrap_err();
+        assert_eq!(counts(&store), [Some((4, true)), Some((4, true))]);
+    }
+
+    #[test]
+    fn a_reset_and_a_forgotten_count_remove_the_mark() {
+        let store = store_with("join-reset", Some(0), Some(0));
+        join(&store).unwrap();
+        // A session keeps it.
+        store.reserve_session(WHITE).unwrap();
+        assert_eq!(counts(&store), [Some((6, true)), Some((4, true))]);
+        store.reset(WHITE).unwrap();
+        store.forget(BLACK).unwrap();
+        assert_eq!(counts(&store), [Some((0, false)), None]);
+        store.update(BLACK, |_| Some(3)).unwrap();
+        assert_eq!(counts(&store), [Some((0, false)), Some((3, false))]);
+
+        // So does a speaker that switches itself off in a reset.
+        join(&store).unwrap();
+        let mut speaker = FakeSpeaker::new(4, NOTHING);
+        counter(&store, NOTHING).reset(&mut speaker, false).unwrap();
+        assert_eq!(counts(&store)[0], Some((0, false)));
+    }
+
+    /// The parser of the versions before the mark, up to 0.18.0.
+    fn parse_as_before_the_mark(text: &str) -> Vec<(BdAddr, u32)> {
+        let mut counts: Vec<(BdAddr, u32)> = Vec::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let mut words = line.split_whitespace();
+            let (Some(address), Some(used), None) = (words.next(), words.next(), words.next())
+            else {
+                continue;
+            };
+            if let (Some(address), Ok(used)) = (parse_bdaddr(address), used.parse()) {
+                counts.retain(|(a, _)| *a != address);
+                counts.push((address, used));
+            }
+        }
+        counts
+    }
+
+    #[test]
+    fn an_older_version_keeps_the_count_of_a_marked_speaker() {
+        let store = store_with("join-file", Some(2), Some(0));
+        join(&store).unwrap();
+        let text = std::fs::read_to_string(store.path()).unwrap();
+        let lines: Vec<_> = text.lines().filter(|l| !l.starts_with('#')).collect();
+        assert_eq!(
+            lines,
+            [
+                "04:52:C7:BA:68:0D 6",
+                "joined 04:52:C7:BA:68:0D",
+                "2C:41:A1:0B:7C:82 4",
+                "joined 2C:41:A1:0B:7C:82",
+            ]
+        );
+        let older = parse_as_before_the_mark(&text);
+        assert_eq!(older, [(WHITE, 6), (BLACK, 4)]);
+
+        // It writes the file again without the marks. The join still on
+        // is then counted once more, never too few times.
+        let rewritten = "04:52:C7:BA:68:0D 6\n2C:41:A1:0B:7C:82 4\n";
+        std::fs::write(store.path(), rewritten).unwrap();
+        assert_eq!(counts(&store), [Some((6, false)), Some((4, false))]);
+        read(&store, WHITE, PartyMode::Party);
+        assert_eq!(counts(&store), [Some((10, true)), Some((4, false))]);
+        read(&store, WHITE, PartyMode::Off);
+        assert_eq!(counts(&store), [Some((8, false)), Some((4, false))]);
+    }
+
+    #[test]
+    fn a_mark_needs_a_count_and_can_come_before_it() {
+        let counts = Counts::parse(
+            "joined 04:52:C7:BA:68:0D\n\
+             04:52:C7:BA:68:0D 6\n\
+             joined 2C:41:A1:0B:7C:82\n\
+             joined not-an-address\n",
+        );
+        let joined = SpeakerCount {
+            used: 6,
+            joined: true,
+        };
+        assert_eq!(counts.0, [(WHITE, joined)]);
+    }
+
+    #[test]
+    fn of_two_programs_that_join_at_once_only_one_passes_without_room_for_both() {
+        for free in [4, 6] {
+            let store = store_with("join-at-once", Some(PLACES - free), Some(0));
+            let start = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let programs: Vec<_> = (0..2)
+                .map(|_| {
+                    let (store, start) = (store.clone(), start.clone());
+                    std::thread::spawn(move || {
+                        start.wait();
+                        join(&store).is_ok()
+                    })
+                })
+                .collect();
+            let passed: Vec<_> = programs.into_iter().map(|p| p.join().unwrap()).collect();
+            assert_eq!(passed.iter().filter(|p| **p).count(), 1, "{free} free");
+            let once = [Some((PLACES - free + 4, true)), Some((4, true))];
+            assert_eq!(counts(&store), once, "{free} free");
+        }
+    }
+
+    #[test]
+    fn an_error_of_the_count_file_only_warns() {
+        let store = store("join-unwritable");
+        // A folder where the count file should be.
+        std::fs::create_dir_all(store.path()).unwrap();
+        let warnings = std::cell::Cell::new(0);
+        let warn = |_: &io::Error| warnings.set(warnings.get() + 1);
+        let join = join_counter(&store);
+        join.join(true, sent(Ok(())), warn).unwrap();
+        assert!(join.separate(|| Ok(true), warn).unwrap());
+        assert!(join.separate_to_swap(|| Ok(true), warn).unwrap());
+        let mode = counter(&store, NOTHING).read_mode(false, || Ok(PartyMode::Party), warn);
+        assert_eq!(mode.unwrap(), PartyMode::Party);
+        assert_eq!(warnings.get(), 5);
+    }
+
+    #[test]
+    fn a_swap_that_cannot_finish_is_refused_before_the_separation() {
+        let refused = |store: &SessionStore, white, black| {
+            let text = std::fs::read_to_string(store.path()).unwrap();
+            let result = join_counter_with(store, white, black)
+                .separate_to_swap(|| panic!("separated"), no_warning);
+            assert_eq!(std::fs::read_to_string(store.path()).unwrap(), text);
+            lacking(result)
+        };
+        let passes = |store: &SessionStore, white, black| {
+            join_counter_with(store, white, black)
+                .separate_to_swap(|| Ok(true), no_warning)
+                .unwrap()
+        };
+        let mark = |store: &SessionStore| {
+            let mark = |counts: &mut Counts| {
+                for (_, count) in &mut counts.0 {
+                    count.joined = true;
+                }
+            };
+            store.change(mark).unwrap();
+        };
+
+        // Marked: each one gets 2 back first. Then the old one, White,
+        // needs 4, and the new one, Black, 4 and 2 for its session.
+        let store = store_with("swap", Some(PLACES - 2), Some(PLACES - 4));
+        mark(&store);
+        assert!(passes(&store, NOTHING, NOTHING));
+        assert_eq!(
+            counts(&store),
+            [Some((PLACES - 4, false)), Some((PLACES - 6, false))]
+        );
+        // Without the marks they get nothing back.
+        assert!(passes(&store, NOTHING, NOTHING));
+        for (white, black, lacks) in [(3, 6, WHITE), (4, 5, BLACK)] {
+            let store = store_with("swap-full", Some(PLACES - white), Some(PLACES - black));
+            assert_eq!(refused(&store, NOTHING, NOTHING), [lacks]);
+            let store = store_with(
+                "swap-marked",
+                Some(PLACES + 2 - white),
+                Some(PLACES + 2 - black),
+            );
+            mark(&store);
+            assert_eq!(refused(&store, NOTHING, NOTHING), [lacks]);
+        }
+
+        // The channels open on the old one move to the new one, without
+        // the music.
+        let playing = OpenChannels {
+            phonebook: true,
+            remote_control: true,
+            music: true,
+        };
+        let store = store_with("swap-channels", Some(0), Some(PLACES - 7));
+        assert_eq!(refused(&store, playing, NOTHING), [BLACK]);
+        store.update(BLACK, |_| Some(PLACES - 8)).unwrap();
+        assert!(passes(&store, playing, NOTHING));
+        // An unknown count refuses nothing.
+        let store = store_with("swap-unknown", None, None);
+        assert!(passes(&store, playing, playing));
     }
 
     // It makes the errors of `connect()` from Linux `errno` values.
