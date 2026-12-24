@@ -127,8 +127,9 @@ struct Cli {
     )]
     device_bd_addr: bool,
 
-    /// Switch the audio mode (QC Ultra, QC45). mode: its name (quiet,
-    /// aware, immersion, …) or its slot index.
+    /// Switch the audio mode (QC Ultra, QC45, QuietComfort Headphones
+    /// (2nd Gen)). mode: its name (quiet, aware, immersion, …) or its slot
+    /// index.
     #[arg(
         help_heading = "Sound",
         short = 'm',
@@ -138,7 +139,8 @@ struct Cli {
     )]
     audio_mode: Option<String>,
 
-    /// Create or change a custom audio mode (QC Ultra), e.g.
+    /// Create or change a custom audio mode (QC Ultra, QuietComfort
+    /// Headphones (2nd Gen)), e.g.
     /// `name=Focus,nc=7,immersive=still,wind=off`. nc: 0..=10 (10 is the
     /// strongest). immersive: off, still, motion. wind: on (needs nc=10), off.
     #[arg(
@@ -149,7 +151,8 @@ struct Cli {
     )]
     save_mode: Option<String>,
 
-    /// Delete a custom audio mode (QC Ultra). mode: its name or its slot index.
+    /// Delete a custom audio mode (QC Ultra, QuietComfort Headphones (2nd
+    /// Gen)). mode: its name or its slot index.
     #[arg(
         help_heading = "Sound",
         long = "delete-mode",
@@ -170,8 +173,9 @@ struct Cli {
     audio_mode_favorites: Option<String>,
 
     /// Change the noise-cancelling level. level: high, low, off. On
-    /// the QC Ultra and QC45, use --audio-mode instead. On the NC 700,
-    /// level: off, high or 0..=10 (0 is off, as in the Bose Music app).
+    /// the QC Ultra, QC45 and QuietComfort Headphones (2nd Gen), use
+    /// --audio-mode instead. On the NC 700, level: off, high or 0..=10 (0
+    /// is off, as in the Bose Music app).
     #[arg(
         help_heading = "Sound",
         short = 'c',
@@ -181,7 +185,8 @@ struct Cli {
     )]
     noise_cancelling: Option<String>,
 
-    /// Set equalizer bands (QC Ultra, QC45, NC 700), e.g. `bass=4,mid=0,treble=-3`. Each in -10..=10.
+    /// Set equalizer bands (QC Ultra, QC45, QuietComfort Headphones (2nd Gen), NC 700), e.g.
+    /// `bass=4,mid=0,treble=-3`. Each in -10..=10.
     #[arg(
         help_heading = "Sound",
         long = "equalizer",
@@ -355,9 +360,9 @@ struct Cli {
     )]
     watch: Option<u64>,
 
-    /// Touch-and-hold shortcut of the right earcup (QC Ultra, QC45, NC 700) or Action button (QC35
-    /// II). action: battery, immersive, assistant, noise-cancelling (QC35 II), spotify, wake-word
-    /// (NC 700), off.
+    /// Touch-and-hold shortcut of the right earcup (QC Ultra, QC45, QuietComfort Headphones (2nd
+    /// Gen), NC 700) or Action button (QC35 II). action: battery, immersive, assistant,
+    /// noise-cancelling (QC35 II), spotify, wake-word (NC 700), off.
     #[arg(
         help_heading = "Settings",
         long = "shortcut",
