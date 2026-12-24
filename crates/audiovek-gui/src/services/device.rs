@@ -290,6 +290,8 @@ pub trait DeviceService: Send + Sync + 'static {
     fn set_language(&self, lang: PromptLanguage, voice: bool) -> Result<DeviceSnapshot>;
     /// Toggle voice prompts, keeping the current language.
     fn set_voice_prompts(&self, on: bool) -> Result<DeviceSnapshot>;
+    /// Read only the status of the device, not a whole snapshot.
+    fn status(&self) -> Result<DeviceStatusReport>;
     /// Set the noise cancelling, the voice prompts and the auto-off, in
     /// that order, and read the device once at the end. The first one
     /// that fails stops it: the ones before it did change. A failure of
@@ -463,7 +465,7 @@ impl MockService {
     fn answer(&self) -> Result<()> {
         if self.scenario == MockScenario::Failing {
             std::thread::sleep(Duration::from_secs(3));
-            bail!("no answer (simulated)");
+            bail!(transport::NO_ANSWER);
         }
         Ok(())
     }
@@ -694,6 +696,12 @@ impl DeviceService for MockService {
         Ok(self.snapshot_from(&state))
     }
 
+    fn status(&self) -> Result<DeviceStatusReport> {
+        let mut state = self.handle.write();
+        state.answer()?;
+        Ok(transport::snapshot_report(&state))
+    }
+
     fn apply_settings(&self, settings: ProfileSettings) -> Result<DeviceSnapshot> {
         self.answer()?;
         let mut state = self.handle.write();
@@ -704,9 +712,13 @@ impl DeviceService for MockService {
         {
             bail!("this device does not have noise cancelling");
         }
+        state.answer()?;
         state.noise_cancelling = settings.noise_cancelling;
+        state.answer()?;
         state.voice_prompts_on = settings.voice_prompts;
+        state.answer()?;
         state.auto_off = settings.auto_off;
+        state.answer().map_err(|e| e.context(SettingsAccepted))?;
         Ok(self.snapshot_from(&state))
     }
 
@@ -1304,6 +1316,10 @@ impl DeviceService for RealService {
 
     fn set_voice_prompts(&self, on: bool) -> Result<DeviceSnapshot> {
         self.set_and_read(|dev| dev.set_voice_prompts(on))
+    }
+
+    fn status(&self) -> Result<DeviceStatusReport> {
+        self.with_device(|dev| dev.device_status())
     }
 
     fn apply_settings(&self, settings: ProfileSettings) -> Result<DeviceSnapshot> {
@@ -1924,7 +1940,32 @@ mod tests {
         let qc_ultra = refused(MockSeed::qc_ultra(), MockScenario::QcUltra);
         assert_eq!(qc_ultra, no_levels);
         let failing = refused(MockSeed::default(), MockScenario::Failing);
-        assert_eq!(failing, "no answer (simulated)");
+        assert_eq!(failing, transport::NO_ANSWER);
+    }
+
+    #[test]
+    fn a_profile_stops_at_the_first_setting_that_fails() {
+        // The simulated headset starts with High, prompts on and never.
+        let focus = Profiles::resolve(ProfileName::Focus);
+        for (answers, voice_prompts, auto_off) in [
+            (1, true, AutoOffWire::Never),
+            (2, false, AutoOffWire::Never),
+            (3, false, AutoOffWire::Min20),
+        ] {
+            let svc = mock_service();
+            svc.handle.write().answers_left = Some(answers);
+            let error = svc.apply_settings(focus).expect_err("no answer");
+            // The three were accepted: only the read failed.
+            assert_eq!(error.is::<SettingsAccepted>(), answers == 3);
+            assert_eq!(
+                ProfileSettings::from_status(&svc.snapshot().status),
+                Some(ProfileSettings {
+                    voice_prompts,
+                    auto_off,
+                    ..focus
+                })
+            );
+        }
     }
 
     #[test]

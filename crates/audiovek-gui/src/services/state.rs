@@ -13,6 +13,8 @@
 //! [`DeviceService::apply_settings`]: crate::services::device::DeviceService::apply_settings
 
 use std::collections::BTreeMap;
+use std::fs::File;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use audiovek::{AutoOff, DeviceStatusReport, NoiseCancelling, VP_ENABLE_BIT};
@@ -52,15 +54,19 @@ impl PersistedState {
             .unwrap_or_default()
     }
 
-    /// Write the state to `path`. The window saves through
+    /// Replace the file at `path` with the state, in one step: it holds
+    /// the only way back from the quiet mode, so a write cut short must
+    /// not leave half of it. The window saves through
     /// `AppModel::save_state`, which knows whether to.
-    pub fn save_to(&self, path: &Path) {
+    pub fn save_to(&self, path: &Path) -> io::Result<()> {
         if let Some(parent) = path.parent() {
-            let _ = std::fs::create_dir_all(parent);
+            std::fs::create_dir_all(parent)?;
         }
-        if let Ok(s) = serde_json::to_string_pretty(self) {
-            let _ = std::fs::write(path, s);
-        }
+        let temporary = path.with_extension("tmp");
+        let mut file = File::create(&temporary)?;
+        file.write_all(serde_json::to_string_pretty(self)?.as_bytes())?;
+        file.sync_all()?;
+        std::fs::rename(&temporary, path)
     }
 
     pub fn path() -> Option<PathBuf> {
@@ -389,8 +395,34 @@ mod tests {
                 .before_quiet_mode
                 .insert(address.to_owned(), Profiles::resolve(name));
         }
-        state.save_to(&path);
+        state.save_to(&path).unwrap();
         assert_eq!(PersistedState::load_from(&path), state);
+    }
+
+    #[test]
+    fn a_state_that_cannot_be_written_leaves_the_old_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("state.json");
+        let old = PersistedState {
+            experimental: true,
+            ..Default::default()
+        };
+        old.save_to(&path).unwrap();
+        let new = PersistedState::default();
+        // Only the file is left, not the one written first.
+        let names = || {
+            let entries = std::fs::read_dir(tmp.path()).unwrap();
+            entries.map(|e| e.unwrap().file_name()).collect::<Vec<_>>()
+        };
+        assert_eq!(names(), ["state.json"]);
+        // A folder where that one goes.
+        let temporary = tmp.path().join("state.tmp");
+        std::fs::create_dir(&temporary).unwrap();
+        assert!(new.save_to(&path).is_err());
+        assert_eq!(PersistedState::load_from(&path), old);
+        std::fs::remove_dir(&temporary).unwrap();
+        new.save_to(&path).unwrap();
+        assert_eq!(PersistedState::load_from(&path), new);
     }
 
     #[test]

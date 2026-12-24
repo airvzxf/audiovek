@@ -110,6 +110,7 @@ profile-voice-off = Voice prompts off
 profile-auto-off = Auto-off: { $time }
 quiet-mode-title = Quiet mode
 quiet-mode-subtitle = Uses the settings of the { $profile } profile. Turning it off brings back the settings from before.
+quiet-mode-unavailable = Not available: the app could not read the three settings from the headphones, so it could not bring them back.
 
 ## Headset controls
 

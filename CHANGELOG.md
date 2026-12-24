@@ -33,10 +33,10 @@ the project uses [Semantic Versioning](https://semver.org/).
   go; the one marked is the one whose settings the headphones report.
   Below them, the quiet mode uses the settings of the Quiet profile;
   turning it off brings back the three settings from before, also after
-  closing the app or using another device. With the experimental
-  features on, the group also shows for products whose noise-cancelling
-  levels nobody has tested. The SoundLink Color II, the QC Ultra and the
-  NC 700 do not have it.
+  closing the app, using another device, or an error half way through
+  turning it on. With the experimental features on, the group also shows
+  for products whose noise-cancelling levels nobody has tested. The
+  SoundLink Color II, the QC Ultra and the NC 700 do not have it.
 
 ### Changed
 

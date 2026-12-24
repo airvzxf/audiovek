@@ -173,8 +173,12 @@ pub struct SettingsChange {
     pub address: String,
     /// The settings to apply.
     pub settings: ProfileSettings,
-    /// The settings to give back when the quiet mode ends, once the
-    /// device accepted the new ones; `None` leaves it off.
+    /// Whether it turns the quiet mode on, or keeps it on; it ends
+    /// otherwise.
+    pub quiet_mode: bool,
+    /// The settings the quiet mode gives back when it ends. `None` while
+    /// it is being turned on: they are read from the device right before
+    /// it changes.
     pub before_quiet_mode: Option<ProfileSettings>,
 }
 
@@ -323,7 +327,9 @@ impl AppModel {
     /// Save the user state, where it is saved at all.
     pub fn save_state(&self) {
         if let Some(path) = &self.state_path {
-            self.persisted.save_to(path);
+            if let Err(e) = self.persisted.save_to(path) {
+                tracing::warn!(target: "state", "could not save {}: {e}", path.display());
+            }
         }
     }
 
@@ -359,47 +365,79 @@ impl AppModel {
     }
 
     /// What choosing a profile or switching the quiet mode (`msg`) does
-    /// to the device in use, from what it last reported. `None` for any
-    /// other message, without a device, and when there is nothing to do:
-    /// the quiet mode cannot be turned on without knowing the settings
-    /// to give back, and it is turned off only once.
+    /// to the device in use. `None` for any other message, without a
+    /// device, and for a quiet mode that is already off.
     pub fn settings_change(&self, msg: &AppMsg) -> Option<SettingsChange> {
         let snapshot = self.snapshot.as_ref()?;
         let before = self.before_quiet_mode();
-        let (settings, before_quiet_mode) = match msg {
-            AppMsg::ApplyProfile(profile) => (Profiles::resolve(*profile), None),
-            AppMsg::SetQuietMode(true) => {
-                // Already on: the settings from before stay as they are.
-                let before = before.or_else(|| ProfileSettings::from_status(&snapshot.status))?;
-                (Profiles::resolve(ProfileName::Quiet), Some(before))
-            }
-            AppMsg::SetQuietMode(false) => (before?, None),
+        let (settings, quiet_mode) = match msg {
+            AppMsg::ApplyProfile(profile) => (Profiles::resolve(*profile), false),
+            AppMsg::SetQuietMode(true) => (Profiles::resolve(ProfileName::Quiet), true),
+            AppMsg::SetQuietMode(false) => (before?, false),
             _ => return None,
         };
         Some(SettingsChange {
             address: crate::i18n::format_address(snapshot.address),
             settings,
-            before_quiet_mode,
+            quiet_mode,
+            // Already on: they stay as they are.
+            before_quiet_mode: before.filter(|_| quiet_mode),
         })
     }
 
     /// Whether the switch of the quiet mode can be used: to turn it off,
     /// or on when the device reported the settings to give back.
     pub fn can_switch_quiet_mode(&self) -> bool {
-        self.settings_change(&AppMsg::SetQuietMode(!self.quiet_mode()))
-            .is_some()
+        self.quiet_mode()
+            || self
+                .snapshot
+                .as_ref()
+                .is_some_and(|s| ProfileSettings::from_status(&s.status).is_some())
     }
 
-    /// The device accepted `change`: keep the settings from before the
-    /// quiet mode, or forget them, and save that.
-    pub fn accept_change(&mut self, change: SettingsChange) {
+    /// Keep `before` as the settings the quiet mode of the device at
+    /// `address` gives back, or forget them (`None`), and save that.
+    fn set_before_quiet_mode(&mut self, address: String, before: Option<ProfileSettings>) {
         let saved = &mut self.persisted.before_quiet_mode;
-        let old = match change.before_quiet_mode {
-            Some(before) => saved.insert(change.address, before),
-            None => saved.remove(&change.address),
+        let old = match before {
+            Some(before) => saved.insert(address, before),
+            None => saved.remove(&address),
         };
-        if old != change.before_quiet_mode {
+        if old != before {
             self.save_state();
+        }
+    }
+
+    /// The device accepted `change`.
+    pub fn accept_change(&mut self, change: SettingsChange) {
+        self.set_before_quiet_mode(change.address, change.before_quiet_mode);
+    }
+
+    /// `change` failed, and the device can have changed some of the
+    /// settings before that. Turning the quiet mode on keeps the way
+    /// back all the same, unless the settings from before are the ones
+    /// it was applying; [`AppModel::check_quiet_mode`] ends it if the
+    /// device changed nothing.
+    pub fn change_failed(&mut self, change: SettingsChange) {
+        if let Some(before) = change.before_quiet_mode {
+            if before != change.settings {
+                self.set_before_quiet_mode(change.address, Some(before));
+            }
+        }
+    }
+
+    /// The snapshot was just read from the device: the quiet mode is
+    /// over when it has the settings from before again. The ones of the
+    /// Quiet profile say nothing, the device has them while it is on.
+    pub fn check_quiet_mode(&mut self) {
+        let Some((snapshot, before)) = self.snapshot.as_ref().zip(self.before_quiet_mode()) else {
+            return;
+        };
+        if before != Profiles::resolve(ProfileName::Quiet)
+            && ProfileSettings::from_status(&snapshot.status) == Some(before)
+        {
+            let address = crate::i18n::format_address(snapshot.address);
+            self.set_before_quiet_mode(address, None);
         }
     }
 
@@ -424,7 +462,7 @@ impl AppModel {
             AppMsg::ApplyProfile(_) | AppMsg::SetQuietMode(_) => {
                 if let Some(change) = change {
                     change.settings.write_to(status);
-                    picked.quiet_mode = change.before_quiet_mode.is_some();
+                    picked.quiet_mode = change.quiet_mode;
                 }
             }
             AppMsg::SetNoiseCancelling(level) => status.level = *level,

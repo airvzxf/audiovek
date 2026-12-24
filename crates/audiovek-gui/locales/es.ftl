@@ -109,6 +109,7 @@ profile-voice-off = Sin indicaciones de voz
 profile-auto-off = Apagado automático: { $time }
 quiet-mode-title = Modo silencioso
 quiet-mode-subtitle = Usa los ajustes del perfil { $profile }. Al desactivarlo, vuelven los que tenías antes.
+quiet-mode-unavailable = No disponible: la aplicación no pudo leer los tres ajustes de los auriculares, así que no podría devolverlos.
 
 ## Control del auricular
 

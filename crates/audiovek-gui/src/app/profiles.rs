@@ -67,10 +67,7 @@ pub fn profiles_group(model: &AppModel, sender: &flume::Sender<AppMsg>) -> Optio
 
     let quiet = adw::SwitchRow::new();
     quiet.set_title(&t!("quiet-mode-title"));
-    quiet.set_subtitle(&t!(
-        "quiet-mode-subtitle",
-        profile = profile_title(ProfileName::Quiet)
-    ));
+    quiet.set_subtitle(&quiet_mode_subtitle(contents.can_switch_quiet_mode));
     quiet.add_prefix(&Image::from_icon_name("notifications-disabled-symbolic"));
     quiet.set_active(contents.quiet_mode);
     quiet.set_sensitive(contents.can_switch_quiet_mode);
@@ -80,6 +77,18 @@ pub fn profiles_group(model: &AppModel, sender: &flume::Sender<AppMsg>) -> Optio
     });
     group.add(&quiet);
     Some(group.upcast())
+}
+
+/// What the quiet mode does, or why its switch is disabled.
+fn quiet_mode_subtitle(can_switch: bool) -> String {
+    if can_switch {
+        t!(
+            "quiet-mode-subtitle",
+            profile = profile_title(ProfileName::Quiet)
+        )
+    } else {
+        t!("quiet-mode-unavailable")
+    }
 }
 
 /// The name of a profile, as the window shows it.
@@ -123,6 +132,10 @@ mod tests {
     use std::sync::Arc;
 
     fn contents(seed: MockSeed, scenario: MockScenario, experimental: bool) -> Option<Contents> {
+        Contents::of(&model(seed, scenario, experimental))
+    }
+
+    fn model(seed: MockSeed, scenario: MockScenario, experimental: bool) -> AppModel {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
@@ -134,7 +147,29 @@ mod tests {
         let mut model = AppModel::new(svc.clone());
         model.persisted = Default::default();
         model.snapshot = Some(svc.refresh().expect("refresh"));
-        Contents::of(&model)
+        model
+    }
+
+    #[test]
+    fn a_switch_that_cannot_be_turned_on_says_why() {
+        let subtitle = |model: &AppModel| {
+            let contents = Contents::of(model).expect("the group");
+            quiet_mode_subtitle(contents.can_switch_quiet_mode)
+        };
+        let mut model = model(MockSeed::default(), MockScenario::Connected, false);
+        let usual = subtitle(&model);
+        assert!(usual.contains(&profile_title(ProfileName::Quiet)));
+        // An auto-off the library does not decode.
+        let snapshot = model.snapshot.as_mut().expect("a snapshot");
+        snapshot.status.minutes = None;
+        assert_eq!(subtitle(&model), t!("quiet-mode-unavailable"));
+        assert_ne!(subtitle(&model), usual);
+        // While it is on, the switch works: it can be turned off.
+        model.persisted.before_quiet_mode.insert(
+            transport::demo::DEVICE.to_owned(),
+            Profiles::resolve(ProfileName::Home),
+        );
+        assert_eq!(subtitle(&model), usual);
     }
 
     #[test]
