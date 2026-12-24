@@ -537,7 +537,6 @@ fn activate(
             // Now, not when it was asked: from what the device reported
             // after the messages before this one.
             let change = pump_model.borrow().settings_change(&msg);
-            let service = pump_service.clone();
             let kind = msg_kind(&msg);
             let started = std::time::Instant::now();
             let (msg, outcome, open) = if skip {
@@ -545,14 +544,22 @@ fn activate(
                 // Not connected, so whether it is open does not matter.
                 (msg, Outcome::None, true)
             } else {
-                match gtk::gio::spawn_blocking(move || {
-                    let outcome = call_service(&service, &msg, change);
-                    (msg, outcome, service.is_open())
-                })
-                .await
-                {
-                    Ok(done) => done,
-                    Err(_) => {
+                let call = async |msg: AppMsg, change: Option<SettingsChange>| {
+                    let service = pump_service.clone();
+                    gtk::gio::spawn_blocking(move || {
+                        let outcome = call_service(&service, &msg, change);
+                        (msg, outcome, service.is_open())
+                    })
+                    .await
+                    .ok()
+                };
+                let keep = |change, before| {
+                    let mut model = pump_model.borrow_mut();
+                    model.keep_before_quiet_mode(change, before)
+                };
+                match device_calls(msg, change, call, keep).await {
+                    Some(done) => done,
+                    None => {
                         tracing::error!(target: "device", "device call panicked");
                         continue;
                     }
@@ -1412,6 +1419,12 @@ enum Outcome {
         change: SettingsChange,
         result: anyhow::Result<Box<DeviceSnapshot>>,
     },
+    /// The settings the device has before `change` turns the quiet mode
+    /// on; nothing was sent yet. Only [`device_calls`] sees it.
+    BeforeQuietMode {
+        change: SettingsChange,
+        before: ProfileSettings,
+    },
     Unit(anyhow::Result<()>),
     /// The paired devices, and the audio link to the current one.
     Devices {
@@ -1436,7 +1449,11 @@ impl Outcome {
             Outcome::Unit(r) => r.and_then(|()| anyhow::bail!("no snapshot returned")),
             Outcome::Party { result, .. } => result.map(|b| *b),
             Outcome::Music(_, r) => r.and_then(|_| anyhow::bail!("no snapshot returned")),
-            Outcome::Devices { .. } | Outcome::Text(_) | Outcome::Volume(_) | Outcome::None => {
+            Outcome::Devices { .. }
+            | Outcome::BeforeQuietMode { .. }
+            | Outcome::Text(_)
+            | Outcome::Volume(_)
+            | Outcome::None => {
                 anyhow::bail!("no device call was made")
             }
         }
@@ -1448,7 +1465,11 @@ impl Outcome {
             Outcome::Unit(r) => r,
             Outcome::Party { result, .. } => result.map(|_| ()),
             Outcome::Music(_, r) => r.map(|_| ()),
-            Outcome::Devices { .. } | Outcome::Text(_) | Outcome::Volume(_) | Outcome::None => {
+            Outcome::Devices { .. }
+            | Outcome::BeforeQuietMode { .. }
+            | Outcome::Text(_)
+            | Outcome::Volume(_)
+            | Outcome::None => {
                 anyhow::bail!("no device call was made")
             }
         }
@@ -1485,9 +1506,32 @@ fn msg_kind(msg: &AppMsg) -> String {
     text[..end].to_owned()
 }
 
-/// Run the device call behind `msg`; `change` is the model's
-/// [`AppModel::settings_change`] for it. It blocks on socket I/O with
-/// the real service, so the pump runs it with
+/// Run the device calls behind `msg`, each with `call`, and return what
+/// the last one did; `None` when one panicked.
+///
+/// It is one call, but for turning the quiet mode on. There the first
+/// one only reads the settings to give back, `keep` puts them in the
+/// model and in the file, and only then the second one changes the
+/// device: the app can close at any moment and still have the way back.
+/// The pump runs no other message in between, so both go to the same
+/// device, also when the user has just picked another one.
+async fn device_calls(
+    msg: AppMsg,
+    change: Option<SettingsChange>,
+    call: impl AsyncFn(AppMsg, Option<SettingsChange>) -> Option<(AppMsg, Outcome, bool)>,
+    keep: impl FnOnce(SettingsChange, ProfileSettings) -> SettingsChange,
+) -> Option<(AppMsg, Outcome, bool)> {
+    match call(msg, change).await? {
+        (msg, Outcome::BeforeQuietMode { change, before }, _) => {
+            call(msg, Some(keep(change, before))).await
+        }
+        done => Some(done),
+    }
+}
+
+/// Run one device call behind `msg` (see [`device_calls`]); `change` is
+/// the model's [`AppModel::settings_change`] for it. It blocks on socket
+/// I/O with the real service, so the pump runs it with
 /// `gio::spawn_blocking`, never on the GTK main thread.
 fn call_service(
     service: &Arc<dyn DeviceService>,
@@ -1568,30 +1612,36 @@ fn call_service(
             audiovek_gui::services::mpris::enable_avrcp_player().and_then(|()| service.refresh()),
         ),
         M::ApplyProfile(_) | M::SetQuietMode(_) => match change {
-            Some(mut change) => {
-                let result = change_settings(service, &mut change).map(Box::new);
-                Outcome::Settings { change, result }
+            // Nothing is sent before the settings to give back are kept.
+            Some(change) if change.quiet_mode && change.before_quiet_mode.is_none() => {
+                read_before_quiet_mode(service, change)
             }
+            Some(change) => Outcome::Settings {
+                result: service.apply_settings(change.settings).map(Box::new),
+                change,
+            },
             None => Outcome::None,
         },
         _ => Outcome::None,
     }
 }
 
-/// The device call behind a profile or the quiet mode. Turning the quiet
-/// mode on first reads the settings to give back, into `change`: the
-/// snapshot of the window can be a minute old, and the button on the
-/// earcup changes the noise cancelling without the window knowing.
-fn change_settings(
-    service: &Arc<dyn DeviceService>,
-    change: &mut SettingsChange,
-) -> anyhow::Result<DeviceSnapshot> {
-    if change.quiet_mode && change.before_quiet_mode.is_none() {
-        let before = ProfileSettings::from_status(&service.status()?);
-        anyhow::ensure!(before.is_some(), t!("quiet-mode-unavailable"));
-        change.before_quiet_mode = before;
+/// Read the settings that the quiet mode `change` turns on gives back.
+/// From the device: the snapshot of the window can be a minute old, and
+/// the button on the earcup changes the noise cancelling without the
+/// window knowing.
+fn read_before_quiet_mode(service: &Arc<dyn DeviceService>, change: SettingsChange) -> Outcome {
+    let before = service.status().and_then(|status| {
+        ProfileSettings::from_status(&status)
+            .ok_or_else(|| anyhow::anyhow!(t!("quiet-mode-unavailable")))
+    });
+    match before {
+        Ok(before) => Outcome::BeforeQuietMode { change, before },
+        Err(e) => Outcome::Settings {
+            change,
+            result: Err(e),
+        },
     }
-    service.apply_settings(change.settings)
 }
 
 /// After a party-mode change the speaker stays silent until this
@@ -2438,12 +2488,31 @@ mod tests {
         simulated().0
     }
 
+    /// The device calls behind `msg`, as the pump makes them, without
+    /// giving the model the answer; `at_each` runs when each one starts.
+    fn calls(m: &mut AppModel, msg: AppMsg, at_each: impl Fn(&mut AppModel)) -> (AppMsg, Outcome) {
+        let service = m.service.clone();
+        let change = m.settings_change(&msg);
+        let model = std::cell::RefCell::new(m);
+        let call = async |msg: AppMsg, change: Option<SettingsChange>| {
+            at_each(&mut model.borrow_mut());
+            let outcome = call_service(&service, &msg, change);
+            Some((msg, outcome, true))
+        };
+        let keep = |change, before| {
+            let mut model = model.borrow_mut();
+            model.keep_before_quiet_mode(change, before)
+        };
+        let done = runtime().block_on(device_calls(msg, change, call, keep));
+        let (msg, outcome, _) = done.expect("an answer");
+        (msg, outcome)
+    }
+
     /// Send `msg` as the pump does; whether the pump then asks for a
     /// `Refresh`.
     fn send(m: &mut AppModel, msg: AppMsg) -> bool {
         before_call(m, &msg);
-        let change = m.settings_change(&msg);
-        let outcome = call_service(&m.service.clone(), &msg, change);
+        let (msg, outcome) = calls(m, msg, |_| {});
         let refresh = asks_for_refresh(&outcome);
         apply(m, msg, outcome);
         m.device_busy = false;
@@ -2482,6 +2551,20 @@ mod tests {
 
     fn saved(path: &std::path::Path) -> PersistedState {
         serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+    }
+
+    /// The settings the file at `path` has for the simulated headset.
+    fn saved_entry(path: &std::path::Path) -> Option<ProfileSettings> {
+        let entries = saved(path).before_quiet_mode;
+        entries.get(demo::DEVICE).copied()
+    }
+
+    /// The model of the next launch, with the file at `path`.
+    fn restarted(service: Arc<dyn DeviceService>, path: &std::path::Path) -> AppModel {
+        let mut m = AppModel::new(service);
+        m.persisted = saved(path);
+        m.state_path = Some(path.to_owned());
+        m
     }
 
     #[test]
@@ -2604,22 +2687,14 @@ mod tests {
                 send_failing(&mut m, &headset, on, 1 + changed);
                 let error = m.command_error.take().expect("an error to show");
                 assert!(error.contains(NO_ANSWER), "{case}: {error}");
-                // Saved before anything else can go wrong.
-                let entry = |state: PersistedState| {
-                    let entries = state.before_quiet_mode;
-                    entries.get(demo::DEVICE).copied()
-                };
-                assert_eq!(entry(saved(&path)), Some(BEFORE), "{case}");
+                // The failure leaves them in the file, before the window
+                // reads the headset again.
+                assert_eq!(saved_entry(&path), Some(BEFORE), "{case}");
 
                 match read_again {
                     Refresh => {}
                     Connect => lose_device(&mut m, Some(demo::DEVICE.to_owned())),
-                    Restart => {
-                        let service = m.service.clone();
-                        m = AppModel::new(service);
-                        m.persisted = saved(&path);
-                        m.state_path = Some(path.clone());
-                    }
+                    Restart => m = restarted(m.service.clone(), &path),
                 }
                 send(
                     &mut m,
@@ -2630,7 +2705,7 @@ mod tests {
                 );
                 let kept = changed > 0;
                 assert_eq!(m.quiet_mode(), kept, "{case}");
-                assert_eq!(entry(saved(&path)), kept.then_some(BEFORE), "{case}");
+                assert_eq!(saved_entry(&path), kept.then_some(BEFORE), "{case}");
                 assert_eq!(reported(&m) == Some(BEFORE), !kept, "{case}");
                 if kept {
                     // Trying again does not remember the half-changed ones.
@@ -2639,6 +2714,82 @@ mod tests {
                     send(&mut m, AppMsg::SetQuietMode(false));
                     assert_eq!(reported(&m), Some(BEFORE), "{case}");
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_way_back_is_in_the_file_before_the_headset_changes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("state.json");
+        let (mut m, headset) = simulated();
+        m.state_path = Some(path.clone());
+        m.save_state();
+        set_up(&mut m, BEFORE);
+        let now = || ProfileSettings::from_status(&transport::snapshot_report(&headset.read()));
+        // What the file and the headset have when each call starts: the
+        // one that reads, and the one that sends.
+        let seen = std::cell::RefCell::new(Vec::new());
+        let on = AppMsg::SetQuietMode(true);
+        calls(&mut m, on, |_| {
+            seen.borrow_mut().push((saved_entry(&path), now()));
+        });
+        assert_eq!(
+            seen.into_inner(),
+            [(None, Some(BEFORE)), (Some(BEFORE), Some(BEFORE))]
+        );
+        assert_eq!(now(), Some(Profiles::resolve(ProfileName::Quiet)));
+    }
+
+    #[test]
+    fn closing_the_app_before_the_answer_keeps_the_way_back() {
+        // The headset takes the three settings, or none.
+        for (answers, changed) in [(None, true), (Some(1), false)] {
+            let tmp = tempfile::tempdir().unwrap();
+            let path = tmp.path().join("state.json");
+            let (mut m, headset) = simulated();
+            m.state_path = Some(path.clone());
+            set_up(&mut m, BEFORE);
+            headset.write().answers_left = answers;
+            // The answer never reaches the model.
+            drop(calls(&mut m, AppMsg::SetQuietMode(true), |_| {}));
+            headset.write().answers_left = None;
+            assert_eq!(saved_entry(&path), Some(BEFORE));
+
+            let mut next = restarted(m.service.clone(), &path);
+            send(&mut next, AppMsg::Connect(demo::DEVICE.to_owned()));
+            assert_eq!(next.quiet_mode(), changed);
+            assert_eq!(saved_entry(&path), changed.then_some(BEFORE));
+            if changed {
+                assert_eq!(profile(&next), Some(ProfileName::Quiet));
+                send(&mut next, AppMsg::SetQuietMode(false));
+                assert!(!next.quiet_mode());
+            }
+            assert_eq!(reported(&next), Some(BEFORE));
+        }
+    }
+
+    #[test]
+    fn a_change_whose_answer_could_not_be_read_ends_the_quiet_mode() {
+        for before in [BEFORE, Profiles::resolve(ProfileName::Quiet)] {
+            for (msg, want) in [
+                (
+                    AppMsg::ApplyProfile(ProfileName::Home),
+                    Profiles::resolve(ProfileName::Home),
+                ),
+                (AppMsg::SetQuietMode(false), before),
+            ] {
+                let (mut m, headset) = simulated();
+                set_up(&mut m, before);
+                send(&mut m, AppMsg::SetQuietMode(true));
+                assert!(m.quiet_mode());
+                // It takes the three settings; only the read after them
+                // fails.
+                send_failing(&mut m, &headset, msg, 3);
+                assert!(!m.quiet_mode());
+                send(&mut m, AppMsg::Refresh);
+                assert!(!m.quiet_mode());
+                assert_eq!(reported(&m), Some(want));
             }
         }
     }
@@ -2657,11 +2808,15 @@ mod tests {
 
     #[test]
     fn a_quiet_mode_over_the_settings_of_its_own_profile() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("state.json");
         let (mut m, headset) = simulated();
+        m.state_path = Some(path.clone());
         set_up(&mut m, Profiles::resolve(ProfileName::Quiet));
         // It fails: nothing could be lost, so it stays off.
         send_failing(&mut m, &headset, AppMsg::SetQuietMode(true), 2);
         assert!(!m.quiet_mode());
+        assert_eq!(saved_entry(&path), None);
         assert!(m.command_error.take().is_some());
         // It works: the headset reports the settings from before all the
         // time, which does not end it.
@@ -2775,17 +2930,22 @@ mod tests {
     #[test]
     fn the_quiet_mode_belongs_to_the_device_that_answered() {
         let mut m = connected();
+        set_up(&mut m, BEFORE);
         let on = AppMsg::SetQuietMode(true);
         before_call(&mut m, &on);
-        let change = m.settings_change(&on);
-        // The user picks another device before this one answers.
-        let connect = AppMsg::Connect(demo::SPEAKER.to_owned());
-        before_call(&mut m, &connect);
-        let outcome = call_service(&m.service.clone(), &on, change);
+        // The user picks another device while this one is asked for the
+        // settings to give back.
+        let (on, outcome) = calls(&mut m, on, |m| {
+            before_call(m, &AppMsg::Connect(demo::SPEAKER.to_owned()));
+        });
         apply(&mut m, on, outcome);
         assert!(m.snapshot.is_none(), "the page does not go back to it");
         assert!(matches!(m.connection, ConnectionState::Connecting(_)));
-        assert!(m.persisted.before_quiet_mode.contains_key(demo::DEVICE));
+        // The change went to the device it was read from.
+        let entry = (demo::DEVICE.to_owned(), BEFORE);
+        assert_eq!(m.persisted.before_quiet_mode, [entry].into());
+        let status = m.service.status().expect("a status");
+        assert_eq!(Profiles::in_use(&status), Some(ProfileName::Quiet));
         // Another device is not in quiet mode; this one still is.
         let mut other = m.service.refresh().expect("a snapshot");
         other.address = audiovek::BdAddr::from_canonical(demo::SPEAKER).unwrap();
@@ -2807,14 +2967,11 @@ mod tests {
         m.state_path = Some(path.clone());
         let before = reported(&m).expect("settings");
         send(&mut m, AppMsg::SetQuietMode(true));
-        let entries = saved(&path).before_quiet_mode;
-        assert_eq!(entries.get(demo::DEVICE), Some(&before));
+        assert_eq!(saved_entry(&path), Some(before));
 
         // The next launch finds it on, and gives the settings back.
-        let mut next = connected();
-        next.service = m.service.clone();
-        next.persisted = saved(&path);
-        next.state_path = Some(path.clone());
+        let mut next = restarted(m.service.clone(), &path);
+        send(&mut next, AppMsg::Connect(demo::DEVICE.to_owned()));
         assert!(next.quiet_mode());
         send(&mut next, AppMsg::SetQuietMode(false));
         assert_eq!(reported(&next), Some(before));
@@ -2822,22 +2979,29 @@ mod tests {
     }
 
     #[test]
-    fn a_state_that_cannot_be_saved_is_logged() {
+    fn a_state_that_cannot_be_saved_is_logged_and_kept_in_memory() {
         let tmp = tempfile::tempdir().unwrap();
         let log = tmp.path().join("log");
         let mut m = connected();
+        set_up(&mut m, BEFORE);
         // Its folder is a file.
         m.state_path = Some(log.join("state.json"));
         let subscriber = tracing_subscriber::fmt()
             .with_writer(Arc::new(std::fs::File::create(&log).unwrap()))
             .with_ansi(false)
             .finish();
-        tracing::subscriber::with_default(subscriber, || m.save_state());
+        tracing::subscriber::with_default(subscriber, || {
+            send(&mut m, AppMsg::SetQuietMode(true));
+        });
         let logged = std::fs::read_to_string(&log).unwrap();
         assert!(
             logged.contains("WARN") && logged.contains("could not save"),
             "{logged}"
         );
+        assert!(m.quiet_mode());
+        assert_eq!(profile(&m), Some(ProfileName::Quiet));
+        send(&mut m, AppMsg::SetQuietMode(false));
+        assert_eq!(reported(&m), Some(BEFORE));
     }
 
     #[test]

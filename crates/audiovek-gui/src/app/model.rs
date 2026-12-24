@@ -176,10 +176,13 @@ pub struct SettingsChange {
     /// Whether it turns the quiet mode on, or keeps it on; it ends
     /// otherwise.
     pub quiet_mode: bool,
-    /// The settings the quiet mode gives back when it ends. `None` while
-    /// it is being turned on: they are read from the device right before
-    /// it changes.
+    /// The settings the quiet mode gives back when it ends: the ones kept
+    /// already when it was on. `None` for a change that turns it on,
+    /// until [`AppModel::keep_before_quiet_mode`], and for one that ends
+    /// it.
     pub before_quiet_mode: Option<ProfileSettings>,
+    /// This change kept them; they were not there before it.
+    pub kept_now: bool,
 }
 
 /// Top-level GUI state.
@@ -382,6 +385,7 @@ impl AppModel {
             quiet_mode,
             // Already on: they stay as they are.
             before_quiet_mode: before.filter(|_| quiet_mode),
+            kept_now: false,
         })
     }
 
@@ -408,21 +412,35 @@ impl AppModel {
         }
     }
 
+    /// `change` is about to turn the quiet mode on, and `before` was just
+    /// read from its device: keep and save them, so that the app can
+    /// close at any moment once the device changes. Returns the change
+    /// to send.
+    pub fn keep_before_quiet_mode(
+        &mut self,
+        mut change: SettingsChange,
+        before: ProfileSettings,
+    ) -> SettingsChange {
+        self.set_before_quiet_mode(change.address.clone(), Some(before));
+        change.before_quiet_mode = Some(before);
+        change.kept_now = true;
+        change
+    }
+
     /// The device accepted `change`.
     pub fn accept_change(&mut self, change: SettingsChange) {
         self.set_before_quiet_mode(change.address, change.before_quiet_mode);
     }
 
     /// `change` failed, and the device can have changed some of the
-    /// settings before that. Turning the quiet mode on keeps the way
-    /// back all the same, unless the settings from before are the ones
-    /// it was applying; [`AppModel::check_quiet_mode`] ends it if the
-    /// device changed nothing.
+    /// settings before that: the way back stays, and
+    /// [`AppModel::check_quiet_mode`] ends the quiet mode if the device
+    /// changed nothing. It goes only when this change kept it and was
+    /// applying those same settings: nothing could be lost, so the quiet
+    /// mode stays off.
     pub fn change_failed(&mut self, change: SettingsChange) {
-        if let Some(before) = change.before_quiet_mode {
-            if before != change.settings {
-                self.set_before_quiet_mode(change.address, Some(before));
-            }
+        if change.kept_now && change.before_quiet_mode == Some(change.settings) {
+            self.set_before_quiet_mode(change.address, None);
         }
     }
 
