@@ -885,9 +885,10 @@ struct RealInner {
     /// The device sent a volume at the last look: its volume may still
     /// be changing.
     volume_settling: bool,
-    /// A join was asked for since the last snapshot. The speakers may
-    /// still finish it, even one that failed, so a next snapshot that
-    /// finds them not joined does not end it in the session count.
+    /// A join was sent since a snapshot last read the party mode. The
+    /// speakers may still finish it, even one that failed, so the next
+    /// snapshot that reads the mode does not end it in the session count
+    /// when it finds them not joined.
     join_asked: bool,
 }
 
@@ -953,16 +954,16 @@ impl RealService {
     /// Every getter a snapshot needs, over one connection.
     fn read_snapshot(&self) -> Result<DeviceSnapshot> {
         let (text, join_asked) = {
-            let mut inner = self.inner.lock();
-            let join_asked = std::mem::take(&mut inner.join_asked);
-            (inner.address.clone().unwrap_or_default(), join_asked)
+            let inner = self.inner.lock();
+            (inner.address.clone().unwrap_or_default(), inner.join_asked)
         };
+        let mut mode_read = false;
         let audio = crate::services::bluetooth::audio_state(&text);
         let audio_rate = crate::services::bluetooth::audio_sample_rate(&text);
         let address = BdAddr::from_canonical(&text).unwrap_or(BdAddr::ANY);
         let mut local_source_max = None;
         let experimental = self.experimental.load(Ordering::Relaxed);
-        let mut snapshot = self.with_device(|dev| {
+        let result = self.with_device(|dev| {
             let (device_id, _index) = dev.device_id()?;
             let status = dev.device_status()?;
             let firmware = dev.firmware_version()?;
@@ -992,6 +993,7 @@ impl RealService {
             let party_mode = read_feature(capabilities.party_mode, || {
                 read_party_mode(dev, &text, join_asked)
             })?;
+            mode_read = party_mode.is_some();
             let pairing = read_feature(capabilities.pairing_toggle, || dev.pairing())?;
             let self_voice = read_feature(capabilities.self_voice, || dev.self_voice())?;
             let shortcut = read_feature(capabilities.shortcut, || dev.shortcut())?;
@@ -1031,7 +1033,12 @@ impl RealService {
                 avrcp_player,
                 sessions: None,
             })
-        })?;
+        });
+        // Also when the snapshot failed after it.
+        if mode_read {
+            self.inner.lock().join_asked = false;
+        }
+        let mut snapshot = result?;
         // After the opening, which counts a session, and the party mode,
         // which can end a join or show a new one.
         snapshot.sessions = sessions::count(&text);
@@ -1577,19 +1584,25 @@ impl RealService {
         source: BdAddr,
         check: impl FnOnce(&mut BoseDevice) -> BoseResult<()>,
     ) -> Result<()> {
-        let address = {
-            let mut inner = self.inner.lock();
-            inner.join_asked = true;
-            inner.address.clone().unwrap_or_default()
-        };
-        self.with_device(|dev| {
+        let address = self.inner.lock().address.clone().unwrap_or_default();
+        let mut join_sent = false;
+        let result = self.with_device(|dev| {
             check(dev)?;
             device_error(sessions::join_counter(&address, peer).join(
                 true,
-                |sent| dev.join_party_tracked(peer, source, sent),
+                |sent| {
+                    let result = dev.join_party_tracked(peer, source, sent);
+                    join_sent = *sent;
+                    result
+                },
                 sessions::warn,
             ))
-        })??;
+        });
+        // Also when it failed; `with_device` held the lock until here.
+        if join_sent {
+            self.inner.lock().join_asked = true;
+        }
+        result??;
         Ok(())
     }
 
@@ -1994,6 +2007,20 @@ mod tests {
         let svc = RealService::new();
         let err = svc.refresh().expect_err("no address yet");
         assert!(err.to_string().contains("connect first"), "{err}");
+    }
+
+    /// Without an address nothing opens, so no mode is read and no join is
+    /// sent.
+    #[test]
+    fn only_a_join_sent_and_a_mode_read_change_the_join_asked() {
+        let svc = RealService::new();
+        let peer = BdAddr::from_canonical(transport::demo::SPEAKER).expect("an address");
+        svc.join_counted(peer, BdAddr::ANY, |_| Ok(()))
+            .expect_err("no address yet");
+        assert!(!svc.inner.lock().join_asked, "the join was not sent");
+        svc.inner.lock().join_asked = true;
+        svc.refresh().expect_err("no address yet");
+        assert!(svc.inner.lock().join_asked, "no mode was read");
     }
 
     #[test]

@@ -573,8 +573,9 @@ the CLI does not see the sessions the phone's Bose Connect app opens.
 A join uses places too, besides the sessions: the count takes 4 of the
 19 on each speaker while it lasts and gives 2 back when it ends, and
 `--party-join` is refused, unless `--force` is given, when one of the
-speakers has fewer than 4 free. The desktop app refuses "Join with…"
-and "Swap left/right" for the same reason.
+speakers does not have enough free places for those 4 and for the
+command's own session. The desktop app refuses "Join with…" and "Swap
+left/right" for the same reason.
 The desktop app shares this count: the speaker's page shows it and can
 reset it, and the window refuses the last session unless "Connect
 anyway" is clicked. The window's connection is one session while it

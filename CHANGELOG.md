@@ -56,7 +56,8 @@ the project uses [Semantic Versioning](https://semver.org/).
   before a join and give 2 back when it ends: when the speaker confirms
   the separation or its party mode reads off. A speaker found joined by
   another program, such as the phone's app, is counted too.
-  `--party-join` is refused when a speaker has fewer than 4 free places,
+  `--party-join` is refused when a speaker does not have enough free
+  places for the join and for the control connection that asks for it,
   unless `--force` is given, and so are the desktop app's join and its
   left and right swap, the swap before it separates the speakers.
   `--sessions` says when a join is taking places. The count file has a

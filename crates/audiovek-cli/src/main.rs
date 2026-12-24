@@ -754,8 +754,8 @@ fn dispatch(cli: Cli) -> Result<()> {
         println!("Joined {}; party mode", format_address(&peer));
     } else if let Some(peer) = peer {
         require(&mut device, Feature::PartyMode, x)?;
-        join.separate(|| device.leave_party_confirmed(peer))?;
-        println!("Separated {}", format_address(&peer));
+        let confirmed = join.separate(|| device.leave_party_confirmed(peer))?;
+        println!("{}", describe_separation(confirmed, &cli.address, &peer));
     } else if let Some(mode) = cli.party_mode.as_deref() {
         require(&mut device, Feature::PartyMode, x)?;
         let switched = match mode {
@@ -2001,6 +2001,19 @@ fn media_key_name(key: MediaKey, by_state: bool) -> &'static str {
     }
 }
 
+/// What `--party-leave` prints, by whether the `speaker` it talked to
+/// confirmed that it separated `peer`.
+fn describe_separation(confirmed: bool, speaker: &str, peer: &BdAddr) -> String {
+    let peer = format_address(peer);
+    if confirmed {
+        return format!("Separated {peer}");
+    }
+    format!(
+        "The speaker did not confirm that it separated {peer}: `audiovek {speaker} --party-mode \
+         status` says whether it is still joined, and corrects its session count"
+    )
+}
+
 fn party_mode_name(mode: PartyMode) -> &'static str {
     match mode {
         PartyMode::Off => "off",
@@ -2040,6 +2053,19 @@ fn describe_music(status: &audiovek::MusicStatus) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_separation_the_speaker_did_not_confirm_is_not_told_as_done() {
+        let peer = super::parse_address("11:22:33:44:55:66").unwrap();
+        let text = |confirmed| super::describe_separation(confirmed, "AA:BB:CC:DD:EE:FF", &peer);
+        assert_eq!(text(true), "Separated 11:22:33:44:55:66");
+        let unconfirmed = text(false);
+        assert!(unconfirmed.contains("did not confirm"), "{unconfirmed}");
+        assert!(
+            unconfirmed.contains("`audiovek AA:BB:CC:DD:EE:FF --party-mode status`"),
+            "{unconfirmed}"
+        );
+    }
+
     #[test]
     fn the_media_key_sent_is_named_by_what_it_does() {
         use audiovek::MediaKey;

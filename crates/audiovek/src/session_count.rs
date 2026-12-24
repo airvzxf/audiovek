@@ -163,16 +163,6 @@ impl SpeakerCount {
         self.joined = true;
     }
 
-    /// Take off a join that was never asked for, counted when the mark
-    /// was as `was_joined`. If another program has read mode `00` since
-    /// then, it gave back the places of its end already.
-    fn undo_join(&mut self, was_joined: bool) {
-        if !was_joined {
-            self.end_join();
-        }
-        self.used = self.used.saturating_sub(PLACES_KEPT_BY_JOIN);
-    }
-
     /// Give back what a join takes only while it lasts. Without the mark
     /// there is none to end.
     fn end_join(&mut self) {
@@ -935,11 +925,13 @@ pub enum BeforeJoin {
 /// Why [`JoinCounter::join`] or [`JoinCounter::separate_to_swap`] failed.
 #[derive(Debug, thiserror::Error)]
 pub enum JoinError {
-    /// The count says that these speakers lack the free places a join
-    /// needs. Nothing was sent or counted.
+    /// The count says that these speakers lack the free places for the
+    /// join and, when one still has to open, for the control connection
+    /// that asks for it. Nothing was sent or counted.
     #[error(
-        "not enough free places for a join, which needs {PLACES_PER_JOIN} on each SoundLink Color \
-         II, on {}: start the session count of that speaker from zero first",
+        "by the session count, there are not enough free places on {} for the join, which needs \
+         {PLACES_PER_JOIN} on each SoundLink Color II besides those of the control connection; \
+         start that count from zero first",
         addresses(.0)
     )]
     NoPlaces(Vec<BdAddr>),
@@ -948,9 +940,14 @@ pub enum JoinError {
     Device(#[from] BoseError),
 }
 
-/// The speakers a join was counted on, each with whether it was marked
-/// before.
-type Admitted = Vec<(BdAddr, bool)>;
+/// A speaker [`JoinCounter::admit`] counted a join on.
+struct Admitted {
+    address: BdAddr,
+    /// Its count before the join was added.
+    before: SpeakerCount,
+    /// Its count with the join.
+    after: SpeakerCount,
+}
 
 /// `AA:BB:CC:DD:EE:FF and AA:BB:CC:DD:EE:FF`.
 fn addresses(speakers: &[BdAddr]) -> String {
@@ -1031,16 +1028,17 @@ impl JoinCounter {
     ///
     /// `request` sets its argument right before it sends the join, as
     /// [`crate::BoseDevice::join_party_tracked`] does. An error before that
-    /// takes the join off the counts; any other leaves it counted, because
-    /// the speakers may still finish it. An error of the count file goes to
-    /// `warn`, and the join is asked for anyway.
+    /// takes the join off the count of each speaker, unless another program
+    /// changed that count meanwhile; any other error leaves it counted,
+    /// because the speakers may still finish it. An error of the count file
+    /// goes to `warn`, and the join is asked for anyway.
     pub fn join(
         &self,
         refuse: bool,
         request: impl FnOnce(&mut bool) -> BoseResult<()>,
         mut warn: impl FnMut(&io::Error),
     ) -> Result<(), JoinError> {
-        let added = match self.admit(refuse) {
+        let admitted = match self.admit(refuse) {
             Ok(admitted) => admitted.map_err(JoinError::NoPlaces)?,
             Err(e) => {
                 warn(&e);
@@ -1050,7 +1048,7 @@ impl JoinCounter {
         let mut sent = false;
         let result = request(&mut sent);
         if result.is_err() && !sent {
-            if let Err(e) = self.undo(&added) {
+            if let Err(e) = self.undo(&admitted) {
                 warn(&e);
             }
         }
@@ -1059,7 +1057,7 @@ impl JoinCounter {
 
     /// Count a join on both speakers; or, with `refuse`, on neither when one
     /// lacks the places, and return those that do as the error.
-    fn admit(&self, refuse: bool) -> io::Result<Result<Admitted, Vec<BdAddr>>> {
+    fn admit(&self, refuse: bool) -> io::Result<Result<Vec<Admitted>, Vec<BdAddr>>> {
         let Some(store) = &self.store else {
             return Ok(Ok(Vec::new()));
         };
@@ -1070,23 +1068,32 @@ impl JoinCounter {
             }
             let add = |Speaker { address, .. }| {
                 let count = counts.speaker_mut(address)?;
-                let was_joined = count.joined;
+                let before = *count;
                 count.start_join();
-                Some((address, was_joined))
+                Some(Admitted {
+                    address,
+                    before,
+                    after: *count,
+                })
             };
             Ok(self.speakers().filter_map(add).collect())
         })
     }
 
-    /// Take off what [`JoinCounter::admit`] added, and put the marks back.
-    fn undo(&self, added: &[(BdAddr, bool)]) -> io::Result<()> {
+    /// Put back the count and the mark of each speaker as they were before
+    /// [`JoinCounter::admit`]. A speaker whose count or mark changed since
+    /// then stays as it is: another program counted something meanwhile,
+    /// and too many places are better than too few.
+    fn undo(&self, admitted: &[Admitted]) -> io::Result<()> {
         let Some(store) = &self.store else {
             return Ok(());
         };
         store.change(|counts| {
-            for &(address, was_joined) in added {
-                if let Some(count) = counts.speaker_mut(address) {
-                    count.undo_join(was_joined);
+            for speaker in admitted {
+                if let Some(count) = counts.speaker_mut(speaker.address) {
+                    if *count == speaker.after {
+                        *count = speaker.before;
+                    }
                 }
             }
         })
@@ -2123,7 +2130,39 @@ mod tests {
                 no_warning,
             )
             .unwrap_err();
-        assert_eq!(counts(&store), [Some((2, false)), Some((2, false))]);
+        // Each one had 6 places counted, and got 2 back from that program.
+        assert_eq!(counts(&store), [Some((4, false)), Some((4, false))]);
+    }
+
+    #[test]
+    fn a_join_undone_after_another_program_counted_something_keeps_that() {
+        // Another program joins them again: its join and its marks stay.
+        let store = store_with("join-undone-joined", Some(0), Some(0));
+        join_counter(&store)
+            .join(
+                true,
+                |_| {
+                    join(&store).unwrap();
+                    Err(BoseError::Closed)
+                },
+                no_warning,
+            )
+            .unwrap_err();
+        assert_eq!(counts(&store), [Some((6, true)), Some((6, true))]);
+
+        // It opens a session on White: only Black is as it was admitted.
+        let store = store_with("join-undone-session", Some(0), Some(0));
+        join_counter(&store)
+            .join(
+                true,
+                |_| {
+                    store.reserve_session(WHITE).unwrap();
+                    Err(BoseError::Closed)
+                },
+                no_warning,
+            )
+            .unwrap_err();
+        assert_eq!(counts(&store), [Some((6, true)), Some((0, false))]);
     }
 
     #[test]

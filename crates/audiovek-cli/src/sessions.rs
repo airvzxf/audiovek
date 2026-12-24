@@ -376,12 +376,11 @@ impl<'a> Join<'a> {
             })
     }
 
-    /// Separate the speakers with `request` and count the end of their join
-    /// (see [`JoinCounter::separate`]).
-    pub fn separate(&self, request: impl FnOnce() -> BoseResult<bool>) -> BoseResult<()> {
-        self.counter
-            .separate(request, |e| self.warn(e))
-            .map(|_confirmed| ())
+    /// Separate the speakers with `request`, which returns whether the
+    /// speaker confirmed it, and return that. Only a confirmed separation
+    /// counts the end of their join (see [`JoinCounter::separate`]).
+    pub fn separate(&self, request: impl FnOnce() -> BoseResult<bool>) -> BoseResult<bool> {
+        self.counter.separate(request, |e| self.warn(e))
     }
 
     /// Which speakers lack the places for a join, and the way out.
@@ -394,9 +393,9 @@ impl<'a> Join<'a> {
             .map(|speaker| format!("`audiovek {speaker} --reset-sessions`"))
             .collect();
         format!(
-            "a join needs {PLACES_PER_JOIN} free places on each SoundLink Color II, and the \
-             session count says that {} has fewer left: the join could switch it off. {} starts \
-             its count from zero.",
+            "by the session count, there are not enough free places on {} for the join, which \
+             needs {PLACES_PER_JOIN} on each SoundLink Color II besides those of the control \
+             connection: it could switch the speaker off. To start the count from zero, run {}.",
             speakers.join(" and "),
             resets.join(" and ")
         )
@@ -919,7 +918,10 @@ mod tests {
         let notice = speaker.notice().unwrap();
         assert!(notice.contains("at most 5 sessions left"), "{notice}");
 
-        join.separate(|| Ok(true)).unwrap();
+        // Not confirmed: they may still be joined.
+        assert!(!join.separate(|| Ok(false)).unwrap());
+        assert_eq!((speaker.used(), peer.used()), (Some(4), Some(4)));
+        assert!(join.separate(|| Ok(true)).unwrap());
         for counter in [&speaker, &peer] {
             assert_eq!(counter.used(), Some(2));
             let text = counter.known_count(counter.count().unwrap());
@@ -939,6 +941,6 @@ mod tests {
         let join = Join::new(None, None, false);
         join.check().unwrap();
         join.join(sent).unwrap();
-        join.separate(|| Ok(true)).unwrap();
+        assert!(join.separate(|| Ok(true)).unwrap());
     }
 }
