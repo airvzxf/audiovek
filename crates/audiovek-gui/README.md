@@ -15,11 +15,12 @@ crates/audiovek-gui
 │   ├── main.rs         binary entry point + CLI flags + screenshot dump
 │   ├── app
 │   │   ├── model.rs    AppModel (single source of truth)
+│   │   ├── profiles.rs the profiles and the quiet mode
 │   │   ├── view.rs     widget tree assembly
 │   │   └── widgets.rs  pure functions that paint AdwToolbarView
 │   ├── services
 │   │   ├── device.rs        DeviceService trait + RealService + MockService (simulator)
-│   │   ├── state.rs         PersistedState + 4 Profiles (Focus/Travel/Home/Quiet)
+│   │   ├── state.rs         PersistedState + the settings of the 4 profiles (Focus/Travel/Home/Quiet)
 │   │   ├── tray.rs          Hand-rolled StatusNotifierItem via gio::DBus
 │   │   ├── bluetooth.rs     Hand-rolled BlueZ discovery via gio::DBus
 │   │   └── notifications.rs notify-rust → org.freedesktop.Notifications
@@ -135,8 +136,10 @@ AUDIOVEK_GUI_SIMULATOR=disconnected cargo run -p audiovek-gui
 * CSS injected at startup from the GResource bundle, so the desktop
   theme (`Breeze` here) renders the hero card / tiles / sparkline
   without the user having to restart the session.
-* `~/.config/audiovek/state.json` is persisted (last address +
-  active profile) so the window comes back to the same device.
+* `~/.config/audiovek/state.json` is persisted (last address, last
+  page and the settings from before the quiet mode) so the window
+  comes back to the same device, and the quiet mode can still be
+  turned off after a restart.
 
 ## Deferred to a follow-up PR
 

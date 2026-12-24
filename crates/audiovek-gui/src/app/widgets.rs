@@ -1016,6 +1016,11 @@ impl OverviewPage {
             page.append(&group);
         }
 
+        // 2d. Profiles and quiet mode (QC35 series)
+        if let Some(group) = crate::app::profiles::profiles_group(model, sender) {
+            page.append(&group);
+        }
+
         let cap = model.capabilities();
         // Features nobody has tested on this product, shown because
         // the "experimental features" preference is on.

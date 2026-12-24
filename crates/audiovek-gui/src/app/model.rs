@@ -10,6 +10,7 @@
 //! internally sends the result back as another message. We never
 //! block the GTK main loop with a `BoseDevice` call.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
@@ -22,7 +23,7 @@ use crate::services::bluetooth::PairedBose;
 use crate::services::device::{
     Availability, Capability, DeviceService, DeviceSnapshot, MusicSource, NowPlaying,
 };
-use crate::services::state::{PersistedState, ProfileName};
+use crate::services::state::{PersistedState, ProfileName, ProfileSettings, Profiles};
 use crate::services::tray::TrayCommand;
 
 /// A single entry in the activity log.
@@ -154,12 +155,38 @@ impl Page {
     }
 }
 
+/// What the user picked, until the device answers.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Asked {
+    /// The snapshot with the picked values.
+    pub snapshot: DeviceSnapshot,
+    /// The picked position of the quiet mode's switch.
+    pub quiet_mode: bool,
+}
+
+/// What choosing a profile or switching the quiet mode does; see
+/// [`AppModel::settings_change`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SettingsChange {
+    /// The device it is for: the window can move to another one before
+    /// this one answers.
+    pub address: String,
+    /// The settings to apply.
+    pub settings: ProfileSettings,
+    /// The settings to give back when the quiet mode ends, once the
+    /// device accepted the new ones; `None` leaves it off.
+    pub before_quiet_mode: Option<ProfileSettings>,
+}
+
 /// Top-level GUI state.
 pub struct AppModel {
     /// The Bose device service.
     pub service: Arc<dyn DeviceService>,
     /// The persisted user state (loaded once at startup).
     pub persisted: PersistedState,
+    /// The file [`AppModel::save_state`] writes. `None`, as in a new
+    /// model, saves nothing: only the window of a real device sets it.
+    pub state_path: Option<PathBuf>,
     /// Most recent successful device snapshot (or `None` if not connected).
     pub snapshot: Option<DeviceSnapshot>,
     /// The connection state machine.
@@ -177,9 +204,9 @@ pub struct AppModel {
     /// A command the user gave is waiting for the device's answer:
     /// the controls stay disabled until it arrives.
     pub device_busy: bool,
-    /// The snapshot with the values the user picked, shown while
-    /// `device_busy`; see [`AppModel::shown_snapshot`].
-    pub asked: Option<DeviceSnapshot>,
+    /// What the user picked, shown while `device_busy`; see
+    /// [`AppModel::shown_snapshot`] and [`AppModel::shown_quiet_mode`].
+    pub asked: Option<Asked>,
     /// The last command that failed, for the window to show once.
     pub command_error: Option<String>,
     /// `mpris-proxy` is being started.
@@ -199,8 +226,6 @@ pub struct AppModel {
     pub music_read_at: Option<std::time::Instant>,
     /// Activity log; newest first.
     pub log: Vec<LogEntry>,
-    /// Whether the user has enabled Quiet Mode for the running session.
-    pub quiet_mode: bool,
     /// The last battery readings, for the low-battery notifications.
     pub history: Vec<u8>,
     /// The Bose devices paired with this computer (BlueZ); `None`
@@ -218,6 +243,7 @@ impl AppModel {
         Self {
             service,
             persisted: PersistedState::load(),
+            state_path: None,
             snapshot: None,
             connection: ConnectionState::NotStarted,
             party_busy: false,
@@ -238,7 +264,6 @@ impl AppModel {
                 level: LogLevel::Info,
                 message: "Welcome to AudioVek".into(),
             }],
-            quiet_mode: false,
             history: Vec::new(),
             host_devices: None,
             current_page: Page::Overview,
@@ -295,26 +320,113 @@ impl AppModel {
         ));
     }
 
+    /// Save the user state, where it is saved at all.
+    pub fn save_state(&self) {
+        if let Some(path) = &self.state_path {
+            self.persisted.save_to(path);
+        }
+    }
+
     /// What the settings show: the values the user picked while the
     /// device has not answered, else what the device reported.
     pub fn shown_snapshot(&self) -> Option<&DeviceSnapshot> {
         let reported = self.snapshot.as_ref()?;
-        Some(
-            self.asked
-                .as_ref()
-                .filter(|_| self.device_busy)
-                .unwrap_or(reported),
-        )
+        Some(self.pending().map_or(reported, |asked| &asked.snapshot))
+    }
+
+    /// What the user picked and the device has not answered yet.
+    fn pending(&self) -> Option<&Asked> {
+        self.asked.as_ref().filter(|_| self.device_busy)
+    }
+
+    /// The settings the device in use had before the quiet mode; `Some`
+    /// exactly while it is on.
+    fn before_quiet_mode(&self) -> Option<ProfileSettings> {
+        let address = crate::i18n::format_address(self.snapshot.as_ref()?.address);
+        self.persisted.before_quiet_mode.get(&address).copied()
+    }
+
+    /// Whether the device in use is in quiet mode.
+    pub fn quiet_mode(&self) -> bool {
+        self.before_quiet_mode().is_some()
+    }
+
+    /// Whether the switch of the quiet mode shows it on: the position
+    /// the user picked while the device has not answered.
+    pub fn shown_quiet_mode(&self) -> bool {
+        self.pending()
+            .map_or_else(|| self.quiet_mode(), |asked| asked.quiet_mode)
+    }
+
+    /// What choosing a profile or switching the quiet mode (`msg`) does
+    /// to the device in use, from what it last reported. `None` for any
+    /// other message, without a device, and when there is nothing to do:
+    /// the quiet mode cannot be turned on without knowing the settings
+    /// to give back, and it is turned off only once.
+    pub fn settings_change(&self, msg: &AppMsg) -> Option<SettingsChange> {
+        let snapshot = self.snapshot.as_ref()?;
+        let before = self.before_quiet_mode();
+        let (settings, before_quiet_mode) = match msg {
+            AppMsg::ApplyProfile(profile) => (Profiles::resolve(*profile), None),
+            AppMsg::SetQuietMode(true) => {
+                // Already on: the settings from before stay as they are.
+                let before = before.or_else(|| ProfileSettings::from_status(&snapshot.status))?;
+                (Profiles::resolve(ProfileName::Quiet), Some(before))
+            }
+            AppMsg::SetQuietMode(false) => (before?, None),
+            _ => return None,
+        };
+        Some(SettingsChange {
+            address: crate::i18n::format_address(snapshot.address),
+            settings,
+            before_quiet_mode,
+        })
+    }
+
+    /// Whether the switch of the quiet mode can be used: to turn it off,
+    /// or on when the device reported the settings to give back.
+    pub fn can_switch_quiet_mode(&self) -> bool {
+        self.settings_change(&AppMsg::SetQuietMode(!self.quiet_mode()))
+            .is_some()
+    }
+
+    /// The device accepted `change`: keep the settings from before the
+    /// quiet mode, or forget them, and save that.
+    pub fn accept_change(&mut self, change: SettingsChange) {
+        let saved = &mut self.persisted.before_quiet_mode;
+        let old = match change.before_quiet_mode {
+            Some(before) => saved.insert(change.address, before),
+            None => saved.remove(&change.address),
+        };
+        if old != change.before_quiet_mode {
+            self.save_state();
+        }
     }
 
     /// Keep the value behind `msg` on screen until the device answers.
     pub fn ask(&mut self, msg: &AppMsg) {
+        let quiet_mode = self.quiet_mode();
+        let change = self.settings_change(msg);
         let pending = self.asked.take().filter(|_| self.device_busy);
-        let Some(mut asked) = pending.or_else(|| self.snapshot.clone()) else {
+        let reported = || {
+            let snapshot = self.snapshot.clone()?;
+            Some(Asked {
+                snapshot,
+                quiet_mode,
+            })
+        };
+        let Some(mut picked) = pending.or_else(reported) else {
             return;
         };
+        let asked = &mut picked.snapshot;
         let status = &mut asked.status;
         match msg {
+            AppMsg::ApplyProfile(_) | AppMsg::SetQuietMode(_) => {
+                if let Some(change) = change {
+                    change.settings.write_to(status);
+                    picked.quiet_mode = change.before_quiet_mode.is_some();
+                }
+            }
             AppMsg::SetNoiseCancelling(level) => status.level = *level,
             AppMsg::SetAutoOff(minutes) => status.minutes = Some(*minutes as u16),
             AppMsg::SetVoicePrompts(true) => status.language |= audiovek::VP_ENABLE_BIT,
@@ -334,7 +446,7 @@ impl AppModel {
             }
             _ => {}
         }
-        self.asked = Some(asked);
+        self.asked = Some(picked);
     }
 
     /// The address the GUI is connected or connecting to.
@@ -473,11 +585,12 @@ pub enum AppMsg {
     /// device's volume changes reach this computer.
     EnableAvrcpPlayer,
 
-    /// Profile selection.
+    /// Apply the settings of a profile; it ends the quiet mode.
     ApplyProfile(ProfileName),
 
-    /// Quiet mode toggle.
-    ToggleQuietMode,
+    /// Quiet mode: apply the settings of the Quiet profile, or give
+    /// back the ones the device had before.
+    SetQuietMode(bool),
 
     /// Paired-device actions.
     PairedConnect(audiovek::BdAddr),

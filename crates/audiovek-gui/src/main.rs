@@ -8,15 +8,17 @@ use once_cell::sync::OnceCell;
 
 use audiovek::session_count::OpenError;
 use audiovek_gui::app::model::{
-    AppModel, AppMsg, ConnectionState, LostDevice, Page, TICK_INTERVAL_MS,
+    AppModel, AppMsg, ConnectionState, LostDevice, Page, SettingsChange, TICK_INTERVAL_MS,
 };
+use audiovek_gui::app::profiles::profile_title;
 use audiovek_gui::app::view::{build_root, RenderHandle};
 use audiovek_gui::services::bluetooth::PairedBose;
 use audiovek_gui::services::device::{
-    DeviceService, DeviceSnapshot, MockScenario, MockService, RealService,
+    DeviceService, DeviceSnapshot, MockScenario, MockService, RealService, SettingsAccepted,
 };
 use audiovek_gui::services::notifications::{NotificationLevel, Notifications};
 use audiovek_gui::services::sessions::{self, ResetFailure, ResetState};
+use audiovek_gui::services::PersistedState;
 use audiovek_gui::t;
 use audiovek_gui::transport;
 
@@ -295,6 +297,9 @@ fn activate(
     let mut model = AppModel::new(_service.clone());
     _service.set_experimental(model.persisted.experimental);
     model.simulator = cli.simulator.is_some();
+    if !model.simulator {
+        model.state_path = PersistedState::path();
+    }
     match _service.known_devices() {
         Ok(devices) => model.host_devices = Some(devices),
         Err(e) => {
@@ -529,7 +534,9 @@ fn activate(
                 );
             let playback_after = matches!(msg, AppMsg::Playback { .. } | AppMsg::SendMediaKey(_));
             let connect_after = matches!(msg, AppMsg::Connect(_));
-            let quiet_mode = pump_model.borrow().quiet_mode;
+            // Now, not when it was asked: from what the device reported
+            // after the messages before this one.
+            let change = pump_model.borrow().settings_change(&msg);
             let service = pump_service.clone();
             let kind = msg_kind(&msg);
             let started = std::time::Instant::now();
@@ -539,7 +546,7 @@ fn activate(
                 (msg, Outcome::None, true)
             } else {
                 match gtk::gio::spawn_blocking(move || {
-                    let outcome = call_service(&service, &msg, quiet_mode);
+                    let outcome = call_service(&service, &msg, change);
                     (msg, outcome, service.is_open())
                 })
                 .await
@@ -563,8 +570,9 @@ fn activate(
             // A failed setter leaves the snapshot as it was, but the
             // widget the user touched already shows the new value:
             // redraw to put it back.
-            let device_failed =
-                matches!(outcome, Outcome::Snapshot(Err(_)) | Outcome::Volume(Err(_)));
+            let change_failed = matches!(outcome, Outcome::Settings { result: Err(_), .. });
+            let device_failed = change_failed
+                || matches!(outcome, Outcome::Snapshot(Err(_)) | Outcome::Volume(Err(_)));
             let (reconnect, command_error) = {
                 let mut guard = pump_model.borrow_mut();
                 let address = guard.active_address();
@@ -594,6 +602,12 @@ fn activate(
             // reports as connected.
             if reload_after {
                 let _ = pump_tx.send(AppMsg::ReloadDevices);
+            }
+            // The settings before the one that failed did change: show
+            // what the device has now. Dropped if the connection closed
+            // (see `stale`).
+            if change_failed {
+                let _ = pump_tx.send(AppMsg::Refresh);
             }
             // Read the music again once the source has acted on a key,
             // and right after connecting.
@@ -1147,7 +1161,7 @@ fn before_call(model: &mut AppModel, msg: &AppMsg) -> bool {
         | AppMsg::PairedDisconnect(_)
         | AppMsg::PairedRemove(_)
         | AppMsg::ApplyProfile(_)
-        | AppMsg::ToggleQuietMode
+        | AppMsg::SetQuietMode(_)
         | AppMsg::SetAudioMode(_)
         | AppMsg::SaveAudioMode { .. }
         | AppMsg::DeleteAudioMode(_)
@@ -1309,6 +1323,8 @@ struct Shown {
     page: Page,
     snapshot: Option<DeviceSnapshot>,
     connection: ConnectionState,
+    /// Not in the snapshot: the device does not know about it.
+    quiet_mode: bool,
     devices: Option<Vec<PairedBose>>,
     party_busy: bool,
     party_error: Option<String>,
@@ -1328,6 +1344,7 @@ impl Shown {
             page: model.current_page,
             snapshot: model.snapshot.clone(),
             connection: model.connection.clone(),
+            quiet_mode: model.quiet_mode(),
             devices: model.host_devices.clone(),
             party_busy: model.party_busy,
             party_error: model.party_error.clone(),
@@ -1386,6 +1403,11 @@ enum Outcome {
         anyhow::Result<Option<audiovek_gui::services::NowPlaying>>,
     ),
     Snapshot(anyhow::Result<Box<DeviceSnapshot>>),
+    /// A profile or the quiet mode, and what it was to change.
+    Settings {
+        change: SettingsChange,
+        result: anyhow::Result<Box<DeviceSnapshot>>,
+    },
     Unit(anyhow::Result<()>),
     /// The paired devices, and the audio link to the current one.
     Devices {
@@ -1406,7 +1428,7 @@ enum Outcome {
 impl Outcome {
     fn snapshot(self) -> anyhow::Result<DeviceSnapshot> {
         match self {
-            Outcome::Snapshot(r) => r.map(|b| *b),
+            Outcome::Snapshot(r) | Outcome::Settings { result: r, .. } => r.map(|b| *b),
             Outcome::Unit(r) => r.and_then(|()| anyhow::bail!("no snapshot returned")),
             Outcome::Party { result, .. } => result.map(|b| *b),
             Outcome::Music(_, r) => r.and_then(|_| anyhow::bail!("no snapshot returned")),
@@ -1418,7 +1440,7 @@ impl Outcome {
 
     fn unit(self) -> anyhow::Result<()> {
         match self {
-            Outcome::Snapshot(r) => r.map(|_| ()),
+            Outcome::Snapshot(r) | Outcome::Settings { result: r, .. } => r.map(|_| ()),
             Outcome::Unit(r) => r,
             Outcome::Party { result, .. } => result.map(|_| ()),
             Outcome::Music(_, r) => r.map(|_| ()),
@@ -1459,10 +1481,15 @@ fn msg_kind(msg: &AppMsg) -> String {
     text[..end].to_owned()
 }
 
-/// Run the device call behind `msg`. It blocks on socket I/O with
+/// Run the device call behind `msg`; `change` is the model's
+/// [`AppModel::settings_change`] for it. It blocks on socket I/O with
 /// the real service, so the pump runs it with
 /// `gio::spawn_blocking`, never on the GTK main thread.
-fn call_service(service: &Arc<dyn DeviceService>, msg: &AppMsg, quiet_mode: bool) -> Outcome {
+fn call_service(
+    service: &Arc<dyn DeviceService>,
+    msg: &AppMsg,
+    change: Option<SettingsChange>,
+) -> Outcome {
     use audiovek_gui::app::model::AppMsg as M;
     let snap = |r: anyhow::Result<DeviceSnapshot>| Outcome::Snapshot(r.map(Box::new));
     match msg {
@@ -1536,28 +1563,13 @@ fn call_service(service: &Arc<dyn DeviceService>, msg: &AppMsg, quiet_mode: bool
         M::EnableAvrcpPlayer => snap(
             audiovek_gui::services::mpris::enable_avrcp_player().and_then(|()| service.refresh()),
         ),
-        M::ApplyProfile(profile) => {
-            // Apply each setting in turn, in the original C CLI's
-            // order; a failed one does not stop the others.
-            let p = audiovek_gui::services::state::Profiles::resolve(*profile);
-            let mut last = None;
-            if let Some(nc) = p.noise_cancelling {
-                last = Some(service.set_noise_cancelling(nc));
-            }
-            if let Some(voice) = p.voice_prompts {
-                last = Some(service.set_voice_prompts(voice));
-            }
-            if let Some(auto) = p.auto_off {
-                last = Some(service.set_auto_off(auto));
-            }
-            last.map_or(Outcome::None, snap)
-        }
-        // `quiet_mode` is the state *before* the toggle.
-        M::ToggleQuietMode if !quiet_mode => {
-            let _ = service.set_noise_cancelling(audiovek::NoiseCancelling::High);
-            let _ = service.set_voice_prompts(false);
-            snap(service.set_auto_off(audiovek::AutoOff::Never))
-        }
+        M::ApplyProfile(_) | M::SetQuietMode(_) => match change {
+            Some(change) => Outcome::Settings {
+                result: service.apply_settings(change.settings).map(Box::new),
+                change,
+            },
+            None => Outcome::None,
+        },
         _ => Outcome::None,
     }
 }
@@ -1610,6 +1622,35 @@ fn source_name(model: &AppModel, address: audiovek::BdAddr) -> String {
         )
 }
 
+/// The answer to a profile or to the quiet mode; `command` names it in
+/// the log, `what` on screen. A failure leaves both as they were.
+fn apply_change(model: &mut AppModel, outcome: Outcome, command: &str, what: &str) {
+    let Outcome::Settings { change, result } = outcome else {
+        return;
+    };
+    // The window can be connecting to another device by now.
+    let shown = model.connection == ConnectionState::Connected;
+    match result {
+        Ok(snap) => {
+            if shown {
+                model.snapshot = Some(*snap);
+            }
+        }
+        // Only the read failed, and the pump asks for another one. The
+        // settings are in the device: without the ones from before, the
+        // quiet mode would have no way back.
+        Err(e) if e.is::<SettingsAccepted>() => {
+            model.log_error(format!("{command}: {e:#}"));
+            if let Some(snap) = model.snapshot.as_mut().filter(|_| shown) {
+                change.settings.write_to(&mut snap.status);
+            }
+        }
+        Err(e) => return model.command_failed(command, what, &e),
+    }
+    model.log_success(command);
+    model.accept_change(change);
+}
+
 fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
     use audiovek_gui::app::model::AppMsg as M;
     match msg {
@@ -1624,7 +1665,7 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                 // the next launch reconnects to.
                 if !model.simulator {
                     model.persisted.last_address = Some(address);
-                    model.persisted.save();
+                    model.save_state();
                 }
             }
             Err(e) => {
@@ -1715,7 +1756,7 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
         },
         M::SetExperimental(on) => {
             model.persisted.experimental = on;
-            model.persisted.save();
+            model.save_state();
             model.log_info(format!(
                 "experimental features {}",
                 if on { "on" } else { "off" }
@@ -1874,7 +1915,7 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                     model.snapshot = Some(snap);
                     if !model.simulator {
                         model.persisted.party_peer = Some(formatted);
-                        model.persisted.save();
+                        model.save_state();
                     }
                 }
                 Err(e) => {
@@ -1893,7 +1934,7 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                     model.snapshot = Some(snap);
                     if !model.simulator {
                         model.persisted.party_peer = None;
-                        model.persisted.save();
+                        model.save_state();
                     }
                 }
                 Err(e) => {
@@ -1918,7 +1959,7 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                         model.persisted.last_address = Some(new);
                         // The speaker joined to it now.
                         model.persisted.party_peer = old;
-                        model.persisted.save();
+                        model.save_state();
                     }
                 }
                 Err(e) => {
@@ -1991,27 +2032,18 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                 Err(e) => model.command_failed("mpris-proxy", &t!("avrcp-player-enable"), &e),
             }
         }
-        M::ApplyProfile(profile) => {
-            model.log_info(format!("applying profile {}", profile.label()));
-            // Apply each setting sequentially. We forward through
-            // the same `apply` function so the order matches the
-            // original C CLI.
-            if let Ok(snap) = outcome.snapshot() {
-                model.snapshot = Some(snap);
-            }
-            model.persisted.active_profile = Some(profile);
-            model.persisted.save();
-        }
-        M::ToggleQuietMode => {
-            model.quiet_mode = !model.quiet_mode;
-            model.log_info(format!(
-                "quiet mode {}",
-                if model.quiet_mode { "on" } else { "off" }
-            ));
-            if let Ok(snap) = outcome.snapshot() {
-                model.snapshot = Some(snap);
-            }
-        }
+        M::ApplyProfile(profile) => apply_change(
+            model,
+            outcome,
+            &format!("apply profile {}", profile.label()),
+            &profile_title(profile),
+        ),
+        M::SetQuietMode(on) => apply_change(
+            model,
+            outcome,
+            &format!("quiet mode {}", if on { "on" } else { "off" }),
+            &t!("quiet-mode-title"),
+        ),
         M::Acknowledge => model.log.clear(),
         M::BatteryTick(_) => {
             tracing::trace!("battery tick");
@@ -2022,7 +2054,7 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
             // a no-op render.
             model.current_page = page;
             model.persisted.last_page = Some(page.key().to_string());
-            model.persisted.save();
+            model.save_state();
             model.log_info(format!("navigated to {}", page.title()));
         }
         _ => {}
@@ -2158,6 +2190,8 @@ fn capture_widget_ppm(widget: &gtk::Widget, path: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use audiovek_gui::services::{ProfileName, ProfileSettings, Profiles};
+    use audiovek_gui::transport::demo;
 
     fn device(address: &str, connected: bool) -> PairedBose {
         PairedBose {
@@ -2362,6 +2396,222 @@ mod tests {
         assert_eq!(shown(&m), Some((Some(SelfVoice::Off), Some(false))));
         assert_eq!(shortcut(&m), Some(ShortcutAction::VoiceAssistant));
         assert!(m.command_error.is_some_and(|e| e.contains("no answer")));
+    }
+
+    /// A model connected to the simulated headset.
+    fn connected() -> AppModel {
+        let (handle, _ticker) =
+            runtime().block_on(async { audiovek_gui::transport::spawn(None, None) });
+        let mut m = AppModel::new(Arc::new(MockService::new(handle)));
+        m.persisted = Default::default();
+        m.snapshot = m.service.refresh().ok();
+        m.connection = ConnectionState::Connected;
+        m
+    }
+
+    /// Send `msg` as the pump does, and take the simulated answer, or
+    /// the error of a device that gives none.
+    fn send(m: &mut AppModel, msg: AppMsg, error: Option<anyhow::Error>) {
+        before_call(m, &msg);
+        let change = m.settings_change(&msg);
+        let outcome = match (error, change) {
+            (Some(e), Some(change)) => Outcome::Settings {
+                change,
+                result: Err(e),
+            },
+            (_, change) => call_service(&m.service.clone(), &msg, change),
+        };
+        apply(m, msg, outcome);
+        m.device_busy = false;
+        m.asked = None;
+    }
+
+    fn reported(m: &AppModel) -> Option<ProfileSettings> {
+        ProfileSettings::from_status(&m.snapshot.as_ref()?.status)
+    }
+
+    fn profile(m: &AppModel) -> Option<ProfileName> {
+        Profiles::in_use(&m.shown_snapshot()?.status)
+    }
+
+    #[test]
+    fn the_quiet_mode_gives_back_the_settings_from_before() {
+        let mut m = connected();
+        send(&mut m, AppMsg::ApplyProfile(ProfileName::Travel), None);
+        assert_eq!(profile(&m), Some(ProfileName::Travel));
+        // One setting changed by hand: no profile is marked.
+        let low = audiovek::NoiseCancelling::Low;
+        send(&mut m, AppMsg::SetNoiseCancelling(low), None);
+        assert_eq!(profile(&m), None);
+        let before = reported(&m);
+        assert!(before.is_some());
+
+        // Asking for it twice does not forget them.
+        for _ in 0..2 {
+            send(&mut m, AppMsg::SetQuietMode(true), None);
+            assert!(m.quiet_mode());
+            assert_eq!(profile(&m), Some(ProfileName::Quiet));
+        }
+        send(&mut m, AppMsg::SetQuietMode(false), None);
+        assert!(!m.quiet_mode());
+        assert_eq!(reported(&m), before);
+        assert_eq!(m.command_error, None);
+        // Off already: nothing to give back.
+        assert_eq!(m.settings_change(&AppMsg::SetQuietMode(false)), None);
+    }
+
+    #[test]
+    fn a_profile_ends_the_quiet_mode_once_the_device_accepts_it() {
+        let mut m = connected();
+        send(&mut m, AppMsg::SetQuietMode(true), None);
+        let home = || AppMsg::ApplyProfile(ProfileName::Home);
+        send(&mut m, home(), Some(anyhow::anyhow!("no answer")));
+        assert!(m.quiet_mode());
+        assert_eq!(profile(&m), Some(ProfileName::Quiet));
+        assert!(m.command_error.take().is_some());
+        send(&mut m, home(), None);
+        assert!(!m.quiet_mode());
+        assert_eq!(profile(&m), Some(ProfileName::Home));
+        assert!(m.persisted.before_quiet_mode.is_empty());
+    }
+
+    #[test]
+    fn a_failed_quiet_mode_stays_where_it_was() {
+        let mut m = connected();
+        for on in [true, false] {
+            let snapshot = m.snapshot.clone();
+            let persisted = m.persisted.clone();
+            let error = anyhow::anyhow!("no answer");
+            send(&mut m, AppMsg::SetQuietMode(on), Some(error));
+            assert_eq!(m.quiet_mode(), !on);
+            assert_eq!(m.shown_quiet_mode(), !on);
+            assert_eq!(m.snapshot, snapshot);
+            assert_eq!(m.persisted, persisted);
+            let error = m.command_error.take().expect("an error to show");
+            assert!(error.contains("no answer") && error.contains(&t!("quiet-mode-title")));
+            // Again, and it works.
+            send(&mut m, AppMsg::SetQuietMode(on), None);
+            assert_eq!(m.quiet_mode(), on);
+        }
+    }
+
+    #[test]
+    fn a_quiet_mode_whose_answer_could_not_be_read_still_has_a_way_back() {
+        let mut m = connected();
+        let before = reported(&m);
+        // The device took the settings; only the read after them failed.
+        let error = anyhow::anyhow!("late reply").context(SettingsAccepted);
+        send(&mut m, AppMsg::SetQuietMode(true), Some(error));
+        assert!(m.quiet_mode());
+        assert_eq!(profile(&m), Some(ProfileName::Quiet));
+        assert_eq!(m.command_error, None);
+        send(&mut m, AppMsg::SetQuietMode(false), None);
+        assert_eq!(reported(&m), before);
+    }
+
+    #[test]
+    fn the_quiet_mode_needs_the_settings_to_give_back() {
+        let mut m = connected();
+        let unreadable = |m: &mut AppModel| {
+            m.snapshot.as_mut().expect("a snapshot").status.minutes = None;
+        };
+        unreadable(&mut m);
+        assert!(!m.can_switch_quiet_mode());
+        send(&mut m, AppMsg::SetQuietMode(true), None);
+        assert!(!m.quiet_mode());
+        assert_eq!(profile(&m), None, "nothing was sent");
+        // Once it is on, it can always be turned off.
+        m.snapshot = m.service.refresh().ok();
+        send(&mut m, AppMsg::SetQuietMode(true), None);
+        unreadable(&mut m);
+        assert!(m.can_switch_quiet_mode());
+    }
+
+    #[test]
+    fn the_picked_profile_and_quiet_mode_show_until_the_device_answers() {
+        let mut m = connected();
+        let before = reported(&m);
+        assert!(before_call(
+            &mut m,
+            &AppMsg::ApplyProfile(ProfileName::Focus)
+        ));
+        assert!(m.device_busy);
+        assert_eq!(profile(&m), Some(ProfileName::Focus));
+        // The quiet mode remembers what the device reported, not the
+        // profile still on its way.
+        let on = AppMsg::SetQuietMode(true);
+        assert!(before_call(&mut m, &on));
+        assert!(m.shown_quiet_mode() && !m.quiet_mode());
+        assert_eq!(profile(&m), Some(ProfileName::Quiet));
+        let change = m.settings_change(&on).expect("a change");
+        assert_eq!(change.before_quiet_mode, before);
+        // A profile takes the switch back to off.
+        before_call(&mut m, &AppMsg::ApplyProfile(ProfileName::Home));
+        assert!(!m.shown_quiet_mode());
+        assert_eq!(profile(&m), Some(ProfileName::Home));
+        // The device answered nothing yet.
+        assert_eq!(reported(&m), before);
+    }
+
+    #[test]
+    fn a_quiet_mode_with_the_same_settings_still_redraws_the_page() {
+        let mut m = connected();
+        send(&mut m, AppMsg::ApplyProfile(ProfileName::Quiet), None);
+        let (off, snapshot) = (Shown::of(&m), m.snapshot.clone());
+        send(&mut m, AppMsg::SetQuietMode(true), None);
+        assert_eq!(m.snapshot, snapshot);
+        assert!(Shown::of(&m) != off);
+    }
+
+    #[test]
+    fn the_quiet_mode_belongs_to_the_device_that_answered() {
+        let mut m = connected();
+        let on = AppMsg::SetQuietMode(true);
+        before_call(&mut m, &on);
+        let change = m.settings_change(&on);
+        // The user picks another device before this one answers.
+        let connect = AppMsg::Connect(demo::SPEAKER.to_owned());
+        before_call(&mut m, &connect);
+        let outcome = call_service(&m.service.clone(), &on, change);
+        apply(&mut m, on, outcome);
+        assert!(m.snapshot.is_none(), "the page does not go back to it");
+        assert!(matches!(m.connection, ConnectionState::Connecting(_)));
+        assert!(m.persisted.before_quiet_mode.contains_key(demo::DEVICE));
+        // Another device is not in quiet mode; this one still is.
+        let mut other = m.service.refresh().expect("a snapshot");
+        other.address = audiovek::BdAddr::from_canonical(demo::SPEAKER).unwrap();
+        m.snapshot = Some(other);
+        assert!(!m.quiet_mode());
+        m.snapshot = m.service.refresh().ok();
+        assert!(m.quiet_mode());
+    }
+
+    #[test]
+    fn the_quiet_mode_is_saved_only_where_the_state_is() {
+        // A new model saves nothing, so neither the simulator nor a test
+        // writes the settings of this computer.
+        let mut m = connected();
+        assert_eq!(m.state_path, None);
+
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("state.json");
+        m.state_path = Some(path.clone());
+        let saved = || -> PersistedState {
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap()
+        };
+        let before = reported(&m).expect("settings");
+        send(&mut m, AppMsg::SetQuietMode(true), None);
+        assert_eq!(saved().before_quiet_mode.get(demo::DEVICE), Some(&before));
+
+        // The next launch finds it on, and gives the settings back.
+        let mut next = connected();
+        next.service = m.service.clone();
+        next.persisted = saved();
+        next.state_path = Some(path.clone());
+        assert!(next.quiet_mode());
+        send(&mut next, AppMsg::SetQuietMode(false), None);
+        assert_eq!(reported(&next), Some(before));
+        assert!(saved().before_quiet_mode.is_empty());
     }
 
     #[test]

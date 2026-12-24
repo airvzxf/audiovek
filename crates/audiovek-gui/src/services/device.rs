@@ -30,6 +30,7 @@ use audiovek::{
 use crate::services::audio::QUIET_BEFORE_JOIN;
 use crate::services::bluetooth::PairedBose;
 use crate::services::sessions::{self, ResetFailure, ResetState, SessionCount};
+use crate::services::state::ProfileSettings;
 use crate::services::swap::{self, MovedTo, SwapStage};
 use crate::transport::{self, MockHandle};
 
@@ -227,6 +228,17 @@ impl NowPlaying {
     }
 }
 
+/// Context of the error of [`DeviceService::apply_settings`] when the
+/// device accepted every setting and only the read that follows failed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SettingsAccepted;
+
+impl std::fmt::Display for SettingsAccepted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the device accepted the settings, but reading it again failed")
+    }
+}
+
 pub trait DeviceService: Send + Sync + 'static {
     /// Open / wake the device.
     fn connect(&self, address: &str) -> Result<DeviceSnapshot>;
@@ -278,6 +290,11 @@ pub trait DeviceService: Send + Sync + 'static {
     fn set_language(&self, lang: PromptLanguage, voice: bool) -> Result<DeviceSnapshot>;
     /// Toggle voice prompts, keeping the current language.
     fn set_voice_prompts(&self, on: bool) -> Result<DeviceSnapshot>;
+    /// Set the noise cancelling, the voice prompts and the auto-off, in
+    /// that order, and read the device once at the end. The first one
+    /// that fails stops it: the ones before it did change. A failure of
+    /// the read carries [`SettingsAccepted`] as context.
+    fn apply_settings(&self, settings: ProfileSettings) -> Result<DeviceSnapshot>;
     fn set_pairing(&self, on: bool) -> Result<DeviceSnapshot>;
     fn connect_device(&self, addr: BdAddr) -> Result<DeviceSnapshot>;
     fn disconnect_device(&self, addr: BdAddr) -> Result<DeviceSnapshot>;
@@ -674,6 +691,22 @@ impl DeviceService for MockService {
         self.answer()?;
         let mut state = self.handle.write();
         state.voice_prompts_on = on;
+        Ok(self.snapshot_from(&state))
+    }
+
+    fn apply_settings(&self, settings: ProfileSettings) -> Result<DeviceSnapshot> {
+        self.answer()?;
+        let mut state = self.handle.write();
+        if !self
+            .capabilities(state.device_id)
+            .noise_cancelling
+            .is_shown()
+        {
+            bail!("this device does not have noise cancelling");
+        }
+        state.noise_cancelling = settings.noise_cancelling;
+        state.voice_prompts_on = settings.voice_prompts;
+        state.auto_off = settings.auto_off;
         Ok(self.snapshot_from(&state))
     }
 
@@ -1273,6 +1306,16 @@ impl DeviceService for RealService {
         self.set_and_read(|dev| dev.set_voice_prompts(on))
     }
 
+    fn apply_settings(&self, settings: ProfileSettings) -> Result<DeviceSnapshot> {
+        self.with_device(|dev| {
+            dev.set_noise_cancelling(settings.noise_cancelling)?;
+            dev.set_voice_prompts(settings.voice_prompts)?;
+            dev.set_auto_off(settings.auto_off)
+        })?;
+        self.read_snapshot()
+            .map_err(|e| e.context(SettingsAccepted))
+    }
+
     fn set_pairing(&self, on: bool) -> Result<DeviceSnapshot> {
         self.set_and_read(|dev| dev.set_pairing(on))
     }
@@ -1713,6 +1756,8 @@ fn require_party_mode(dev: &mut BoseDevice, experimental: bool) -> BoseResult<()
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::state::{ProfileName, Profiles};
+    use crate::transport::MockSeed;
     use audiovek::VP_ENABLE_BIT;
 
     use std::sync::mpsc;
@@ -1775,13 +1820,17 @@ mod tests {
     }
 
     fn mock_service() -> MockService {
+        mock_service_with(MockSeed::default(), MockScenario::Connected)
+    }
+
+    fn mock_service_with(seed: MockSeed, scenario: MockScenario) -> MockService {
         let rt = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .expect("runtime");
-        let (handle, ticker) = rt.block_on(async { transport::spawn(None, None) });
+        let (handle, ticker) = rt.block_on(async { transport::spawn(Some(seed), None) });
         drop(ticker);
-        MockService::new(handle)
+        MockService::with_scenario(handle, scenario)
     }
 
     /// Every mock setter used to call `snapshot()` (a read lock)
@@ -1843,6 +1892,39 @@ mod tests {
                 PromptLanguage::Es as u8 & !VP_ENABLE_BIT
             );
         });
+    }
+
+    #[test]
+    fn the_simulated_device_reports_the_profile_it_was_given() {
+        let svc = mock_service();
+        within_timeout(move || {
+            assert_eq!(Profiles::in_use(&svc.snapshot().status), None);
+            for name in ProfileName::ALL {
+                let snap = svc.apply_settings(Profiles::resolve(name)).expect("apply");
+                assert_eq!(Profiles::in_use(&snap.status), Some(name));
+            }
+            // One setting changed by hand: no profile.
+            let snap = svc.set_noise_cancelling(NoiseCancelling::Off).expect("nc");
+            assert_eq!(Profiles::in_use(&snap.status), None);
+        });
+    }
+
+    #[test]
+    fn a_profile_needs_noise_cancelling_levels_and_an_answer() {
+        let refused = |seed, scenario| {
+            let svc = mock_service_with(seed, scenario);
+            let before = svc.snapshot();
+            let result = svc.apply_settings(Profiles::resolve(ProfileName::Focus));
+            assert_eq!(svc.snapshot(), before, "nothing changed");
+            result.expect_err("refused").to_string()
+        };
+        let no_levels = "this device does not have noise cancelling";
+        let speaker = refused(MockSeed::speaker(), MockScenario::Speaker);
+        assert_eq!(speaker, no_levels);
+        let qc_ultra = refused(MockSeed::qc_ultra(), MockScenario::QcUltra);
+        assert_eq!(qc_ultra, no_levels);
+        let failing = refused(MockSeed::default(), MockScenario::Failing);
+        assert_eq!(failing, "no answer (simulated)");
     }
 
     #[test]

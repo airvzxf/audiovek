@@ -96,6 +96,20 @@ avrcp-player-enable = Iniciar mpris-proxy
 avrcp-player-enable-title = ¿Iniciar mpris-proxy?
 avrcp-player-enable-body = Esto inicia el servicio de usuario mpris-proxy de BlueZ ahora y en cada inicio de sesión (systemctl --user enable --now mpris-proxy.service). Registra los reproductores de este equipo en Bluetooth, para que el volumen del dispositivo y sus botones de reproducir y pausar les lleguen.
 
+## Perfiles y modo silencioso (productos con niveles de cancelación de ruido)
+
+group-profiles = Perfiles
+profile-focus = Concentración
+profile-travel = Viaje
+profile-home = Casa
+profile-quiet = Silencio
+profile-noise = Cancelación de ruido: { $level }
+profile-voice-on = Con indicaciones de voz
+profile-voice-off = Sin indicaciones de voz
+profile-auto-off = Apagado automático: { $time }
+quiet-mode-title = Modo silencioso
+quiet-mode-subtitle = Usa los ajustes del perfil { $profile }. Al desactivarlo, vuelven los que tenías antes.
+
 ## Control del auricular
 
 group-experimental = Experimental
