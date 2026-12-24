@@ -81,6 +81,8 @@ pub enum Feature {
     /// [`crate::protocol::play_pause`] (see
     /// [`Profile::play_pause_by_state`]).
     PauseKey,
+    /// Favourite audio modes (`1f 08`).
+    AudioModeFavorites,
 }
 
 impl Feature {
@@ -102,12 +104,13 @@ impl Feature {
             Feature::PairingToggle => "pairing toggle",
             Feature::PartyMode => "party mode",
             Feature::PauseKey => "pause key",
+            Feature::AudioModeFavorites => "audio-mode favourites",
         }
     }
 
     /// Every feature, in the order of the C API numbers
     /// (`AUDIOVEK_FEATURE_*`).
-    pub const ALL: [Feature; 15] = [
+    pub const ALL: [Feature; 16] = [
         Feature::NoiseCancelling,
         Feature::NoiseCancellingSteps,
         Feature::NcSettings,
@@ -123,6 +126,7 @@ impl Feature {
         Feature::PairingToggle,
         Feature::PartyMode,
         Feature::PauseKey,
+        Feature::AudioModeFavorites,
     ];
 
     /// The `block, function` pairs a probe reads to test the feature,
@@ -151,6 +155,7 @@ impl Feature {
             Feature::Shortcut => &[(0x01, 0x09)],
             Feature::PairingToggle => &[(0x04, 0x08)],
             Feature::PartyMode => &[(0x04, 0x0b)],
+            Feature::AudioModeFavorites => &[(0x1f, 0x08)],
             Feature::CustomAudioModes | Feature::PauseKey => &[],
         }
     }
@@ -250,6 +255,7 @@ const QC35_II_FEATURES: &[(Feature, Support)] = &[
     // Block `1f` is answered with ERROR `03`.
     (F::AudioModes, NO),
     (F::CustomAudioModes, NO),
+    (F::AudioModeFavorites, NO),
     // `01 07` gets no answer.
     (F::Equalizer, NO),
     // The 5-byte `01 03` payload has no battery-prompt byte.
@@ -310,6 +316,7 @@ pub static PROFILES: &[Profile] = &[
             // Block `1f` is answered with ERROR `03`.
             (F::AudioModes, NO),
             (F::CustomAudioModes, NO),
+            (F::AudioModeFavorites, NO),
             // `01 07` gets no answer.
             (F::Equalizer, NO),
             // The 5-byte `01 03` payload has no battery-prompt byte.
@@ -344,6 +351,7 @@ pub static PROFILES: &[Profile] = &[
             (F::SelfVoice, YES),
             (F::AudioModes, YES),
             (F::CustomAudioModes, YES),
+            (F::AudioModeFavorites, YES),
             (F::Equalizer, YES),
             (F::BatteryPrompt, YES),
             (F::ImmersiveAudio, YES),
@@ -410,6 +418,7 @@ pub static PROFILES: &[Profile] = &[
             (F::SelfVoice, YES),
             (F::AudioModes, YES),
             (F::CustomAudioModes, YES),
+            (F::AudioModeFavorites, YES),
             (F::Equalizer, YES),
             (F::BatteryPrompt, NO),
             (F::ImmersiveAudio, NO),
@@ -596,6 +605,7 @@ mod tests {
         );
         assert_eq!(support(id, Feature::AudioModes), Support::Supported);
         assert_eq!(support(id, Feature::CustomAudioModes), Support::Supported);
+        assert_eq!(support(id, Feature::AudioModeFavorites), Support::Supported);
         assert_eq!(support(id, Feature::Equalizer), Support::Supported);
         assert_eq!(support(id, Feature::SelfVoice), Support::Supported);
         assert_eq!(support(id, Feature::Shortcut), Support::Supported);

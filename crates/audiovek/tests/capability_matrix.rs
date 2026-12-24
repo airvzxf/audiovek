@@ -2,10 +2,10 @@
 //! how the capabilities are stored cannot change who gets a feature.
 
 use audiovek::protocol::{
-    has_audio_modes, has_auto_answer, has_auto_play_pause, has_battery_prompt,
-    has_custom_audio_modes, has_equalizer, has_immersive_audio, has_nc_settings,
-    has_noise_cancelling, has_noise_cancelling_steps, has_pairing_toggle, has_party_mode,
-    has_self_voice, has_shortcut, shortcut_button, shortcut_event,
+    has_audio_mode_favorites, has_audio_modes, has_auto_answer, has_auto_play_pause,
+    has_battery_prompt, has_custom_audio_modes, has_equalizer, has_immersive_audio,
+    has_nc_settings, has_noise_cancelling, has_noise_cancelling_steps, has_pairing_toggle,
+    has_party_mode, has_self_voice, has_shortcut, shortcut_button, shortcut_event,
 };
 
 const QC35: u16 = 0x4014;
@@ -24,7 +24,7 @@ const IDS: [u16; 11] = [
 
 type Predicate = fn(u16) -> bool;
 
-const MATRIX: [(&str, Predicate, &[u16]); 14] = [
+const MATRIX: [(&str, Predicate, &[u16]); 15] = [
     (
         "noise_cancelling",
         has_noise_cancelling,
@@ -45,6 +45,11 @@ const MATRIX: [(&str, Predicate, &[u16]); 14] = [
     (
         "custom_audio_modes",
         has_custom_audio_modes,
+        &[QC_ULTRA, QC2G],
+    ),
+    (
+        "audio_mode_favorites",
+        has_audio_mode_favorites,
         &[QC_ULTRA, QC2G],
     ),
     ("equalizer", has_equalizer, &[QC_ULTRA, QC45, NC700, QC2G]),

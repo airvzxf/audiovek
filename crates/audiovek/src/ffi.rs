@@ -522,6 +522,8 @@ pub const AUDIOVEK_FEATURE_PARTY_MODE: c_int = 13;
 /// The play/pause and pause media keys. `UNSUPPORTED` means the device
 /// must not be sent them.
 pub const AUDIOVEK_FEATURE_PAUSE_KEY: c_int = 14;
+/// Favourite audio modes (`1f 08`).
+pub const AUDIOVEK_FEATURE_AUDIO_MODE_FAVORITES: c_int = 15;
 
 /// The [`Feature`] behind a `AUDIOVEK_FEATURE_*` number. The
 /// numbers are part of the C ABI: never renumber one, only add new
@@ -543,6 +545,7 @@ fn feature_from_c(feature: c_int) -> Option<Feature> {
         AUDIOVEK_FEATURE_PAIRING_TOGGLE => Feature::PairingToggle,
         AUDIOVEK_FEATURE_PARTY_MODE => Feature::PartyMode,
         AUDIOVEK_FEATURE_PAUSE_KEY => Feature::PauseKey,
+        AUDIOVEK_FEATURE_AUDIO_MODE_FAVORITES => Feature::AudioModeFavorites,
         _ => return None,
     })
 }
@@ -736,15 +739,16 @@ mod tests {
             Feature::PairingToggle => AUDIOVEK_FEATURE_PAIRING_TOGGLE,
             Feature::PartyMode => AUDIOVEK_FEATURE_PARTY_MODE,
             Feature::PauseKey => AUDIOVEK_FEATURE_PAUSE_KEY,
+            Feature::AudioModeFavorites => AUDIOVEK_FEATURE_AUDIO_MODE_FAVORITES,
         }
     }
 
-    /// The numbers are the C ABI: 0..=14, each one once, and each maps
+    /// The numbers are the C ABI: 0..=15, each one once, and each maps
     /// back to the feature it came from.
     #[test]
     fn feature_numbers_round_trip() {
-        for n in 0..=14 {
-            let f = feature_from_c(n).expect("every number up to 14 is a feature");
+        for n in 0..=15 {
+            let f = feature_from_c(n).expect("every number up to 15 is a feature");
             assert_eq!(feature_to_c(f), n);
             assert_eq!(
                 Feature::ALL[n as usize],
@@ -752,7 +756,7 @@ mod tests {
                 "Feature::ALL follows the C numbers"
             );
         }
-        for n in [-1, 15, 255, c_int::MIN, c_int::MAX] {
+        for n in [-1, 16, 255, c_int::MIN, c_int::MAX] {
             assert_eq!(feature_from_c(n), None);
             assert_eq!(
                 audiovek_feature_support(QC_ULTRA_HEADPHONES, n),
@@ -769,7 +773,7 @@ mod tests {
             .map(|p| p.product_id)
             .chain([0x0000, 0x4021, 0xffff]);
         for id in ids {
-            for n in 0..=14 {
+            for n in 0..=15 {
                 let want = match profile::support(id, feature_from_c(n).unwrap()) {
                     Support::Supported => AUDIOVEK_SUPPORT_SUPPORTED,
                     Support::Unsupported => AUDIOVEK_SUPPORT_UNSUPPORTED,

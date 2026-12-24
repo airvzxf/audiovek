@@ -673,6 +673,65 @@ pub struct AudioModeSettings {
     pub wind_block: bool,
 }
 
+/// Favourite audio modes (`1f 08`).
+///
+/// The device stores one bit per audio-mode slot: bit `n` marks slot
+/// `n`, with bit 0 the first slot. On the QuietComfort Headphones (2nd
+/// Gen), firmware 10.12.14+gde0210e, free slots can carry a favourite
+/// bit too; the device preserves it and the mode created there later
+/// inherits it.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct AudioModeFavorites {
+    /// Number of slots the device reported.
+    pub slot_count: u8,
+    /// Bit `n` marks slot `n`; bit 0 is the first slot.
+    pub mask: u16,
+}
+
+impl AudioModeFavorites {
+    /// Whether `slot` is marked as a favourite.
+    pub fn contains(&self, slot: u8) -> bool {
+        slot < self.slot_count && slot < 16 && self.mask & (1 << slot) != 0
+    }
+
+    /// The favourite slot indices, in slot order.
+    pub fn iter(&self) -> impl Iterator<Item = u8> + '_ {
+        (0..self.slot_count.min(16)).filter(|&slot| self.contains(slot))
+    }
+
+    /// Whether no slot is marked as a favourite.
+    pub fn is_empty(&self) -> bool {
+        self.iter().next().is_none()
+    }
+
+    /// Build a mask from slot indices.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`crate::BoseError::InvalidArgument`] when `slot_count`
+    /// is above 16 or an index is not below `slot_count`.
+    pub fn from_indices(
+        slot_count: u8,
+        indices: impl IntoIterator<Item = u8>,
+    ) -> crate::BoseResult<Self> {
+        if slot_count > 16 {
+            return Err(crate::BoseError::InvalidArgument(format!(
+                "audio-mode slot count must be in 0..=16, got {slot_count}"
+            )));
+        }
+        let mut mask = 0u16;
+        for slot in indices {
+            if slot >= slot_count {
+                return Err(crate::BoseError::InvalidArgument(format!(
+                    "audio-mode slot {slot} is not below the slot count {slot_count}"
+                )));
+            }
+            mask |= 1 << slot;
+        }
+        Ok(Self { slot_count, mask })
+    }
+}
+
 /// Party mode of a SoundLink Color II (`04 0b`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[repr(u8)]

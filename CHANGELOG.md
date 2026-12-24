@@ -8,9 +8,18 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+* Audio-mode favourites (`1f 08`): `AudioModeFavorites`,
+  `get_audio_mode_favorites`, `set_audio_mode_favorites`,
+  `BoseDevice::audio_mode_favorites`, `BoseDevice::set_audio_mode_favorites`,
+  `Feature::AudioModeFavorites`, `has_audio_mode_favorites` and the
+  `--audio-mode-favorites` option.
+  `--device-status` prints the favourites. Verified on the QuietComfort
+  Headphones (2nd Gen) and the QC Ultra. The C API has the new number
+  `AUDIOVEK_FEATURE_AUDIO_MODE_FAVORITES` (15).
 * The profile of the Bose QuietComfort Headphones (2nd Gen) (product
   `0x4083`, firmware 10.12.14): audio modes Quiet, Aware, Immersion and
-  Cinema with seven editable slots, self voice, equalizer and the
+  Cinema with seven editable slots, self voice, equalizer, pairing mode,
+  the play and pause keys, the volume notifications of `--watch` and the
   shortcut (voice assistant, Spotify, immersive audio, off). The
   headphones use audio modes instead of the QC35 noise-cancelling
   levels and do not remember the last mode, so `--remember-mode` is
@@ -20,6 +29,8 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+* Library (breaking): `Feature::ALL` grows from 15 to 16 features, so its
+  type is now `[Feature; 16]`.
 * Desktop app: with a phone as the music source, swapping left and right
   disconnects this computer's audio from the speaker once more, right
   before the speakers join again. Until now the last time was about a
@@ -80,7 +91,7 @@ the project uses [Semantic Versioning](https://semver.org/).
   In the library, `BoseError::is_no_answer`, new, tells this case apart;
   the error is still a `BoseError::Io` with the same system error
   inside. Seen with a SoundLink Color II from Windows 11; the new
-  message was tested without a device.
+  message was tested from Linux with the same model.
 
 ## [0.18.0][] - 2026-12-21
 

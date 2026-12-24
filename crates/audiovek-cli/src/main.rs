@@ -24,9 +24,9 @@ use anyhow::{bail, Context, Result};
 use audiovek::profile::{self, Support};
 use audiovek::protocol::language_from_arg;
 use audiovek::{
-    AudioModeSettings, AudioModeSlot, AudioState, BdAddr, BoseDevice, BoseError, DeviceStatus,
-    DevicesConnected, EqBand, Feature, ImmersiveAudio, MediaKey, NoiseCancelling, PartyMode,
-    PromptLanguage, SelfVoice, ShortcutAction, VP_ENABLE_BIT,
+    AudioModeFavorites, AudioModeSettings, AudioModeSlot, AudioState, BdAddr, BoseDevice,
+    BoseError, DeviceStatus, DevicesConnected, EqBand, Feature, ImmersiveAudio, MediaKey,
+    NoiseCancelling, PartyMode, PromptLanguage, SelfVoice, ShortcutAction, VP_ENABLE_BIT,
 };
 use clap::builder::styling::{AnsiColor, Styles};
 use clap::{ArgGroup, Parser, ValueHint};
@@ -157,6 +157,17 @@ struct Cli {
         group = "command"
     )]
     delete_mode: Option<String>,
+
+    /// Set the favourite audio modes (QC Ultra, QuietComfort Headphones
+    /// (2nd Gen)): at least one name or slot index, e.g. `quiet,aware`
+    /// or `0,1`. The modes left out stop being favourites.
+    #[arg(
+        help_heading = "Sound",
+        long = "audio-mode-favorites",
+        value_name = "MODES",
+        group = "command"
+    )]
+    audio_mode_favorites: Option<String>,
 
     /// Change the noise-cancelling level. level: high, low, off. On
     /// the QC Ultra and QC45, use --audio-mode instead. On the NC 700,
@@ -745,6 +756,8 @@ fn dispatch(cli: Cli) -> Result<()> {
         do_save_mode(&mut device, settings, x)?;
     } else if let Some(mode) = cli.delete_mode.as_deref() {
         do_delete_mode(&mut device, mode, x)?;
+    } else if let Some(modes) = cli.audio_mode_favorites.as_deref() {
+        do_set_audio_mode_favorites(&mut device, modes, x)?;
     } else if let Some(hex) = cli.send_packet.as_deref() {
         do_send_packet(&mut device, hex)?;
     } else if cli.probe {
@@ -995,8 +1008,10 @@ fn do_device_status(device: &mut BoseDevice, experimental: bool) -> Result<()> {
     }
     let id = status.device_id;
     let x = experimental;
+    // Read once: the favourites below are shown with the same names.
+    let mut modes = Vec::new();
     show(device, id, Feature::AudioModes, x, |device| {
-        let modes = device.audio_modes_for(audiovek::profile::audio_mode_slots(id))?;
+        modes = device.audio_modes_for(audiovek::profile::audio_mode_slots(id))?;
         let current = device.audio_mode()?;
         let name = modes.iter().find(|(index, _)| *index == current).map_or(
             // `ff`: the current mode was changed away from its slot,
@@ -1018,7 +1033,7 @@ fn do_device_status(device: &mut BoseDevice, experimental: bool) -> Result<()> {
         }
         Ok(lines)
     })?;
-    print_settings(device, id, x)
+    print_settings(device, id, &modes, x)
 }
 
 fn on_off(on: bool) -> String {
@@ -1061,7 +1076,8 @@ fn show(
 
 /// The settings decoded on the QC Ultra (firmware 1.6.7) and the NC 700
 /// (firmware 1.8.2), each printed only on the devices known to have it.
-fn print_settings(device: &mut BoseDevice, id: u16, x: bool) -> Result<()> {
+/// `modes` are the names of the audio modes, by slot.
+fn print_settings(device: &mut BoseDevice, id: u16, modes: &[(u8, String)], x: bool) -> Result<()> {
     show(device, id, Feature::Equalizer, x, |device| {
         let bands: Vec<String> = device
             .equalizer()?
@@ -1069,6 +1085,13 @@ fn print_settings(device: &mut BoseDevice, id: u16, x: bool) -> Result<()> {
             .map(|b| format!("{}={}", eq_band_name(b.band), b.value))
             .collect();
         Ok(vec![("Equalizer", bands.join(", "))])
+    })?;
+    show(device, id, Feature::AudioModeFavorites, x, |device| {
+        let favorites = device.audio_mode_favorites()?;
+        Ok(vec![(
+            "Audio Mode Favorites",
+            format_audio_mode_favorites(&favorites, modes),
+        )])
     })?;
     show(device, id, Feature::ImmersiveAudio, x, |device| {
         let immersive = match device.immersive_audio()? {
@@ -1180,6 +1203,63 @@ fn do_set_audio_mode(device: &mut BoseDevice, mode: &str, experimental: bool) ->
     device.set_audio_mode(*index)?;
     println!("Audio mode: {}", name);
     Ok(())
+}
+
+fn do_set_audio_mode_favorites(
+    device: &mut BoseDevice,
+    list: &str,
+    experimental: bool,
+) -> Result<()> {
+    require(device, Feature::AudioModeFavorites, experimental)?;
+    // A write has to repeat the device's own slot count.
+    let slots = device.audio_mode_favorites()?.slot_count;
+    let modes = device.audio_modes_for(slots)?;
+    let favorites = parse_audio_mode_favorites(list, slots, &modes)?;
+    device.set_audio_mode_favorites(&favorites)?;
+    println!(
+        "Audio mode favorites: {}",
+        format_audio_mode_favorites(&favorites, &modes)
+    );
+    Ok(())
+}
+
+/// `quiet,aware` or `0,1`: names of `modes`, or slots below `slots`.
+fn parse_audio_mode_favorites(
+    list: &str,
+    slots: u8,
+    modes: &[(u8, String)],
+) -> Result<AudioModeFavorites> {
+    let mut indices = Vec::new();
+    for part in list.split(',') {
+        let part = part.trim();
+        if part.is_empty() {
+            bail!("empty audio-mode favourite in {list:?}");
+        }
+        let index = match modes
+            .iter()
+            .find(|(_, name)| name.eq_ignore_ascii_case(part))
+        {
+            Some((index, _)) => *index,
+            None => part
+                .parse::<u8>()
+                .with_context(|| format!("unknown audio mode {part:?}"))?,
+        };
+        indices.push(index);
+    }
+    Ok(AudioModeFavorites::from_indices(slots, indices)?)
+}
+
+fn format_audio_mode_favorites(favorites: &AudioModeFavorites, modes: &[(u8, String)]) -> String {
+    favorites
+        .iter()
+        .map(|slot| {
+            modes
+                .iter()
+                .find(|(index, _)| *index == slot)
+                .map_or_else(|| format!("slot {slot}"), |(_, name)| name.clone())
+        })
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 /// Every audio-mode slot, on a device with custom audio modes.
@@ -2005,6 +2085,21 @@ mod tests {
                 super::error_chain(&anyhow::Error::from(error()).context(context)),
                 context
             );
+        }
+    }
+
+    #[test]
+    fn audio_mode_favorites_are_names_or_slots() {
+        let modes = [(0, "Quiet".to_owned()), (1, "Aware".to_owned())];
+        let parse = |list| super::parse_audio_mode_favorites(list, 11, &modes);
+        let favorites = parse("quiet, AWARE,10,0").unwrap();
+        assert_eq!((favorites.slot_count, favorites.mask), (11, 0x0403));
+        assert_eq!(
+            super::format_audio_mode_favorites(&favorites, &modes),
+            "Quiet, Aware, slot 10"
+        );
+        for list in ["", "quiet,", "cinema", "11", "256"] {
+            assert!(parse(list).is_err(), "{list:?}");
         }
     }
 
