@@ -18,6 +18,16 @@ the project uses [Semantic Versioning](https://semver.org/).
   `BoseDevice::audio_modes_for` read a product's slot count, so the
   command-line tool lists all 11 slots.
 
+### Changed
+
+* Desktop app: with a phone as the music source, swapping left and right
+  disconnects this computer's audio from the speaker once more, right
+  before the speakers join again. Until now the last time was about a
+  minute earlier, and with an audio link opened since then the speaker
+  could drop this computer at the join. It is a precaution: in the two
+  swaps measured with a phone, no audio link was opened again before the
+  join.
+
 ### Fixed
 
 * Without a folder to keep the session count in (on Linux, with neither
