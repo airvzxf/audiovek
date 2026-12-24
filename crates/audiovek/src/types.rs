@@ -700,7 +700,7 @@ impl AudioModeFavorites {
 
     /// Whether no slot is marked as a favourite.
     pub fn is_empty(&self) -> bool {
-        self.mask == 0
+        self.iter().next().is_none()
     }
 
     /// Build a mask from slot indices.

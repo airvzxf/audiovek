@@ -1592,43 +1592,53 @@ favourite modes: removing the star of Aware (slot 1) in the Bose app
 changed `00 07` to `00 05`. `1f 02` reads the same in the three built-in
 modes, and did not change when a mode was added, edited or deleted.
 
+`1f 05 02 01 xx` sets "Remember my mode" (verified).
+
 ### Favourite audio modes — `get_audio_mode_favorites`, `set_audio_mode_favorites`
 
-Verified on the QuietComfort Headphones (2nd Gen), firmware
-10.12.14+gde0210e, 2026-12-23. The QC Ultra read is documented above;
-its write is untested. The QC45 value is unknown.
+Verified on 2026-12-23 on the QuietComfort Headphones (2nd Gen), firmware
+10.12.14+gde0210e, and on the QC Ultra, firmware 1.6.7. The QC45 value is
+unknown.
 
 ```text
+# QuietComfort Headphones (2nd Gen)
 > 1f 08 01 00
 < 1f 08 03 03 0b 00 07             # 11 slots; favourites = slots 0, 1, 2
 > 1f 08 02 03 0b 00 0f             # star Cinema (slot 3)
 < 1f 08 03 03 0b 00 0f
 > 1f 08 02 03 0b 00 07             # restore
 < 1f 08 03 03 0b 00 07
+
+# QC Ultra
+> 1f 08 02 03 0a 00 05             # 10 slots; remove the star of Aware (slot 1)
+< 1f 08 03 03 0a 00 05             # a read in another connection says the same
+> 1f 08 02 03 0a 00 07             # restore
+< 1f 08 03 03 0a 00 07
 ```
 
 The reply and the write payload are `[slot_count, mask_hi, mask_lo]`;
-bit `n` marks slot `n`. Writing updates byte 5 of the affected `1f 06`
-slot payload (`00` not favourite, `01` favourite). A local write emits
-`1f 06` for the affected slot and `1f 08` with the new mask; a change
-made in the Bose app emits `1f 06` only.
+bit `n` marks slot `n`.
 
-Validation observed on this product:
+The rest was observed on the QuietComfort Headphones (2nd Gen) only.
+Writing updates byte 5 of the affected `1f 06` slot payload (`00` not
+favourite, `01` favourite). A local write emits `1f 06` for the affected
+slot and `1f 08` with the new mask; a change made in the Bose app emits
+`1f 06` only.
 
-- The count must match the device: `1f 08 02 03 0a 00 0f` answers ERROR
+Validation:
+
+* The count must match the device: `1f 08 02 03 0a 00 0f` answers ERROR
   `08`.
-- Bits outside the slot count: `00 0f ff` was accepted and read back
-  `07 ff`; `08 00` (slot 11 only) and `80 00` (bit 15) answer ERROR
+* Bits outside the slot count: the mask `0f ff` was accepted and read back
+  as `07 ff`; `08 00` (slot 11 only) and `80 00` (bit 15) answer ERROR
   `08`.
-- An empty mask (`00 00`) answers ERROR `08`.
+* An empty mask (`00 00`) answers ERROR `08`.
 
 Free-slot bits are accepted and preserved: with slot 4 free, `00 17`
 reads back `00 17` and slot 4's favourite byte becomes `01`. Creating a
 mode in that slot inherits the bit; deleting the mode clears it. The
 Action button cycles only favourite modes that hold a mode, so a
 favourite free slot is skipped.
-
-`1f 05 02 01 xx` sets "Remember my mode" (verified).
 
 ### Audio modes on the QC45
 

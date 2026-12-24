@@ -13,8 +13,8 @@ the project uses [Semantic Versioning](https://semver.org/).
   `BoseDevice::audio_mode_favorites`, `BoseDevice::set_audio_mode_favorites`,
   `Feature::AudioModeFavorites` and the `--audio-mode-favorites` option.
   `--device-status` prints the favourites. Verified on the QuietComfort
-  Headphones (2nd Gen); the QC Ultra read is documented, its write is
-  untested.
+  Headphones (2nd Gen) and the QC Ultra. The C API has the new number
+  `AUDIOVEK_FEATURE_AUDIO_MODE_FAVORITES` (15).
 * The profile of the Bose QuietComfort Headphones (2nd Gen) (product
   `0x4083`, firmware 10.12.14): audio modes Quiet, Aware, Immersion and
   Cinema with seven editable slots, self voice, equalizer and the
@@ -24,6 +24,11 @@ the project uses [Semantic Versioning](https://semver.org/).
   refused and `--device-status` omits it. `get_audio_modes_for` and
   `BoseDevice::audio_modes_for` read a product's slot count, so the
   command-line tool lists all 11 slots.
+
+### Changed
+
+* Library (breaking): `Feature::ALL` grows from 15 to 16 features, so its
+  type is now `[Feature; 16]`.
 
 ### Fixed
 

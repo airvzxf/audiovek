@@ -189,9 +189,6 @@ pub struct Profile {
     /// Number of audio-mode slots of block `1f`, when known. Reading a
     /// slot past the last one is answered with an ERROR.
     pub audio_mode_slots: Option<u8>,
-    /// The device rejects an empty `1f 08` favourite mask with ERROR
-    /// `08` (QuietComfort Headphones (2nd Gen)).
-    pub audio_mode_favorites_requires_nonempty: bool,
     /// The device remembers the last audio mode (`1f 05`).
     pub remember_audio_mode: bool,
     /// The device sends its volume changes only after
@@ -221,7 +218,6 @@ const BASE: Profile = Profile {
     shortcut_actions: &[],
     voice_assistant_select: false,
     audio_mode_slots: None,
-    audio_mode_favorites_requires_nonempty: false,
     remember_audio_mode: true,
     volume_subscription: false,
     avrcp_player: false,
@@ -355,6 +351,7 @@ pub static PROFILES: &[Profile] = &[
             (F::SelfVoice, YES),
             (F::AudioModes, YES),
             (F::CustomAudioModes, YES),
+            (F::AudioModeFavorites, YES),
             (F::Equalizer, YES),
             (F::BatteryPrompt, YES),
             (F::ImmersiveAudio, YES),
@@ -438,7 +435,6 @@ pub static PROFILES: &[Profile] = &[
         ],
         // Slot 11 is answered with ERROR `08`.
         audio_mode_slots: Some(11),
-        audio_mode_favorites_requires_nonempty: true,
         remember_audio_mode: false,
         ..BASE
     },
@@ -625,10 +621,6 @@ mod tests {
         );
         assert_eq!(with(|p| p.avrcp_player), [SOUNDLINK_COLOR_II]);
         assert_eq!(with(|p| p.speaker), [SOUNDLINK_COLOR_II]);
-        assert_eq!(
-            with(|p| p.audio_mode_favorites_requires_nonempty),
-            [QC_HEADPHONES_2ND_GEN]
-        );
         assert!(!quirk(0x0000, |p| p.speaker));
     }
 
@@ -636,9 +628,6 @@ mod tests {
     fn products_checked_against_their_app_have_every_feature_known() {
         for id in [SOUNDLINK_COLOR_II, QC_ULTRA_HEADPHONES] {
             for f in Feature::ALL {
-                if id == QC_ULTRA_HEADPHONES && f == Feature::AudioModeFavorites {
-                    continue;
-                }
                 assert_ne!(
                     support(id, f),
                     Support::Unknown,

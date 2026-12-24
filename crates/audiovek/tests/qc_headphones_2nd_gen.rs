@@ -318,6 +318,28 @@ fn audio_mode_favorites_read_the_11_slot_mask() {
     assert_eq!(favorites.iter().collect::<Vec<_>>(), vec![0, 1, 2]);
 }
 
+/// A made-up reply: the device was only seen to drop these bits itself.
+#[test]
+fn audio_mode_favorites_read_drops_bits_outside_the_slot_count() {
+    let read = |reply: &'static str| {
+        run_against_device(
+            move |device| {
+                expect_request(device, "1f 08 01 00");
+                answer(device, reply);
+            },
+            get_audio_mode_favorites,
+        )
+    };
+    let favorites = read("1f 08 03 03 0b 0f ff").unwrap();
+    assert_eq!(favorites.mask, 0x07ff);
+    let favorites = read("1f 08 03 03 0b 08 00").unwrap();
+    assert_eq!(favorites.mask, 0);
+    assert!(favorites.is_empty());
+    assert_eq!(read("1f 08 03 03 10 ff ff").unwrap().mask, 0xffff);
+    assert_eq!(read("1f 08 03 03 00 ff ff").unwrap().mask, 0);
+    assert!(read("1f 08 03 03 11 00 07").is_err());
+}
+
 #[test]
 fn audio_mode_favorites_write_and_confirm() {
     let favorites = AudioModeFavorites {

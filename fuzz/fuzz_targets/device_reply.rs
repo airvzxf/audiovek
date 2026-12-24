@@ -4,9 +4,11 @@
 //! The first byte of the input picks the function from [`READERS`] and
 //! the rest is what the device sends, as raw packets one after another.
 //! The setters are left out: they decode their replies with the same
-//! code, and some of them wait on purpose. `connect_device` is in, for
-//! its own loop over the replies. The questions it asks from 1 s after
-//! the PROCESSING are out of reach here: the device has closed by then.
+//! code, and some of them wait on purpose. Two are in:
+//! `set_audio_mode_favorites`, which compares the reply with the mask it
+//! sent, and `connect_device`, for its own loop over the replies. The
+//! questions it asks from 1 s after the PROCESSING are out of reach
+//! here: the device has closed by then.
 #![no_main]
 
 use std::io::{Read, Write};
@@ -18,7 +20,7 @@ use std::thread;
 use audiovek::protocol;
 use audiovek::test_util::MemoryStream;
 use audiovek::types::MAX_AUDIO_MODES;
-use audiovek::{BdAddr, BoseError, NoiseCancelling};
+use audiovek::{AudioModeFavorites, BdAddr, BoseError, NoiseCancelling};
 use libfuzzer_sys::{fuzz_mutator, fuzz_target, fuzzer_mutate};
 
 /// The paired device asked about; a reply has to repeat its address.
@@ -61,8 +63,8 @@ const DEVICE_STATUS: &str = "00 03 03 03 40 20 02 01 01 07 00 01 02 03 05 00 42 
 type Reader = fn(&mut MemoryStream) -> bool;
 
 /// Every public function of `protocol` that reads from the device
-/// without changing anything on it, and `connect_device`, after the most
-/// requests it sends and a reply it decodes (the layouts of
+/// without changing anything on it, and the two functions named at the top,
+/// after the most requests it sends and a reply it decodes (the layouts of
 /// `docs/protocol.md`, with made-up names and addresses). `send_packet`,
 /// which decodes nothing, and the two that only wrap another one
 /// (`get_active_device`, `get_device_info`) are left out.
@@ -157,6 +159,16 @@ const READERS: &[(usize, &str, Reader)] = &[
     ),
     (1, slot!("00"), |io| {
         protocol::get_audio_mode_slot(io, SLOT).is_ok()
+    }),
+    (1, "1f 08 03 03 0b 00 07", |io| {
+        protocol::get_audio_mode_favorites(io).is_ok()
+    }),
+    (1, "1f 08 03 03 0b 00 07", |io| {
+        let favorites = AudioModeFavorites {
+            slot_count: 11,
+            mask: 0x0007,
+        };
+        protocol::set_audio_mode_favorites(io, &favorites).is_ok()
     }),
     (1, "04 0b 03 01 01", |io| {
         protocol::get_party_mode(io).is_ok()

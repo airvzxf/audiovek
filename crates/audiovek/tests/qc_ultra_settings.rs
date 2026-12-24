@@ -13,14 +13,15 @@ use std::thread;
 use std::time::Duration;
 
 use audiovek::protocol::{
-    get_audio_mode_slot, get_battery_prompt, get_equalizer, get_immersive_audio, get_shortcut,
-    reset_audio_mode, set_auto_answer_calls, set_auto_off, set_auto_play_pause, set_battery_prompt,
+    get_audio_mode_favorites, get_audio_mode_slot, get_battery_prompt, get_equalizer,
+    get_immersive_audio, get_shortcut, reset_audio_mode, set_audio_mode_favorites,
+    set_auto_answer_calls, set_auto_off, set_auto_play_pause, set_battery_prompt,
     set_equalizer_band, set_immersive_audio, set_language_keep_prompts, set_remember_audio_mode,
     set_shortcut, write_audio_mode,
 };
 use audiovek::{
-    AudioModeSettings, AutoOff, BoseError, EqBand, EqualizerBand, ImmersiveAudio, PromptLanguage,
-    ShortcutAction,
+    AudioModeFavorites, AudioModeSettings, AutoOff, BoseError, EqBand, EqualizerBand,
+    ImmersiveAudio, PromptLanguage, ShortcutAction,
 };
 
 /// How long a client call may take before the test calls it hung.
@@ -490,4 +491,32 @@ fn invalid_audio_modes_are_not_sent() {
             run_against_device(expect_nothing_more, move |c| write_audio_mode(c, 4, &mode));
         assert!(matches!(result, Err(BoseError::InvalidArgument(_))));
     }
+}
+
+// ---- favourite audio modes (1f 08) ----
+
+/// Captured on 2026-12-23: the star of Aware (slot 1) removed, then read
+/// in another connection.
+#[test]
+fn audio_mode_favorites_without_aware() {
+    let favorites = AudioModeFavorites {
+        slot_count: 10,
+        mask: 0x0005,
+    };
+    let read = run_against_device(
+        |device| {
+            expect_request(device, "1f 08 02 03 0a 00 05");
+            answer(device, "1f 08 03 03 0a 00 05");
+            expect_request(device, "1f 08 01 00");
+            answer(device, "1f 08 03 03 0a 00 05");
+            expect_nothing_more(device);
+        },
+        move |client| {
+            set_audio_mode_favorites(client, &favorites)?;
+            get_audio_mode_favorites(client)
+        },
+    )
+    .expect("favourites");
+    assert_eq!(read.slot_count, 10);
+    assert_eq!(read.iter().collect::<Vec<_>>(), [0, 2]);
 }

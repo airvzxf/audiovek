@@ -140,14 +140,15 @@ Device information:
       --audio-state       Print how BlueZ sees the device's audio link to this computer, without opening a Bose connection
 
 Sound:
-  -m, --audio-mode <MODE>          Switch the audio mode (QC Ultra, QC45). mode: its name (quiet, aware, immersion, …) or its slot index
-      --save-mode <SETTINGS>       Create or change a custom audio mode (QC Ultra), e.g. `name=Focus,nc=7,immersive=still,wind=off`. nc: 0..=10 (10 is the strongest). immersive: off, still, motion. wind: on (needs nc=10), off
-      --delete-mode <MODE>         Delete a custom audio mode (QC Ultra). mode: its name or its slot index
-  -c, --noise-cancelling <LEVEL>   Change the noise-cancelling level. level: high, low, off. On the QC Ultra and QC45, use --audio-mode instead. On the NC 700, level: off, high or 0..=10 (0 is off, as in the Bose Music app)
-      --equalizer <BANDS>          Set equalizer bands (QC Ultra, QC45, NC 700), e.g. `bass=4,mid=0,treble=-3`. Each in -10..=10
-      --immersive-audio <SETTING>  Immersive audio (QC Ultra). setting: off, still, motion
-  -e, --self-voice <LEVEL>         Change the self-voice level. level: high, medium, low, off
-      --nc-favorites <LEVELS>      Set the three noise-cancelling favourites (NC 700), e.g. `10,5,0` (0 is off, 10 is the strongest)
+  -m, --audio-mode <MODE>             Switch the audio mode (QC Ultra, QC45). mode: its name (quiet, aware, immersion, …) or its slot index
+      --save-mode <SETTINGS>          Create or change a custom audio mode (QC Ultra), e.g. `name=Focus,nc=7,immersive=still,wind=off`. nc: 0..=10 (10 is the strongest). immersive: off, still, motion. wind: on (needs nc=10), off
+      --delete-mode <MODE>            Delete a custom audio mode (QC Ultra). mode: its name or its slot index
+      --audio-mode-favorites <MODES>  Set the favourite audio modes (QC Ultra, QuietComfort Headphones (2nd Gen)): at least one name or slot index, e.g. `quiet,aware` or `0,1`. The modes left out stop being favourites
+  -c, --noise-cancelling <LEVEL>      Change the noise-cancelling level. level: high, low, off. On the QC Ultra and QC45, use --audio-mode instead. On the NC 700, level: off, high or 0..=10 (0 is off, as in the Bose Music app)
+      --equalizer <BANDS>             Set equalizer bands (QC Ultra, QC45, NC 700), e.g. `bass=4,mid=0,treble=-3`. Each in -10..=10
+      --immersive-audio <SETTING>     Immersive audio (QC Ultra). setting: off, still, motion
+  -e, --self-voice <LEVEL>            Change the self-voice level. level: high, medium, low, off
+      --nc-favorites <LEVELS>         Set the three noise-cancelling favourites (NC 700), e.g. `10,5,0` (0 is off, 10 is the strongest)
 
 Playback:
       --set-volume <LEVEL>    Set the volume. The range is device-specific (e.g. 0..=25 on a QC35 II)
@@ -419,6 +420,7 @@ audiovek AA:BB:CC:DD:EE:FF --remember-mode on            # on, off
 audiovek AA:BB:CC:DD:EE:FF --shortcut immersive          # battery, immersive, assistant, spotify, off
 audiovek AA:BB:CC:DD:EE:FF --save-mode name=Focus,nc=7           # also immersive=off|still|motion, wind=on|off
 audiovek AA:BB:CC:DD:EE:FF --delete-mode Focus
+audiovek AA:BB:CC:DD:EE:FF --audio-mode-favorites quiet,aware    # names or slot indices; the rest stop being favourites
 ```
 
 `--send-media-key pause` plays or pauses by the source's state: on
@@ -440,10 +442,12 @@ editable slots:
 ```bash
 audiovek AA:BB:CC:DD:EE:FF --audio-mode quiet
 audiovek AA:BB:CC:DD:EE:FF --shortcut spotify   # assistant, spotify, immersive, off
+audiovek AA:BB:CC:DD:EE:FF --audio-mode-favorites quiet,aware,cinema
 ```
 
 `--info`, `--device-status`, `--audio-mode`, `--self-voice`,
-`--equalizer`, `--shortcut`, `--save-mode` and `--delete-mode` work.
+`--equalizer`, `--shortcut`, `--save-mode`, `--delete-mode` and
+`--audio-mode-favorites` work.
 `--noise-cancelling` is refused (use `--audio-mode`), and the headphones
 do not remember the last audio mode (`--remember-mode` is refused).
 See [`docs/protocol.md`](docs/protocol.md) for the captures.

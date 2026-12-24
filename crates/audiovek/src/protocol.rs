@@ -328,10 +328,9 @@ pub fn has_custom_audio_modes(device_id: u16) -> bool {
 }
 
 /// `has_audio_mode_favorites` is true for devices with the `1f 08`
-/// favourite audio modes: the QuietComfort Headphones (2nd Gen)
-/// (`0x4083`), verified on hardware for reading and writing. The QC
-/// Ultra read is documented, but its write is untested, so it stays
-/// unknown.
+/// favourite audio modes: the QC Ultra Headphones (`0x4066`) and the
+/// QuietComfort Headphones (2nd Gen) (`0x4083`), both verified on
+/// hardware for reading and writing.
 pub fn has_audio_mode_favorites(device_id: u16) -> bool {
     profile::is_supported(device_id, Feature::AudioModeFavorites)
 }
@@ -1633,9 +1632,9 @@ fn parse_audio_mode_slot(index: u8, payload: &[u8]) -> BoseResult<AudioModeSlot>
 /// Favourite audio modes (`1f 08`).
 ///
 /// The reply is `1f 08 03 03 <slot_count> <mask_hi> <mask_lo>`; bit
-/// `n` marks slot `n`. Verified on the QuietComfort Headphones (2nd
-/// Gen), firmware 10.12.14+gde0210e; the QC Ultra read is documented
-/// in `docs/protocol.md`.
+/// `n` marks slot `n`, and bits from `slot_count` up are dropped.
+/// Verified on the QC Ultra, firmware 1.6.7, and on the QuietComfort
+/// Headphones (2nd Gen), firmware 10.12.14+gde0210e.
 pub fn get_audio_mode_favorites<I: BoseIo>(io: &mut I) -> BoseResult<AudioModeFavorites> {
     io.bose_send(&GET_AUDIO_MODE_FAVORITES_SEND)?;
     parse_audio_mode_favorites(&read_response(io, 0x1f, 0x08)?)
@@ -1643,10 +1642,11 @@ pub fn get_audio_mode_favorites<I: BoseIo>(io: &mut I) -> BoseResult<AudioModeFa
 
 /// Set the favourite audio modes (`1f 08`).
 ///
-/// Sends `1f 08 02 03 <slot_count> <mask_hi> <mask_lo>`, reads the
-/// mask back and confirms it. The device rejects an empty mask with
-/// ERROR `08` on the QuietComfort Headphones (2nd Gen); callers that
-/// know the product can check that first.
+/// Sends `1f 08 02 03 <slot_count> <mask_hi> <mask_lo>` and checks that
+/// the reply repeats it. `slot_count` has to be the device's own: take
+/// it from [`get_audio_mode_favorites`]. The QuietComfort Headphones
+/// (2nd Gen) answer another count, or an empty mask, with ERROR `08`.
+/// Verified on the same devices as the read.
 pub fn set_audio_mode_favorites<I: BoseIo>(
     io: &mut I,
     favorites: &AudioModeFavorites,
@@ -1678,9 +1678,9 @@ pub fn set_audio_mode_favorites<I: BoseIo>(
 
 fn parse_audio_mode_favorites(payload: &[u8]) -> BoseResult<AudioModeFavorites> {
     match payload {
-        [slot_count, hi, lo] if *slot_count <= 16 => Ok(AudioModeFavorites {
-            slot_count: *slot_count,
-            mask: u16::from_be_bytes([*hi, *lo]),
+        &[slot_count, hi, lo] if slot_count <= 16 => Ok(AudioModeFavorites {
+            slot_count,
+            mask: u16::from_be_bytes([hi, lo]) & ((1u32 << slot_count) - 1) as u16,
         }),
         _ => Err(BoseError::AckMismatch),
     }

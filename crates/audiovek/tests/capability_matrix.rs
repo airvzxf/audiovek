@@ -47,7 +47,11 @@ const MATRIX: [(&str, Predicate, &[u16]); 15] = [
         has_custom_audio_modes,
         &[QC_ULTRA, QC2G],
     ),
-    ("audio_mode_favorites", has_audio_mode_favorites, &[QC2G]),
+    (
+        "audio_mode_favorites",
+        has_audio_mode_favorites,
+        &[QC_ULTRA, QC2G],
+    ),
     ("equalizer", has_equalizer, &[QC_ULTRA, QC45, NC700, QC2G]),
     ("battery_prompt", has_battery_prompt, &[QC_ULTRA]),
     ("immersive_audio", has_immersive_audio, &[QC_ULTRA]),
