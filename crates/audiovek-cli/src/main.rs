@@ -519,20 +519,39 @@ fn main() -> ExitCode {
 
 /// `error` and its causes joined by ": ", skipping a cause that the
 /// text before it already ends with: a library error shows its OS
-/// error and also returns it as its source.
+/// error and also returns it as its source. The OS error behind a
+/// device that did not answer in time says nothing more, so it is left
+/// out.
 fn error_chain(error: &anyhow::Error) -> String {
     let mut text = String::new();
     for cause in error.chain() {
-        let cause = cause.to_string();
-        if text.ends_with(&cause) {
-            continue;
+        let shown = cause.to_string();
+        if !text.ends_with(&shown) {
+            if !text.is_empty() {
+                text.push_str(": ");
+            }
+            text.push_str(&shown);
         }
-        if !text.is_empty() {
-            text.push_str(": ");
+        if cause
+            .downcast_ref::<BoseError>()
+            .is_some_and(BoseError::is_no_answer)
+        {
+            break;
         }
-        text.push_str(&cause);
     }
     text
+}
+
+/// The error of a command that could not open the device at `address`.
+fn open_error(address: &str, error: BoseError) -> anyhow::Error {
+    let failed = format!("failed to open Bose device at {address}");
+    if error.is_no_answer() {
+        return anyhow::anyhow!(
+            "{failed}: the device accepted the connection but did not answer; check that it is \
+             still on, or switch it off and on again"
+        );
+    }
+    anyhow::Error::from(error).context(failed)
 }
 
 /// Print the audio state that BlueZ reports, and the advice it calls
@@ -611,8 +630,7 @@ fn dispatch(cli: Cli) -> Result<()> {
     let audio = (cli.info && bluez::AVAILABLE).then(|| bluez::audio_state(&cli.address));
     let x = cli.experimental;
 
-    let mut device =
-        open().with_context(|| format!("failed to open Bose device at {}", cli.address))?;
+    let mut device = open().map_err(|e| open_error(&cli.address, e))?;
 
     // Mirror the C `do_get_information` retry/back-off pattern: each
     // sub-query gets up to 3 attempts, with a 1-second sleep between
@@ -1030,7 +1048,11 @@ fn show(
                     println!("\t{label}: {value} (experimental)");
                 }
             }
-            Err(e) => println!("\tExperimental {}: no answer ({e:#})", feature.name()),
+            Err(e) => println!(
+                "\tExperimental {}: no answer ({})",
+                feature.name(),
+                error_chain(&e)
+            ),
         },
         _ => {}
     }
@@ -1925,14 +1947,7 @@ mod tests {
 
     #[test]
     fn errors_show_each_cause_once() {
-        use anyhow::Context;
-        let open = |e: audiovek::BoseError| {
-            let r: Result<(), _> = Err(e);
-            super::error_chain(
-                &r.context("failed to open Bose device at AA:BB:CC:DD:EE:FF")
-                    .unwrap_err(),
-            )
-        };
+        let open = |e| super::error_chain(&super::open_error("AA:BB:CC:DD:EE:FF", e));
         assert_eq!(
             open(audiovek::BoseError::Unreachable {
                 address: "AA:BB:CC:DD:EE:FF".into()
@@ -1948,6 +1963,49 @@ mod tests {
             "failed to open Bose device at AA:BB:CC:DD:EE:FF: \
              failed to connect to AA:BB:CC:DD:EE:FF: Connection refused"
         );
+        // A connection that was lost still shows the OS error.
+        assert_eq!(
+            open(std::io::Error::from(std::io::ErrorKind::ConnectionReset).into()),
+            "failed to open Bose device at AA:BB:CC:DD:EE:FF: i/o error: connection reset"
+        );
+    }
+
+    #[test]
+    fn a_device_that_does_not_answer_is_told_without_the_os_error() {
+        use std::io::{Error, ErrorKind};
+        let timeouts: &[fn() -> Error] = &[
+            || ErrorKind::WouldBlock.into(),
+            // EAGAIN.
+            #[cfg(target_os = "linux")]
+            || Error::from_raw_os_error(11),
+            // WSAEWOULDBLOCK.
+            #[cfg(windows)]
+            || Error::from_raw_os_error(10035),
+        ];
+        for timeout in timeouts {
+            let error = || BoseError::Io(timeout());
+            assert_eq!(
+                super::error_chain(&super::open_error("AA:BB:CC:DD:EE:FF", error())),
+                "failed to open Bose device at AA:BB:CC:DD:EE:FF: the device accepted the \
+                 connection but did not answer; check that it is still on, or switch it off and \
+                 on again"
+            );
+            // Later, with the connection open, with and without context.
+            assert_eq!(
+                super::error_chain(&error().into()),
+                "the device did not answer in time"
+            );
+            assert_eq!(
+                super::error_chain(&anyhow::Error::from(error()).context("getting device id")),
+                "getting device id: the device did not answer in time"
+            );
+            // Also when the context already ends with that text.
+            let context = "battery: the device did not answer in time";
+            assert_eq!(
+                super::error_chain(&anyhow::Error::from(error()).context(context)),
+                context
+            );
+        }
     }
 
     #[test]

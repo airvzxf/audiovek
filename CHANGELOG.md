@@ -57,6 +57,20 @@ the project uses [Semantic Versioning](https://semver.org/).
   once per second whether the phone is connected (`04 05`). A phone that
   does not connect can still take the 15 s. Disconnecting and removing a
   device wait as before.
+* A clear message when a device accepts the connection and then does not
+  answer. The command-line tool used to end with the system's error,
+  `i/o error: Resource temporarily unavailable (os error 11)` on Linux
+  and `os error 10035` on Windows, and the desktop app showed the same
+  text. The command-line tool now says that the device accepted the
+  connection but did not answer, and the desktop app that it does not
+  answer; both say to check that it is still on, or to switch it off and
+  on again. A later command that gets no answer says `the device did not
+  answer in time`, and so does swapping left and right in the desktop
+  app. C programs get that text in `message`, with the same code (-12).
+  In the library, `BoseError::is_no_answer`, new, tells this case apart;
+  the error is still a `BoseError::Io` with the same system error
+  inside. Seen with a SoundLink Color II from Windows 11; the new
+  message was tested without a device.
 
 ## [0.18.0][] - 2026-12-21
 
