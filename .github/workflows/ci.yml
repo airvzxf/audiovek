@@ -366,16 +366,18 @@ jobs:
       - run: cargo test -p audiovek-gui --all-targets --locked
       - run: cargo build -p audiovek-gui --locked
       - name: Draw the window
-        # Fails on a style rule or a call that this GTK does not know,
-        # which the compiler cannot tell.
+        # Fails on a warning of GTK or its libraries, such as one about a
+        # style rule or a call that this GTK does not know, which the
+        # compiler cannot tell. GTK says nothing about a style class
+        # that has no rule: the pictures are for that.
         shell: bash
         run: |
           set -euo pipefail
           # mktemp makes the folder with mode 700.
           XDG_RUNTIME_DIR="$(mktemp -d)"
           export XDG_RUNTIME_DIR
-          # There is no graphics card here.
-          export GSK_RENDERER=cairo
+          # There is no graphics card and no accessibility bus here.
+          export GSK_RENDERER=cairo GTK_A11Y=none
 
           socket="$XDG_RUNTIME_DIR/audiovek-ci"
           weston_log="$XDG_RUNTIME_DIR/weston.log"
@@ -396,8 +398,9 @@ jobs:
             exit 1
           fi
 
+          domains='Gtk|Gdk|Gsk|Adwaita|GLib|GLib-GObject|GLib-GIO|Pango'
           failed=0
-          for simulator in connected qc-ultra speaker; do
+          for simulator in connected qc-ultra speaker disconnected no-devices; do
             log="$XDG_RUNTIME_DIR/$simulator.log"
             code=0
             AUDIOVEK_GUI_SIMULATOR="$simulator" WAYLAND_DISPLAY=audiovek-ci \
@@ -415,13 +418,15 @@ jobs:
               echo "::error::$simulator: no picture of the window"
               failed=1
             fi
-            if grep -E 'Theme parser|(Gtk|Gdk|Adwaita|GLib-GObject)-CRITICAL' "$log"; then
-              echo "::error::$simulator: this GTK does not know a style rule or a call"
+            if grep -E "Theme parser|($domains)-(CRITICAL|WARNING)" "$log"; then
+              echo "::error::$simulator: GTK or one of its libraries gave a warning"
               failed=1
             fi
           done
           exit "$failed"
       - name: Upload the pictures of the window
+        # Also when the step above fails: they matter most then.
+        if: success() || failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gui-min-window-${{ github.sha }}
@@ -429,5 +434,7 @@ jobs:
             connected.ppm
             qc-ultra.ppm
             speaker.ppm
-          if-no-files-found: error
+            disconnected.ppm
+            no-devices.ppm
+          if-no-files-found: warn
           retention-days: 14
