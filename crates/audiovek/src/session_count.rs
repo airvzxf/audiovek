@@ -20,9 +20,10 @@
 //!   sessions. Measured on two speakers, with a computer or a phone as the
 //!   source and no music playing: every join that finished left 2 places
 //!   used on each speaker, and it took 4 on the first one, which was asked
-//!   for the join, while it lasted (seen once). In one of the five runs
-//!   each speaker had used 1 place more than that, and in none more than
-//!   1; what uses it is not known.
+//!   for the join, while it lasted (seen once). In two of the six runs a
+//!   speaker had used 1 place more than that, both of them in one run and
+//!   only one of them in the other, and in none more than 1; what uses it
+//!   is not known.
 //!
 //! [`sessions_left`] turns the places used into the sessions the
 //! speaker can still open and close before the one that switches it
@@ -2077,6 +2078,8 @@ mod tests {
             (0, 4, 4, [8, 9]),
             (0, 1, 1, [2, 2]),
             (2, 3, 3, [11, 11]),
+            // Two of the joins by the swap.
+            (0, 3, 3, [6, 7]),
         ] {
             let store = store_with("join-measured", Some(0), Some(0));
             for _ in 0..sessions {

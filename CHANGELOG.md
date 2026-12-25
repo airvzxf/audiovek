@@ -80,10 +80,11 @@ the project uses [Semantic Versioning](https://semver.org/).
   the separation or its party mode reads off. A speaker found joined by
   another program, such as the phone's app, is counted too. The first
   join also counts one spare place on each speaker, which stays until its
-  count starts again: in one of the five runs measured, each speaker had
-  used one place more than its sessions and joins account for, and what
-  uses it is not known. A count too high only warns too early; one too
-  low switches the speaker off.
+  count starts again: in two of the six runs measured, a speaker had used
+  one place more than its sessions and joins account for (both speakers in
+  one run, only one of them in the other), and what uses it is not known.
+  A count too high only warns too early; one too low switches the speaker
+  off.
   `--party-join` is refused when a speaker does not have enough free
   places for the join, or the one it connects to for that connection
   too, unless `--force` is given, and so are the desktop app's join and

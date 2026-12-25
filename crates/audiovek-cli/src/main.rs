@@ -162,8 +162,9 @@ struct Cli {
     delete_mode: Option<String>,
 
     /// Set the favourite audio modes (QC Ultra, QuietComfort Headphones
-    /// (2nd Gen)): at least one name or slot index, e.g. `quiet,aware`
-    /// or `0,1`. The modes left out stop being favourites.
+    /// (2nd Gen)): at least one name or slot index (at least two on the
+    /// QC Ultra), e.g. `quiet,aware` or `0,1`. The modes left out stop
+    /// being favourites.
     #[arg(
         help_heading = "Sound",
         long = "audio-mode-favorites",
