@@ -106,7 +106,7 @@ the project uses [Semantic Versioning](https://semver.org/).
 * The tray icon of the desktop app follows the battery and the
   connection. The app never told the panel that they had changed, so the
   panel kept what it read at the start, before any device was connected,
-  and KDE Plasma hid the icon.
+  and KDE Plasma hid the icon. Hovering the icon shows the battery.
 * A click on the tray icon of the desktop app shows its window, also when
   it is minimised or behind other windows. It used to do nothing.
 

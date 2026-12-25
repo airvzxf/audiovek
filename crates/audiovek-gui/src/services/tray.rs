@@ -4,7 +4,7 @@
 //! tree via `glib 0.22`). We export enough of the KDE Plasma spec
 //! that the Plasma 6 status-notifier watcher picks the icon up.
 //! The panel reads the properties once, and again only on a
-//! signal: [`TrayService::update`] sends one when the title or
+//! signal: [`TrayService::update`] sends them when the text or
 //! the status changes. A left click (`Activate`) goes to the
 //! binary over a channel, to show the window; the other clicks
 //! and the scroll get an empty reply and do nothing.
@@ -85,6 +85,7 @@ const SNI_INTERFACE_XML: &str = r##"
     <property name="OverlayIconName" type="s" access="read"/>
     <property name="OverlayIconPixmap" type="a(iiay)" access="read"/>
     <property name="OverlayIconDescription" type="s" access="read"/>
+    <property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
     <property name="ItemIsMenu" type="b" access="read"/>
     <property name="Menu" type="o" access="read"/>
     <property name="ScrollOn" type="b" access="read"/>
@@ -111,6 +112,7 @@ const SNI_INTERFACE_XML: &str = r##"
     <signal name="NewTitle"/>
     <signal name="NewAttentionIcon"/>
     <signal name="NewOverlayIcon"/>
+    <signal name="NewToolTip"/>
     <signal name="NewStatus">
       <arg name="status" type="s"/>
     </signal>
@@ -334,7 +336,7 @@ impl SniStatus {
 /// whenever the item is in `NeedsAttention` (the same icon
 /// swaps in and out). That animation flickers on the panel
 /// every 1–2 s, which is distractingly loud in idle time.
-/// Battery priority is communicated via the Title string
+/// Battery priority is communicated via the text of the item
 /// (`"AudioVek (10%)"`) and via the bell pop-up, both of
 /// which the user looks at on demand — the tray icon stays a
 /// steady SVG until the next UI polish pass.
@@ -345,7 +347,9 @@ pub fn status_for(snap: &TraySnapshot) -> SniStatus {
     SniStatus::Active
 }
 
-/// The `Title` text, which the panel shows in the tooltip.
+/// The text of the item. KDE Plasma shows it from `ToolTip` when
+/// hovering the icon, and from `Title` only as the label in the
+/// list of hidden icons.
 fn title_for(snap: &TraySnapshot) -> String {
     if snap.connected {
         crate::t!("tray-battery", percent = snap.battery)
@@ -366,6 +370,7 @@ fn signals_for(
     let mut signals = Vec::new();
     if title_for(old) != title_for(new) {
         signals.push(("NewTitle", None));
+        signals.push(("NewToolTip", None));
     }
     let status = status_for(new);
     if status_for(old) != status {
@@ -428,6 +433,14 @@ fn pixmap_element_type() -> &'static gtk::glib::VariantTy {
     gtk::glib::VariantTy::new("(iiay)").expect("valid d-bus type")
 }
 
+/// An empty pixmap array, still typed `a(iiay)`: "no picture".
+fn no_pixmaps() -> gtk::glib::Variant {
+    gtk::glib::Variant::array_from_iter_with_type(
+        pixmap_element_type(),
+        std::iter::empty::<gtk::glib::Variant>(),
+    )
+}
+
 /// Map an SNI property name to a `glib::Variant` value the
 /// watcher can consume. Unknown properties trigger an empty
 /// `()` Variant reply so the watcher doesn't loop on retries.
@@ -462,15 +475,16 @@ fn prop_value(snap: &TraySnapshot, property: &str) -> gtk::glib::Variant {
         "AttentionIconPixmap" => pixmap_variant(1),
         "AttentionIconDescription" => crate::t!("tray-battery-low").to_variant(),
         "OverlayIconName" => String::new().to_variant(),
-        "OverlayIconPixmap" => {
-            // a(iiay) — empty array; KDE represents "no
-            // overlay" as a zero-length array.
-            gtk::glib::Variant::array_from_iter_with_type(
-                pixmap_element_type(),
-                std::iter::empty::<gtk::glib::Variant>(),
-            )
-        }
+        // KDE represents "no overlay" as a zero-length array.
+        "OverlayIconPixmap" => no_pixmaps(),
         "OverlayIconDescription" => String::new().to_variant(),
+        // Icon name, icon pixmaps, title, description.
+        "ToolTip" => gtk::glib::Variant::tuple_from_iter([
+            String::new().to_variant(),
+            no_pixmaps(),
+            title_for(snap).to_variant(),
+            String::new().to_variant(),
+        ]),
         "ItemIsMenu" => false.to_variant(),
         // The SNI spec uses an object path (`o`) here. We don't
         // ship a D-Bus menu object; returning `/` is the
@@ -541,7 +555,7 @@ mod tests {
         // do not return NeedsAttention, because KDE Plasma 6
         // animates between IconPixmap and AttentionIconPixmap for
         // NeedsAttention items, and that flicker is distracting.
-        // Priority instead travels through the Title string and
+        // Priority instead travels through the text of the item and
         // the bell pop-up, both of which the user can ignore.
         assert_eq!(status_for(&snap(0, false, "")), SniStatus::Passive);
         assert_eq!(
@@ -553,7 +567,7 @@ mod tests {
         assert_eq!(status_for(&snap(80, true, "")), SniStatus::Passive);
         // Connected + battery at every band → Active. The spec
         // text "Battery low / critical / ok" travels in the
-        // Title and the bell, not the icon status.
+        // item's text and the bell, not the icon status.
         for &battery in &[100u8, 80, 50, 30, 25, 15, 5, 0] {
             let s = snap(battery, true, "Bose QC35");
             assert_eq!(
@@ -591,28 +605,60 @@ mod tests {
 
         assert_eq!(
             sent(&start, &at_84),
-            [("NewTitle", None), status("Active")],
+            [("NewTitle", None), ("NewToolTip", None), status("Active")],
             "the first snapshot of a connected device"
         );
-        assert_eq!(sent(&at_84, &at_83), [("NewTitle", None)], "the battery");
+        assert_eq!(
+            sent(&at_84, &at_83),
+            [("NewTitle", None), ("NewToolTip", None)],
+            "the battery"
+        );
         assert_eq!(sent(&at_83, &at_83), [], "no change");
         assert_eq!(
             sent(&at_83, &start),
-            [("NewTitle", None), status("Passive")],
+            [("NewTitle", None), ("NewToolTip", None), status("Passive")],
             "the disconnection"
         );
-        // The title of a connected device does not name it.
+        // The text of a connected device does not name it.
         assert_eq!(sent(&at_84, &snap(84, true, "Another name")), []);
+    }
+
+    /// One snapshot for each text that `title_for` gives.
+    fn one_per_text() -> [TraySnapshot; 3] {
+        [
+            TraySnapshot::default(),
+            snap(84, true, "Bose QC35"),
+            snap(0, false, "Bose QC35"),
+        ]
     }
 
     #[test]
     fn title_property_is_the_text_the_signals_compare() {
-        for s in [
-            TraySnapshot::default(),
-            snap(84, true, "Bose QC35"),
-            snap(0, false, "Bose QC35"),
-        ] {
+        for s in one_per_text() {
             assert_eq!(prop_value(&s, "Title"), title_for(&s).to_variant());
+        }
+    }
+
+    #[test]
+    fn tooltip_is_the_same_text_in_the_type_the_xml_declares() {
+        let declared = interface()
+            .lookup_property("ToolTip")
+            .expect("Plasma shows it when hovering the icon");
+        // SAFETY: `declared` outlives the borrow of its signature.
+        let declared = unsafe { std::ffi::CStr::from_ptr((*declared.as_ptr()).signature) }
+            .to_str()
+            .expect("a D-Bus signature is ASCII")
+            .to_string();
+        assert_eq!(declared, "(sa(iiay)ss)");
+        for s in one_per_text() {
+            let tooltip = prop_value(&s, "ToolTip");
+            assert_eq!(tooltip.type_().as_str(), declared);
+            let (icon_name, pixmaps, title, description) = tooltip
+                .get::<(String, Vec<(i32, i32, Vec<u8>)>, String, String)>()
+                .expect("the type is checked above");
+            assert_eq!(title, title_for(&s));
+            assert_eq!((icon_name.as_str(), description.as_str()), ("", ""));
+            assert!(pixmaps.is_empty(), "no picture next to the text");
         }
     }
 
@@ -649,7 +695,7 @@ mod tests {
     fn signals_match_the_interface_xml() {
         // From nothing to a connected device, every signal goes out.
         let signals = signals_for(&TraySnapshot::default(), &snap(84, true, "Bose QC35"));
-        assert_eq!(signals.len(), 2);
+        assert_eq!(signals.len(), 3);
         let interface = interface();
         for (signal, args) in signals {
             let declared = interface
