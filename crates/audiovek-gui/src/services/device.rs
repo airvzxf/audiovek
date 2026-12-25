@@ -1109,6 +1109,19 @@ fn device_error<T>(result: Result<T, JoinError>) -> BoseResult<Result<T, JoinErr
     }
 }
 
+/// How the first step of a swap ended, from what [`device_error`] left of
+/// it: a refusal of the session count came before the separation, so its
+/// error must not read as a separation that failed.
+fn separated_to_swap(result: Result<Result<bool, JoinError>>) -> Result<()> {
+    match result {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(refused)) => {
+            Err(anyhow::Error::from(refused).context("refused before separating the speakers"))
+        }
+        Err(e) => Err(e.context("separate the speakers")),
+    }
+}
+
 /// Errors after which the socket can no longer be trusted.
 /// Requests in a row without a reply in time before the connection is
 /// taken for gone and closed (see [`is_transport_error`]).
@@ -1630,15 +1643,13 @@ impl RealService {
         // music in party mode accepts no new connection. Refused when the
         // session count says that the join below would be.
         swap::set_stage(Some(SwapStage::Leaving));
-        self.with_device(|dev| {
+        separated_to_swap(self.with_device(|dev| {
             require_party_mode(dev, experimental)?;
             device_error(
                 sessions::join_counter(&old, peer)
                     .separate_to_swap(|| dev.leave_party_confirmed(peer), sessions::warn),
             )
-        })
-        .and_then(|separated| Ok(separated?))
-        .map_err(|e| e.context("separate the speakers"))?;
+        }))?;
         std::thread::sleep(swap::AFTER_LEAVE);
 
         swap::set_stage(Some(SwapStage::Moving));
@@ -2021,6 +2032,27 @@ mod tests {
         svc.inner.lock().join_asked = true;
         svc.refresh().expect_err("no address yet");
         assert!(svc.inner.lock().join_asked, "no mode was read");
+    }
+
+    #[test]
+    fn a_swap_refused_by_the_count_does_not_read_as_a_failed_separation() {
+        let peer = BdAddr::from_canonical(transport::demo::SPEAKER).expect("an address");
+        let refused = device_error(Err(JoinError::NoPlaces(vec![peer]))).expect("a refusal");
+        let error = separated_to_swap(Ok(refused)).expect_err("refused");
+        let text = format!("{error:#}");
+        assert!(
+            text.starts_with("refused before separating the speakers: by the session count"),
+            "{text}"
+        );
+        // The window finds the speakers in it.
+        assert!(matches!(
+            error.downcast_ref(),
+            Some(JoinError::NoPlaces(speakers)) if *speakers == [peer]
+        ));
+
+        let failed = separated_to_swap(Err(BoseError::Closed.into())).expect_err("failed");
+        assert!(format!("{failed:#}").starts_with("separate the speakers: "));
+        separated_to_swap(Ok(Ok(false))).expect("not confirmed is no error");
     }
 
     #[test]

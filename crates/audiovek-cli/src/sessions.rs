@@ -19,7 +19,7 @@ use anyhow::{bail, Result};
 use audiovek::session_count::{
     sessions_left, BeforeJoin, JoinCounter, JoinError, OpenChannels, OpenError, ResetEvent,
     ResetHost, SessionCounter, SessionStore, SpeakerCount, PLACES, PLACES_KEPT_BY_JOIN,
-    PLACES_PER_JOIN, RESET_MAX_SESSIONS, RESET_RETRY,
+    PLACES_PER_JOIN, RESET_MAX_SESSIONS, RESET_RETRY, SPARE_PLACES,
 };
 use audiovek::{BdAddr, BoseDevice, BoseError, BoseResult, PartyMode};
 
@@ -104,8 +104,8 @@ impl Counter {
             .unwrap_or_default()
     }
 
-    /// Places used and the mark of a join, or `None` when the count is
-    /// unknown.
+    /// Places used, with what is known of the joins, or `None` when the
+    /// count is unknown.
     fn count(&self) -> Option<SpeakerCount> {
         self.counter.count().unwrap_or_else(|e| {
             eprintln!(
@@ -207,21 +207,27 @@ impl Counter {
     }
 
     /// What `--sessions` prints when the count is known.
-    fn known_count(&self, SpeakerCount { used, joined }: SpeakerCount) -> String {
+    fn known_count(&self, count: SpeakerCount) -> String {
         let open = self.counter.open_channels();
+        let used = count.used;
         let mut text = format!(
             "Sessions left: at most {} before it switches itself off ({used} of {PLACES} \
              places used, {} taken by open channels)",
             sessions_left(used, open),
             open.places()
         );
-        if joined {
+        if count.joined {
             text.push_str(&format!(
                 "\nA join with another speaker (party mode) takes {PLACES_PER_JOIN} of the places \
                  used: {} of them come back once the speakers are separated or `--party-mode \
                  status` reads \"off\".",
                 PLACES_PER_JOIN - PLACES_KEPT_BY_JOIN
             ));
+            if count.spare {
+                text.push_str(&format!(
+                    " {SPARE_PLACES} more is a spare place, counted once with the first join."
+                ));
+            }
         }
         text
     }
@@ -393,9 +399,9 @@ impl<'a> Join<'a> {
             .map(|speaker| format!("`audiovek {speaker} --reset-sessions`"))
             .collect();
         format!(
-            "by the session count, there are not enough free places on {} for the join, which \
-             needs {PLACES_PER_JOIN} on each SoundLink Color II besides those of the control \
-             connection: it could switch the speaker off. To start the count from zero, run {}.",
+            "by the session count, there are not enough free places on {} for the join besides \
+             those of the control connection: the join could switch the speaker off. To start the \
+             count from zero, run {}.",
             speakers.join(" and "),
             resets.join(" and ")
         )
@@ -853,11 +859,12 @@ mod tests {
     #[test]
     fn a_join_without_places_is_refused_before_its_session_unless_forced() {
         let folder = TempFolder::new("join-refused");
-        // The speaker needs two more places for the command's session.
+        // The first join needs 5 places on each one, the spare place
+        // included, and the speaker two more for the command's session.
         for (used, peer_used, lacks) in [
-            (PLACES - 5, 0, vec![ADDRESS]),
-            (0, PLACES - 3, vec![PEER]),
-            (PLACES - 5, PLACES - 3, vec![ADDRESS, PEER]),
+            (PLACES - 6, 0, vec![ADDRESS]),
+            (0, PLACES - 4, vec![PEER]),
+            (PLACES - 6, PLACES - 4, vec![ADDRESS, PEER]),
         ] {
             let speaker = counter_with(&folder, used);
             let peer = peer_with(&folder, peer_used);
@@ -868,17 +875,26 @@ mod tests {
                 assert_eq!(error.contains(&reset), lacks.contains(&address), "{error}");
             }
             assert!(error.contains("--force"), "{error}");
+            assert!(error.contains("control connection"), "{error}");
             assert_eq!((speaker.used(), peer.used()), (Some(used), Some(peer_used)));
 
             let forced = Join::new(Some(&speaker), Some(&peer), true);
             forced.check().unwrap();
             forced.join(sent).unwrap();
-            assert_eq!(speaker.used(), Some(used + 4));
-            assert_eq!(peer.used(), Some(peer_used + 4));
+            assert_eq!(speaker.used(), Some(used + 5));
+            assert_eq!(peer.used(), Some(peer_used + 5));
             for counter in [speaker, peer] {
                 folder.store().forget(counter.counter.address()).unwrap();
             }
         }
+        // One place more on each one is enough.
+        let speaker = counter_with(&folder, PLACES - 7);
+        let peer = peer_with(&folder, PLACES - 5);
+        let join = Join::new(Some(&speaker), Some(&peer), false);
+        join.check().unwrap();
+        speaker.open(|| Ok(())).unwrap();
+        join.join(sent).unwrap();
+        assert_eq!((speaker.used(), peer.used()), (Some(PLACES), Some(PLACES)));
     }
 
     #[test]
@@ -888,10 +904,10 @@ mod tests {
         let peer = peer_with(&folder, 0);
         let join = Join::new(Some(&speaker), Some(&peer), false);
         join.check().unwrap();
-        set_used(&peer, PLACES - 3);
+        set_used(&peer, PLACES - 4);
         let error = join.join(|_| panic!("sent")).unwrap_err().to_string();
         assert!(error.contains(PEER) && !error.contains(ADDRESS), "{error}");
-        assert_eq!((speaker.used(), peer.used()), (Some(0), Some(PLACES - 3)));
+        assert_eq!((speaker.used(), peer.used()), (Some(0), Some(PLACES - 4)));
     }
 
     #[test]
@@ -899,7 +915,7 @@ mod tests {
         let folder = TempFolder::new("join-leave");
         let mut speaker = counter_with(&folder, 0);
         speaker.will_join();
-        // The session, then the join.
+        // The session, then the join with its spare place.
         let notice = speaker.notice().unwrap();
         assert!(notice.contains("at most 6 sessions left"), "{notice}");
         let peer = peer_with(&folder, 0);
@@ -913,6 +929,7 @@ mod tests {
             let text = counter.known_count(counter.count().unwrap());
             assert!(text.contains("at most 7 before"), "{text}");
             assert!(text.contains("takes 4 of the places used: 2 of"), "{text}");
+            assert!(text.contains("1 more is a spare place"), "{text}");
         }
         // On a marked speaker another join adds only 2.
         let notice = speaker.notice().unwrap();
@@ -920,10 +937,11 @@ mod tests {
 
         // Not confirmed: they may still be joined.
         assert!(!join.separate(|| Ok(false)).unwrap());
-        assert_eq!((speaker.used(), peer.used()), (Some(4), Some(4)));
+        assert_eq!((speaker.used(), peer.used()), (Some(5), Some(5)));
         assert!(join.separate(|| Ok(true)).unwrap());
         for counter in [&speaker, &peer] {
-            assert_eq!(counter.used(), Some(2));
+            // The spare place stays.
+            assert_eq!(counter.used(), Some(3));
             let text = counter.known_count(counter.count().unwrap());
             assert!(!text.contains("join"), "{text}");
         }
@@ -934,9 +952,9 @@ mod tests {
         let folder = TempFolder::new("mode");
         let counter = counter_with(&folder, 0);
         counter.read_mode(|| Ok(PartyMode::Stereo)).unwrap();
-        assert_eq!(counter.used(), Some(4));
+        assert_eq!(counter.used(), Some(5));
         counter.read_mode(|| Ok(PartyMode::Off)).unwrap();
-        assert_eq!(counter.used(), Some(2));
+        assert_eq!(counter.used(), Some(3));
         // Without a counter nothing is counted or refused.
         let join = Join::new(None, None, false);
         join.check().unwrap();

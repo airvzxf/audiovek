@@ -571,9 +571,13 @@ on charge. The count is kept in `~/.local/state/audiovek/session-count`
 (`$XDG_STATE_HOME/audiovek` when that is set). It is an upper bound:
 the CLI does not see the sessions the phone's Bose Connect app opens.
 A join uses places too, besides the sessions: the count takes 4 of the
-19 on each speaker while it lasts and gives 2 back when it ends, and
-`--party-join` is refused, unless `--force` is given, when one of the
-speakers does not have enough free places for those 4 and for the
+19 on each speaker while it lasts and gives 2 back when it ends. With
+the first join it also takes one spare place on each speaker, which stays
+until its count starts again: in one of the runs measured, both speakers
+had used one place more than their sessions and joins account for, and
+what uses it is not known. `--party-join` is refused, unless `--force` is
+given, when one of the speakers does not have enough free places for the
+join; the speaker the command connects to also needs those of the
 command's own session. The desktop app refuses "Join with…" and "Swap
 left/right" for the same reason.
 The desktop app shares this count: the speaker's page shows it and can

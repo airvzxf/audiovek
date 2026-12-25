@@ -6,7 +6,7 @@ use adw::prelude::*;
 use gtk::glib;
 use once_cell::sync::OnceCell;
 
-use audiovek::session_count::{JoinError, OpenError, PLACES_PER_JOIN};
+use audiovek::session_count::{JoinError, OpenError};
 use audiovek_gui::app::model::{
     AppModel, AppMsg, ConnectionState, LostDevice, Page, TICK_INTERVAL_MS,
 };
@@ -1263,12 +1263,7 @@ fn no_places_text(model: &AppModel, e: &anyhow::Error) -> Option<String> {
     let texts = speakers.iter().map(|speaker| {
         let address = audiovek_gui::i18n::format_address(*speaker);
         let name = model.device_name(&address);
-        t!(
-            "party-no-places",
-            name = name,
-            address = address,
-            places = PLACES_PER_JOIN
-        )
+        t!("party-no-places", name = name, address = address)
     });
     Some(texts.collect::<Vec<_>>().join("\n"))
 }
@@ -2580,14 +2575,8 @@ mod tests {
             assert!(m.connect_next.is_none());
             m.party_error.expect("an error")
         };
-        let text = |name: &str, address: &str| {
-            t!(
-                "party-no-places",
-                name = name,
-                address = address,
-                places = PLACES_PER_JOIN
-            )
-        };
+        let text =
+            |name: &str, address: &str| t!("party-no-places", name = name, address = address);
         let name = device(LOST, true).name;
         let refused = |speakers| anyhow::Error::from(JoinError::NoPlaces(speakers));
         let join = AppMsg::JoinParty { peer, source: None };
@@ -2595,7 +2584,8 @@ mod tests {
         // Refused before the separation, for both. BlueZ does not list
         // the other one, so its address stands for its name.
         let swap = AppMsg::SwapStereo { peer, source: None };
-        let error = refused(vec![address(OTHER), peer]).context("separate the speakers");
+        let error =
+            refused(vec![address(OTHER), peer]).context("refused before separating the speakers");
         assert_eq!(
             shown(swap, error),
             format!("{}\n{}", text(OTHER, OTHER), text(&name, LOST))

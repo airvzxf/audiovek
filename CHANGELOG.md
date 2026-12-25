@@ -19,7 +19,8 @@ the project uses [Semantic Versioning](https://semver.org/).
 * Library: `session_count::JoinCounter` counts the places a join takes on
   two SoundLink Color II, and `SessionCounter::read_mode` corrects the
   count with the party mode a speaker reports. `SessionStore::count` and
-  `SessionCounter::count` also tell whether a join is counted.
+  `SessionCounter::count` also tell whether a join and the spare place
+  are counted.
   `join_party_tracked` tells whether a join that failed was sent, and
   `leave_party` whether the speaker confirmed the separation; both are
   methods of `BoseDevice` too (`leave_party_confirmed`).
@@ -55,13 +56,21 @@ the project uses [Semantic Versioning](https://semver.org/).
   command-line tool and the desktop app now count 4 on both speakers
   before a join and give 2 back when it ends: when the speaker confirms
   the separation or its party mode reads off. A speaker found joined by
-  another program, such as the phone's app, is counted too.
+  another program, such as the phone's app, is counted too. The first
+  join also counts one spare place on each speaker, which stays until its
+  count starts again: in one of the five runs measured, each speaker had
+  used one place more than its sessions and joins account for, and what
+  uses it is not known. A count too high only warns too early; one too
+  low switches the speaker off.
   `--party-join` is refused when a speaker does not have enough free
-  places for the join and for the control connection that asks for it,
-  unless `--force` is given, and so are the desktop app's join and its
-  left and right swap, the swap before it separates the speakers.
-  `--sessions` says when a join is taking places. The count file has a
-  new `joined` line for each joined speaker, which older versions ignore.
+  places for the join, or the one it connects to for that connection
+  too, unless `--force` is given, and so are the desktop app's join and
+  its left and right swap, the swap before it separates the speakers.
+  `--sessions` says when a join is taking places. `--party-leave` says
+  when the speaker did not confirm the separation, instead of always
+  printing "Separated". The count file has a new `joined` line for each
+  joined speaker and a new `spare` line for each one with the spare
+  place, which older versions ignore.
 * Without a folder to keep the session count in (on Linux, with neither
   `XDG_STATE_HOME` nor `HOME` set), the command-line tool no longer
   suggests `--reset-sessions`, which would leave the count unknown.
