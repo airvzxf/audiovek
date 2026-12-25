@@ -1,8 +1,10 @@
 # Packaging
 
-The GUI needs GTK 4.22, libadwaita 1.9 and GLib 2.88 or newer. Arch
-Linux (and CachyOS, Manjaro), Ubuntu 26.04 and Fedora 44 and 45 ship
-them; Debian 13 does not.
+The packages of the window ask for GTK 4.22, libadwaita 1.9 and GLib
+2.88 or newer, which their distributions have: Arch Linux (and CachyOS,
+Manjaro), Ubuntu 26.04 and Fedora 44 and 45. Debian 13 does not. The
+code itself builds with older versions: see "Build the window" in
+[`CONTRIBUTING.md`](../CONTRIBUTING.md#build-the-window).
 
 The Debian package and the Arch package `audiovek-gui` install:
 
@@ -86,9 +88,10 @@ tag `v<Version>` into two packages, split like the AUR ones:
 * `audiovek-gui`: the window, with the files listed above.
 * `audiovek-cli`: the command line tool alone.
 
-Fedora 44 is the first release with the GTK and libadwaita the window
-needs. Cargo downloads the crates while building, so the build needs
-network access. Build it in a Fedora 44 container:
+Fedora 44 is the first release with the GTK and libadwaita the spec
+asks for; the code itself builds with those of Fedora 43. Cargo
+downloads the crates while building, so the build needs network access.
+Build it in a Fedora 44 container:
 
 ```bash
 podman run --rm -it -v "$PWD/packaging/rpm:/work:Z" \
@@ -124,9 +127,9 @@ On each release, set `Version`, reset `Release` to 1 and add a
 ## Flatpak (`flatpak/`)
 
 `flatpak/io.github.airvzxf.audiovek.yml` builds the
-window from this checkout on the GNOME 51 runtime, so it also runs on
-distributions without GTK 4.22. Cargo downloads the crates while
-building. Build the bundle with:
+window from this checkout on the GNOME 51 runtime. It brings its own
+GTK, so it does not depend on the one of the distribution. Cargo
+downloads the crates while building. Build the bundle with:
 
 ```bash
 packaging/flatpak/build-flatpak.sh

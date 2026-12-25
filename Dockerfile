@@ -2,7 +2,7 @@
 #
 # Builds the CLI and the C library (FFI) of the workspace without a
 # local Rust toolchain. The graphical user interface (GUI) is left out:
-# it needs GTK 4.22 and libadwaita 1.9, newer than Debian ships.
+# the image does not install the development files of GTK.
 #
 #   docker build --target artifacts --output type=local,dest=dist .
 #
