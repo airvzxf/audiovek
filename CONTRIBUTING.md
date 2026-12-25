@@ -77,15 +77,15 @@ tool, none of this is needed: add `--exclude audiovek-gui` to the
 | Arch Linux, CachyOS, Manjaro | `sudo pacman -S --needed base-devel git rust gtk4 libadwaita` |
 | Debian 13, Ubuntu 24.04, Linux Mint 22, or newer | `sudo apt install build-essential git pkg-config libgtk-4-dev libadwaita-1-dev librsvg2-common` |
 | Fedora 43 or newer | `sudo dnf install gcc git cargo clippy rustfmt gtk4-devel libadwaita-devel` |
-| openSUSE Tumbleweed | `sudo zypper install gcc git cargo gtk4-devel libadwaita-devel` |
+| openSUSE Tumbleweed | `sudo zypper install gcc git cargo gtk4-devel libadwaita-devel glycin-loaders` |
 
 - The Rust of Debian 13, Ubuntu 24.04 and Linux Mint 22 is too old. Use
   their package of rustup: `sudo apt install rustup`, then
-  `rustup default stable`. Ubuntu 26.04 has a new enough Rust
-  (`sudo apt install cargo`). On any distribution you can use
-  [rustup][rustup] instead of its package of Rust.
-- Without `librsvg2-common`, five tests fail with "Unrecognized image
-  file format".
+  `rustup default stable`. Ubuntu 26.04 has a new enough Rust:
+  `sudo apt install cargo rust-clippy rustfmt`. On any distribution you
+  can use [rustup][rustup] instead of its package of Rust.
+- Without `librsvg2-common` (`glycin-loaders` on openSUSE), five tests
+  fail with "Unrecognized image file format".
 
 Build it, test it and open it:
 
@@ -107,7 +107,8 @@ GTK 4.14, libadwaita 1.5 and Rust 1.92.
 #### On an older system
 
 Debian 12 and Ubuntu 22.04 have an older GTK. Build inside the GNOME SDK
-from Flathub:
+from Flathub. Flatpak has to be installed first
+(`sudo apt install flatpak`):
 
 ```bash
 flatpak remote-add --user --if-not-exists flathub \
@@ -122,10 +123,30 @@ flatpak run --filesystem="$PWD" --share=network --command=sh org.gnome.Sdk//51 -
     --skip renders_a_square --skip icon_renders_as --skip pixmap_'
 ```
 
-It leaves out the seven tests of the SVG icons, because five of them
-cannot run inside the SDK. To install the window of your branch,
-`packaging/flatpak/build-flatpak.sh` makes a Flatpak of it: see
-"Flatpak" in [`packaging/README.md`][packaging-flatpak].
+It leaves out the seven tests that draw SVG icons: five of them cannot
+run inside the SDK, and the filters also catch two that could.
+
+To open the window with simulated headphones, without building a
+Flatpak:
+
+```bash
+flatpak run --filesystem="$PWD" --share=network --share=ipc \
+  --socket=wayland --socket=fallback-x11 --device=dri \
+  --own-name=io.github.airvzxf.audiovek \
+  --env=AUDIOVEK_GUI_SIMULATOR=qc-ultra --command=sh org.gnome.Sdk//51 -c '
+  . /usr/lib/sdk/rust-stable/enable.sh
+  export CARGO_HOME="$PWD/target/flatpak-dev/cargo"
+  export CARGO_TARGET_DIR="$PWD/target/flatpak-dev"
+  cargo run -p audiovek-gui --locked'
+```
+
+Without `--own-name` the window ends with "Failed to register", because
+the sandbox does not let it take its name on the session bus.
+
+That command has no access to Bluetooth. To install the window of your
+branch and use it with a real device, `packaging/flatpak/build-flatpak.sh`
+makes a Flatpak of it: see "Flatpak" in
+[`packaging/README.md`][packaging-flatpak].
 
 ### Build with Docker
 
