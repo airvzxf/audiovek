@@ -1768,9 +1768,7 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                     } else {
                         model.log_error(format!(
                             "session count reset: the speaker had {} sessions left and switched \
-                             itself off, but its count could not be saved as zero; the program's \
-                             output says why, in the terminal it was started from or in the \
-                             system journal",
+                             itself off, but its count could not be saved as zero",
                             end.left
                         ))
                     }
@@ -3166,7 +3164,7 @@ mod tests {
             assert_eq!(count.no_folder, None);
             let line = m.log.last().expect("a line in the history");
             assert_eq!(line.level, level, "{}", line.message);
-            assert_eq!(line.message.contains("system journal"), !saved);
+            assert_eq!(line.message.contains("could not be saved"), !saved);
         }
     }
 

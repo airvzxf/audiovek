@@ -130,8 +130,9 @@ the project uses [Semantic Versioning](https://semver.org/).
   count could not be saved. Both used to say that it starts from zero,
   and it did not. `--reset-sessions` now ends with an error that tells
   how to correct the count file without spending sessions. In the desktop
-  app, the reset's dialog and the history say it, and the speaker's page
-  shows no count until the next read, instead of 0 places used.
+  app, the reset's dialog says that the count was not saved, and the
+  speaker's page shows no count until the next read, instead of 0 places
+  used.
 * Media keys, connecting, disconnecting and removing a paired device,
   and joining and leaving party mode no longer wait for ever for a
   device that keeps sending other packets and never the result. The time
