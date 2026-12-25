@@ -77,10 +77,11 @@ struct CliArgs {
     /// GUI is fully painted but the notification is the deliverable
     /// being tested.
     low_battery_test: bool,
-    /// Cycle through every sidebar page on a fixed interval and
-    /// dump the widget tree on each step. Used to verify that
-    /// `AppMsg::NavigateTo` actually swaps the content area, even
-    /// without a display server.
+    /// Go through every page once, on a fixed interval, and log the
+    /// widget tree after each step. Only with `--headless` or
+    /// `--run-secs`, and cut short when the run ends before. Used to
+    /// verify that `AppMsg::NavigateTo` actually swaps the content
+    /// area without a click; it still needs a display server.
     tour: bool,
     /// Print the GTK widget tree to stdout once the window is built.
     dump_tree: bool,
@@ -128,7 +129,7 @@ fn parse_cli() -> CliArgs {
                 println!("  --version, -V             Print version and exit");
                 println!("  --dump-tree               Print the GTK widget tree to stdout");
                 println!(
-                    "  --tour                    Cycle through every page and dump its widget tree"
+                    "  --tour                    Dump page trees (needs --headless or --run-secs)"
                 );
                 std::process::exit(0);
             }
@@ -309,7 +310,7 @@ fn activate(
         }
     }
     // Resume on the last page the user was on, if any. Defaults
-    // to Page::MyBose for a fresh install.
+    // to Page::Overview for a fresh install.
     if let Some(last_page) = model
         .persisted
         .last_page
@@ -370,11 +371,12 @@ fn activate(
     let model_for_pump = model_holder.clone();
     let service_clone = _service.clone();
 
-    // Render-trigger — a closure we can call from inside the
-    // widget pump to rebuild the content tree after the model
-    // changes (e.g. on `NavigateTo`). We swap the page content
-    // box's only child rather than rebuilding the whole window
-    // so the headerbar / sidebar / connection banner survive.
+    // Render-trigger — a handle the loops below call to rebuild the
+    // page after the model changes (e.g. on `NavigateTo`); `None`
+    // until `build_root` returns it. We put a new page in the
+    // content box in place of the old one, and update the header
+    // bar, rather than rebuilding the whole window, so the header
+    // bar and the toast overlay survive.
     let render_state: std::rc::Rc<std::cell::RefCell<Option<RenderHandle>>> =
         std::rc::Rc::new(std::cell::RefCell::new(None));
 
@@ -878,9 +880,10 @@ fn activate(
     window.add_action(&act_quit);
 
     // Build the full widget tree on top of the seeded model.
-    // We split the tree into the chrome (toolbar view + sidebar)
-    // and the swappable content box so `RenderHandle::rebuild`
-    // can swap pages without re-creating the headerbar / sidebar.
+    // We split the tree into the chrome (toolbar view, header bar
+    // and toast overlay) and the content box, which holds the page,
+    // so `RenderHandle::rebuild` can swap pages without re-creating
+    // the chrome.
     let (root_widget, content_box, render_handle) =
         build_root(&application, &model_holder.borrow(), &tx, &model_holder);
     *render_state.borrow_mut() = Some(render_handle);
@@ -987,11 +990,10 @@ fn activate(
             });
         }
 
-        // `--tour` cycles through every sidebar page once and
-        // dumps the widget tree after each step. This proves the
-        // `AppMsg::NavigateTo` plumbing actually swaps the
-        // content area, even on a headless host with no display
-        // server.
+        // `--tour` goes through every page once and logs the widget
+        // tree after each step, unless the run ends before (the
+        // delay above). This proves the `AppMsg::NavigateTo`
+        // plumbing actually swaps the content area, without a click.
         if cli.tour {
             let tour_tx = tx.clone();
             let tour_widget = root_widget.clone();

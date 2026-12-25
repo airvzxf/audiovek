@@ -2,8 +2,8 @@
 //! message-sending handle and return a fully-formed widget.
 //!
 //! Follows GNOME Human Interface Guidelines (HIG) and Libadwaita standards:
-//!   - Single unified, clamped view (AdwClamp max 720px)
-//!   - Real Libadwaita widgets (AdwPreferencesGroup, AdwActionRow, AdwComboRow, AdwSwitchRow, AdwExpanderRow)
+//!   - One page at a time, in a clamped view (the AdwClamp is in `app/view.rs`)
+//!   - Real Libadwaita widgets (AdwPreferencesGroup, AdwActionRow, AdwComboRow, AdwSwitchRow)
 //!   - Standard system symbolic icons (no Unicode emojis)
 //!   - Modals for renaming (with 31-byte limit & live counter) and forgetting devices
 //!   - Serial number hide/reveal with selectable text

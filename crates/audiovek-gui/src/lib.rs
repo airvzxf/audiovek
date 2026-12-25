@@ -16,8 +16,10 @@
 //! * BlueZ device discovery, also over `gio::DBus`, that lets
 //!   the user pick an address without leaving the app.
 //!
-//! * Persistent state (last-connected address, last page, the settings
-//!   from before the quiet mode) under `~/.config/audiovek/state.json`.
+//! * Persistent state (last-connected address, last page, the speaker
+//!   last joined in party mode, whether the experimental features are
+//!   shown, the settings from before the quiet mode) under
+//!   `~/.config/audiovek/state.json`.
 //!
 //! ## Architecture
 //!
