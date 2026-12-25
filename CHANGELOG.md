@@ -37,6 +37,12 @@ the project uses [Semantic Versioning](https://semver.org/).
   turning it on. With the experimental features on, the group also shows
   for products whose noise-cancelling levels nobody has tested. The
   SoundLink Color II, the QC Ultra and the NC 700 do not have it.
+* Desktop app: a star on each audio mode marks the favourites, the only
+  modes the button on the headphones goes through (QC Ultra and
+  QuietComfort Headphones (2nd Gen)). A click on the star adds the mode
+  to the favourites or takes it away. At least one mode has to stay a
+  favourite: the star of the last one cannot be taken away, and that mode
+  cannot be deleted until another one has a star.
 
 ### Changed
 

@@ -11,9 +11,9 @@ use std::time::Duration;
 
 use audiovek::types::Device as DeviceInfo;
 use audiovek::{
-    AudioModeSettings, AudioModeSlot, BdAddr, DeviceStatus, DeviceStatusReport, DevicesConnected,
-    ImmersiveAudio, NoiseCancelling, PairedDevices, PromptLanguage, SelfVoice, MAX_NAME_LEN,
-    VP_ENABLE_BIT,
+    AudioModeFavorites, AudioModeSettings, AudioModeSlot, BdAddr, DeviceStatus, DeviceStatusReport,
+    DevicesConnected, ImmersiveAudio, NoiseCancelling, PairedDevices, PromptLanguage, SelfVoice,
+    MAX_NAME_LEN, VP_ENABLE_BIT,
 };
 use parking_lot::RwLock;
 use tokio::sync::mpsc;
@@ -109,7 +109,15 @@ fn demo_audio_modes() -> AudioModes {
             }
         })
         .collect();
-    AudioModes { current: 0, slots }
+    AudioModes {
+        current: 0,
+        slots,
+        // The built-in modes.
+        favorites: Some(AudioModeFavorites {
+            slot_count: audiovek::MAX_AUDIO_MODES,
+            mask: 0x0007,
+        }),
+    }
 }
 
 impl Default for MockSeed {

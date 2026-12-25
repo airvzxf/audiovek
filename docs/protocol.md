@@ -1628,9 +1628,10 @@ bit `n` marks slot `n`.
 Writing updates byte 5 of the affected `1f 06` slot payload (`00` not
 favourite, `01` favourite), on both.
 
-The rest was observed on the QuietComfort Headphones (2nd Gen) only. A
-local write emits `1f 06` for the affected slot and `1f 08` with the new
-mask; a change made in the Bose app emits `1f 06` only.
+The rest was observed on the QuietComfort Headphones (2nd Gen) only,
+except for the last paragraph. A local write emits `1f 06` for the
+affected slot and `1f 08` with the new mask; a change made in the Bose
+app emits `1f 06` only.
 
 Validation:
 
@@ -1650,6 +1651,11 @@ favourite free slot is skipped: with `00 07` (slots 0-2) it went Quiet ->
 Aware -> Immersion -> Quiet, skipping Cinema; after starring Cinema
 (`00 0f`) it went Quiet -> Aware -> Immersion -> Cinema -> Quiet.
 Restoring `00 07` removed Cinema from the cycle.
+
+The button of the QC Ultra, firmware 1.6.7, also goes only through the
+favourites (2026-12-23): with Quiet and Immersion (`00 05`), seven changes
+made with the button went only between slots 2 and 0, never to Aware
+(slot 1).
 
 ### Audio modes on the QC45
 
