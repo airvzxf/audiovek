@@ -33,10 +33,9 @@ The PPM/PNG artefacts above only paint the widget tree. In a
 real KDE Plasma 6 session the binary additionally:
 
 - registers a `StatusNotifierItem-<pid>-1` with
-  `org.kde.StatusNotifierWatcher` (hand-rolled on `gio::DBus`,
-  ~250 lines in `services/tray.rs`). Clicking the icon calls
-  `Activate(int, int)` which the GUI forwards into
-  `AppMsg::TrayEvent(Activate)`.
+  `org.kde.StatusNotifierWatcher` (hand-rolled on `gio::DBus`
+  in `services/tray.rs`). Clicking the icon calls
+  `Activate(int, int)`, which shows the window.
 - walks the `org.bluez` ObjectManager at startup
   (`GetManagedObjects`) and subscribes to `InterfacesAdded` /
   `InterfacesRemoved` for live updates. The Bose Connect

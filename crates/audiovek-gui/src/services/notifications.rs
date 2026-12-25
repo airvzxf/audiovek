@@ -43,9 +43,9 @@
 //! icon colour band (`red = critical`, `amber = low`,
 //! `green = ok`) plus the body text already telegraph the
 //! priority to the user without going through KDE's sticky
-//! path. The tray icon (`services::tray::TrayService`) keeps
-//! the red `NeedsAttention` Status on `≤ 25 %` so the bell
-//! pop-up and the tray icon both signal the urgency.
+//! path. The tray icon (`services::tray::TrayService`) does not
+//! signal the urgency: its Status stays `Active` at any battery
+//! level, and only its title shows the charge.
 //!
 //! ## Auto-dismiss timeouts
 //!

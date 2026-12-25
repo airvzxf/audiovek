@@ -20,4 +20,4 @@ pub use device::{
 pub use icon::APP_ID;
 pub use notifications::{NotificationLevel, Notifications};
 pub use state::{PersistedState, ProfileName, ProfileSettings, Profiles};
-pub use tray::{TrayCommand, TrayService, TrayServiceHandle, TraySnapshot};
+pub use tray::{TrayCommand, TrayService, TraySnapshot};
