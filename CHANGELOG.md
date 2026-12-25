@@ -187,6 +187,13 @@ the project uses [Semantic Versioning](https://semver.org/).
   and KDE Plasma hid the icon. Hovering the icon shows the battery.
 * A click on the tray icon of the desktop app shows its window, also when
   it is minimised or behind other windows. It used to do nothing.
+* Some rows of the desktop app showed a missing-image icon, because no
+  icon theme has every name the app used. On GNOME, also in the Flatpak:
+  "Auto-off", "Physical Bluetooth address", "Firmware version",
+  "Versions", "Visible for pairing" and, in party mode, "Audio link from
+  this computer". On KDE Plasma: "Shortcut", and "Audio on this computer"
+  without an audio link. Where GNOME's older icons are installed, the two
+  version rows had a colour icon instead.
 
 ## [0.18.0][] - 2026-12-21
 

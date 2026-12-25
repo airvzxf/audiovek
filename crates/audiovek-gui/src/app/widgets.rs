@@ -212,6 +212,11 @@ fn device_icon(speaker: bool) -> &'static str {
     }
 }
 
+/// Icon by the first of `names` that the theme has: no theme has them all.
+fn themed_icon(names: &[&str]) -> Image {
+    Image::from_gicon(&gtk::gio::ThemedIcon::from_names(names))
+}
+
 /// Text of the header's device button.
 pub fn device_button_label(model: &AppModel) -> String {
     match (model.shown_snapshot(), &model.connection) {
@@ -616,12 +621,18 @@ impl HeroCard {
 /// with the reconnect advice when it is connected without audio.
 fn bluez_audio_row(state: audiovek::AudioState) -> adw::ActionRow {
     use audiovek::AudioState;
-    let (title, icon) = match state {
-        AudioState::Unknown => (t!("audio-unknown"), "bluetooth-disabled-symbolic"),
-        AudioState::Disconnected => (t!("audio-disconnected"), "bluetooth-disabled-symbolic"),
-        AudioState::ConnectedWithoutAudio => (t!("audio-without-audio"), "dialog-warning-symbolic"),
-        AudioState::Idle => (t!("audio-idle"), "audio-speakers-symbolic"),
-        AudioState::Playing => (t!("audio-playing"), "audio-speakers-symbolic"),
+    let no_link = &[
+        "bluetooth-disabled-symbolic",
+        "network-bluetooth-inactive-symbolic",
+    ];
+    let (title, icons): (String, &[&str]) = match state {
+        AudioState::Unknown => (t!("audio-unknown"), no_link),
+        AudioState::Disconnected => (t!("audio-disconnected"), no_link),
+        AudioState::ConnectedWithoutAudio => {
+            (t!("audio-without-audio"), &["dialog-warning-symbolic"])
+        }
+        AudioState::Idle => (t!("audio-idle"), &["audio-speakers-symbolic"]),
+        AudioState::Playing => (t!("audio-playing"), &["audio-speakers-symbolic"]),
     };
     let row = adw::ActionRow::new();
     row.set_title(&t!("audio-row-title"));
@@ -631,7 +642,7 @@ fn bluez_audio_row(state: audiovek::AudioState) -> adw::ActionRow {
         title
     });
     row.set_subtitle_lines(0);
-    let image = Image::from_icon_name(icon);
+    let image = themed_icon(icons);
     if state.needs_reconnect_hint() {
         image.add_css_class("warning");
     }
@@ -1119,7 +1130,7 @@ impl OverviewPage {
         let ao_row = adw::ComboRow::new();
         ao_row.set_title(&t!("auto-off-title"));
         ao_row.set_subtitle(&t!("auto-off-subtitle"));
-        ao_row.add_prefix(&Image::from_icon_name("clock-symbolic"));
+        ao_row.add_prefix(&Image::from_icon_name("alarm-symbolic"));
         let mut ao_choices = vec![t!("auto-off-never")];
         for minutes in [5, 20, 40, 60, 180] {
             ao_choices.push(t!("auto-off-minutes", minutes = minutes));
@@ -1314,9 +1325,10 @@ impl OverviewPage {
         let mac_row = adw::ActionRow::new();
         mac_row.set_title(&t!("info-bd-addr"));
         mac_row.set_subtitle(&t!("info-bd-addr-subtitle"));
-        mac_row.add_prefix(&Image::from_icon_name(
+        mac_row.add_prefix(&themed_icon(&[
             "preferences-system-bluetooth-symbolic",
-        ));
+            "bluetooth-symbolic",
+        ]));
         let mac_lbl = Label::new(Some(&bd_addr));
         mac_lbl.set_selectable(true);
         mac_lbl.add_css_class("mono");
@@ -1326,7 +1338,10 @@ impl OverviewPage {
 
         let fw_row = adw::ActionRow::new();
         fw_row.set_title(&t!("info-firmware"));
-        fw_row.add_prefix(&Image::from_icon_name("system-software-update-symbolic"));
+        fw_row.add_prefix(&themed_icon(&[
+            "system-software-update-symbolic",
+            "software-update-available-symbolic",
+        ]));
         let fw_lbl = Label::new(Some(&firmware));
         fw_lbl.set_selectable(true);
         fw_lbl.add_css_class("row-value");
@@ -1378,7 +1393,10 @@ impl OverviewPage {
 
         let ver_row = adw::ActionRow::new();
         ver_row.set_title(&t!("info-versions"));
-        ver_row.add_prefix(&Image::from_icon_name("system-software-update-symbolic"));
+        ver_row.add_prefix(&themed_icon(&[
+            "system-software-update-symbolic",
+            "software-update-available-symbolic",
+        ]));
         let ver_lbl = Label::new(Some(&format!(
             "audiovek-gui v{0}  ·  audiovek v{0}",
             env!("CARGO_PKG_VERSION")
@@ -1509,9 +1527,10 @@ fn shortcut_row(model: &AppModel, sender: &flume::Sender<AppMsg>) -> adw::ComboR
     } else {
         t!("shortcut-subtitle")
     });
-    row.add_prefix(&Image::from_icon_name(
+    row.add_prefix(&themed_icon(&[
         "preferences-desktop-keyboard-shortcuts-symbolic",
-    ));
+        "preferences-desktop-keyboard-shortcut-symbolic",
+    ]));
 
     let current = snapshot.and_then(|s| s.shortcut);
     let mut actions = audiovek::shortcut_actions(device_id).to_vec();
@@ -1555,9 +1574,10 @@ fn pairing_row(model: &AppModel, sender: &flume::Sender<AppMsg>) -> adw::SwitchR
     let pair_row = adw::SwitchRow::new();
     pair_row.set_title(&t!("pairing-title"));
     pair_row.set_subtitle(&t!("pairing-subtitle"));
-    pair_row.add_prefix(&Image::from_icon_name(
+    pair_row.add_prefix(&themed_icon(&[
         "preferences-system-bluetooth-symbolic",
-    ));
+        "bluetooth-symbolic",
+    ]));
     pair_row.set_active(model.shown_snapshot().and_then(|s| s.pairing) == Some(true));
     let s_pair = sender.clone();
     pair_row.connect_active_notify(move |r| {
