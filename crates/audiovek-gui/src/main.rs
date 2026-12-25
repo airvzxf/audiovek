@@ -1229,7 +1229,8 @@ fn lose_device(model: &mut AppModel, address: Option<String>) {
 
 /// What the device card says about a connection that failed: the
 /// library's message, or a translated one when the device did not
-/// answer the connection, or accepted it and does not answer.
+/// answer the connection, or accepted it and does not answer, or when
+/// this computer already has a connection to it.
 fn connect_error_text(e: &anyhow::Error) -> String {
     if is_no_sessions_left(e) {
         return t!("hero-no-sessions-left");
@@ -1237,19 +1238,21 @@ fn connect_error_text(e: &anyhow::Error) -> String {
     match e.downcast_ref::<audiovek::BoseError>() {
         Some(audiovek::BoseError::Unreachable { .. }) => t!("hero-failed-unreachable"),
         Some(e) if e.is_no_answer() => t!("hero-failed-no-answer"),
+        Some(e) if e.is_channel_busy() => t!("hero-failed-busy"),
         _ => e.to_string(),
     }
 }
 
 /// `e` and its causes, as `{e:#}` shows them, without the OS error
-/// behind a device that did not answer in time: it says nothing more.
+/// behind a device that did not answer in time, or a busy channel: it
+/// says nothing more.
 fn swap_error_text(e: &anyhow::Error) -> String {
     let mut causes = Vec::new();
     for cause in e.chain() {
         causes.push(cause.to_string());
         if cause
             .downcast_ref::<audiovek::BoseError>()
-            .is_some_and(audiovek::BoseError::is_no_answer)
+            .is_some_and(|e| e.is_no_answer() || e.is_channel_busy())
         {
             break;
         }
@@ -2353,6 +2356,28 @@ mod tests {
         assert!(
             matches!(&m.connection, ConnectionState::Error(e) if *e == t!("hero-failed-no-answer"))
         );
+        // And one that this computer already has a connection to: EBUSY.
+        let mut shown = |code| {
+            let e = audiovek::BoseError::Connect {
+                address: LOST.to_owned(),
+                source: std::io::Error::from_raw_os_error(code),
+            };
+            apply(
+                &mut m,
+                AppMsg::Connect(LOST.to_owned()),
+                Outcome::Snapshot(Err(e.into())),
+            );
+            match &m.connection {
+                ConnectionState::Error(e) => e.clone(),
+                other => panic!("not an error: {other:?}"),
+            }
+        };
+        assert_eq!(shown(16), t!("hero-failed-busy"));
+        // Any other shows the library's text: ECONNREFUSED.
+        assert_eq!(
+            shown(111),
+            format!("failed to connect to {LOST}: Connection refused (os error 111)")
+        );
     }
 
     #[test]
@@ -3169,7 +3194,7 @@ mod tests {
     }
 
     #[test]
-    fn a_failed_swap_shows_every_cause_but_the_os_error_of_a_silent_speaker() {
+    fn a_failed_swap_shows_every_cause_but_the_os_error_of_a_silent_or_busy_speaker() {
         use audiovek::BoseError;
         use audiovek_gui::services::swap::MovedTo;
         let failed = |e: BoseError| {
@@ -3198,6 +3223,19 @@ mod tests {
         );
         assert_eq!(
             shown(failed(silent())),
+            (text.clone(), format!("swap left and right: {text}"))
+        );
+        // EBUSY.
+        let busy = || BoseError::Connect {
+            address: LOST.to_owned(),
+            source: std::io::Error::from_raw_os_error(16),
+        };
+        let text = format!(
+            "stopped after moving to {LOST}: join A to B: failed to connect to {LOST}: this \
+             computer already has a connection to the device, open or still closing"
+        );
+        assert_eq!(
+            shown(failed(busy())),
             (text.clone(), format!("swap left and right: {text}"))
         );
         // Every other error reads as `{e:#}`, its causes included.

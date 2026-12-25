@@ -239,6 +239,22 @@ mod tests {
     }
 
     #[test]
+    fn a_connection_this_computer_already_has_is_told_in_both_languages() {
+        let text = |lang| format(&[bundle(lang)], "hero-failed-busy", &[]).unwrap();
+        assert_eq!(
+            text("en"),
+            "This computer already has a connection to it, open or still closing. Close any other \
+             program that uses it, check that it is on, and try again in half a minute."
+        );
+        assert_eq!(
+            text("es"),
+            "Esta computadora ya tiene una conexión con él, abierta o a medio cerrar. Cierra \
+             cualquier otro programa que lo use, comprueba que esté encendido y vuelve a \
+             intentarlo en medio minuto."
+        );
+    }
+
+    #[test]
     fn negotiation_follows_the_desktop_and_ends_in_english() {
         let langs = ["en", "es"];
         let req = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();

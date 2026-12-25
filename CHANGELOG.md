@@ -96,6 +96,21 @@ the project uses [Semantic Versioning](https://semver.org/).
   once per second whether the phone is connected (`04 05`). A phone that
   does not connect can still take the 15 s. Disconnecting and removing a
   device wait as before.
+* A clear message when this computer still has a connection to the
+  device. The command-line tool used to end with the system's error,
+  `failed to connect to <address>: Device or resource busy (os error 16)`
+  on Linux and `os error 10048` on Windows, and the desktop app showed
+  the same text. It happens while another program on this computer uses
+  the device, and for up to 20 s after a SoundLink Color II switched
+  itself off as a session closed. Both now say that this computer
+  already has a connection to the device, open or still closing, and to
+  close any other program that uses it, check that it is on, and try
+  again in half a minute. C programs get `failed to connect to <address>:
+  this computer already has a connection to the device, open or still
+  closing` in `message`, with the same code (-4), and swapping left and
+  right in the desktop app says the same. In the library,
+  `BoseError::is_channel_busy`, new, tells this case apart; the error is
+  still a `BoseError::Connect` with the same system error inside.
 * A clear message when a device accepts the connection and then does not
   answer. The command-line tool used to end with the system's error,
   `i/o error: Resource temporarily unavailable (os error 11)` on Linux

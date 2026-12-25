@@ -7,6 +7,8 @@
 
 use std::fmt;
 
+use crate::connection::ConnectFailure;
+
 /// All errors that can be returned by this crate.
 ///
 /// New variants may come in a release that is not a breaking one, so
@@ -32,8 +34,11 @@ pub enum BoseError {
         source: std::io::Error,
     },
 
-    /// `connect()` to the device failed.
-    #[error("failed to connect to {address}: {source}")]
+    /// `connect()` to the device failed. The text gives the OS error,
+    /// except for a busy channel (see [`BoseError::is_channel_busy`]):
+    /// it then says that this computer already has a connection to the
+    /// device.
+    #[error("failed to connect to {address}: {}", connect_text(.source))]
     Connect {
         /// The address we tried to connect to.
         address: String,
@@ -156,6 +161,17 @@ impl BoseError {
         matches!(self, BoseError::Io(e) if is_would_block(e))
     }
 
+    /// True when `connect()` found the channel busy: a
+    /// [`BoseError::Connect`] whose OS error is `EBUSY` on Linux or
+    /// `WSAEADDRINUSE` on Windows. This computer still has a connection
+    /// to the device, open or still closing: another program holds it,
+    /// it closed a moment ago, or the device switched itself off and
+    /// this computer still keeps the Bluetooth link. It does not say
+    /// which of them it is.
+    pub fn is_channel_busy(&self) -> bool {
+        ConnectFailure::of(self) == Some(ConnectFailure::Busy)
+    }
+
     /// Integer error code for the C FFI. Stable across versions;
     /// new variants append.
     #[doc(hidden)]
@@ -176,6 +192,15 @@ impl BoseError {
             BoseError::DeviceError { .. } => -13,
             BoseError::Unreachable { .. } => -14,
         }
+    }
+}
+
+/// The text of [`BoseError::Connect`] after the address.
+fn connect_text(source: &std::io::Error) -> String {
+    if ConnectFailure::of_os_error(source) == Some(ConnectFailure::Busy) {
+        "this computer already has a connection to the device, open or still closing".to_string()
+    } else {
+        source.to_string()
     }
 }
 
@@ -290,6 +315,72 @@ mod tests {
             assert!(!error.is_no_answer(), "{error:?}");
         }
         assert!(!BoseError::InitFailed.is_no_answer());
+    }
+
+    fn connect(source: std::io::Error) -> BoseError {
+        BoseError::Connect {
+            address: "AA:BB:CC:DD:EE:FF".to_string(),
+            source,
+        }
+    }
+
+    #[test]
+    fn a_busy_channel_reads_as_a_connection_this_computer_already_has() {
+        use std::error::Error;
+        let codes: &[i32] = &[
+            // EBUSY.
+            #[cfg(target_os = "linux")]
+            16,
+            // WSAEADDRINUSE.
+            #[cfg(windows)]
+            10048,
+        ];
+        for &code in codes {
+            let os_error = || std::io::Error::from_raw_os_error(code);
+            let error = connect(os_error());
+            assert_eq!(
+                error.to_string(),
+                "failed to connect to AA:BB:CC:DD:EE:FF: this computer already has a connection \
+                 to the device, open or still closing"
+            );
+            assert!(error.is_channel_busy());
+            // It is otherwise the same error as before that text.
+            assert!(!error.is_no_answer());
+            assert!(!error.reached_device());
+            assert_eq!(error.rc_code(), -4);
+            let source = error.source().unwrap();
+            let source = source.downcast_ref::<std::io::Error>().unwrap();
+            assert_eq!(source.raw_os_error(), Some(code));
+
+            // The same code from a read or a write is not a busy channel.
+            let error = BoseError::Io(os_error());
+            assert_eq!(error.to_string(), format!("i/o error: {}", os_error()));
+            assert!(!error.is_channel_busy());
+        }
+    }
+
+    #[test]
+    fn other_connect_errors_show_the_os_error() {
+        use std::io::{Error, ErrorKind};
+        let errors: &[fn() -> Error] = &[
+            || ErrorKind::ConnectionRefused.into(),
+            || Error::other("no code"),
+            // ECONNREFUSED.
+            #[cfg(target_os = "linux")]
+            || Error::from_raw_os_error(111),
+            // WSAEHOSTDOWN, a refused channel there.
+            #[cfg(windows)]
+            || Error::from_raw_os_error(10064),
+        ];
+        for os_error in errors {
+            let error = connect(os_error());
+            assert_eq!(
+                error.to_string(),
+                format!("failed to connect to AA:BB:CC:DD:EE:FF: {}", os_error())
+            );
+            assert!(!error.is_channel_busy(), "{error:?}");
+        }
+        assert!(!BoseError::InitFailed.is_channel_busy());
     }
 
     #[test]
