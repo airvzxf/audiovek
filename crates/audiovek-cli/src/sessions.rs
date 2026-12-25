@@ -13,6 +13,7 @@
 //! `--force` is given.
 
 use std::io::{BufRead, IsTerminal, Write};
+use std::sync::Once;
 use std::time::Duration;
 
 use anyhow::{anyhow, bail, Result};
@@ -58,6 +59,9 @@ impl Counter {
     /// or which of its channels are open: the device has a counter only
     /// when `asked` (`--sessions`), and that counter leaves the open
     /// channels out.
+    ///
+    /// A join or a separation calls it for each speaker: that there is
+    /// no folder for the count is said once per command.
     pub fn for_device(address: &str, asked: bool) -> Option<Self> {
         let parsed = BdAddr::from_canonical(address)?;
         let open = if !bluez::AVAILABLE {
@@ -86,7 +90,10 @@ impl Counter {
         };
         let store = SessionStore::open_default();
         if store.is_none() {
-            eprintln!("warning: {NO_STATE_FOLDER}: sessions are not counted");
+            static NOT_COUNTED: Once = Once::new();
+            NOT_COUNTED.call_once(|| {
+                eprintln!("warning: {NO_STATE_FOLDER}: sessions are not counted");
+            });
         }
         Some(Self {
             counter: SessionCounter::new(store, parsed, open),

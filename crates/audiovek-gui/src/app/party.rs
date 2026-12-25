@@ -409,7 +409,7 @@ fn rate_row(rate: u32, sender: &flume::Sender<AppMsg>) -> adw::ActionRow {
     let khz = format!("{:.1}", f64::from(rate) / 1000.0);
     if rate == PARTY_SAMPLE_RATE {
         row.set_subtitle(&t!("party-rate-ok", rate = khz.as_str()));
-        row.add_prefix(&Image::from_icon_name("emblem-ok-symbolic"));
+        row.add_prefix(&Image::from_icon_name("object-select-symbolic"));
         return row;
     }
     let icon = Image::from_icon_name("dialog-warning-symbolic");

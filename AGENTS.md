@@ -6,7 +6,7 @@ provenance for the protocol module.
 
 ## Validation gauntlet
 
-Run all four locally before opening a PR. Mirrors `ci.yml`.
+Run all of these locally before opening a PR. Mirrors `ci.yml`.
 
 ```bash
 cargo fmt --all -- --check

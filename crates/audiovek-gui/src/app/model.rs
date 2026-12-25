@@ -240,7 +240,7 @@ pub struct AppModel {
     /// The Bose devices paired with this computer (BlueZ); `None`
     /// until the first read, or when BlueZ is not reachable.
     pub host_devices: Option<Vec<PairedBose>>,
-    /// Currently selected page in the sidebar.
+    /// The page the window shows.
     pub current_page: Page,
     /// True when the app runs against the simulated device
     /// (developers only); nothing about it is persisted.
@@ -676,8 +676,8 @@ pub enum AppMsg {
     /// Dismiss an error or warning.
     Acknowledge,
 
-    /// Navigate to a different sidebar page. Persisted so the
-    /// next launch reopens on the same view.
+    /// Show another page. Persisted so the next launch reopens on
+    /// the same view.
     NavigateTo(Page),
 }
 
