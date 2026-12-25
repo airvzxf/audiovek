@@ -7,14 +7,16 @@
 #   - reports its version cleanly (`name version`, no author)
 #   - emits real libnotify log lines when the battery mock
 #     crosses the 25%/5% thresholds
-#   - calls Register on org.kde.StatusNotifierWatcher with our
-#     unique bus name so KDE Plasma picks up the tray icon
+#   - calls RegisterStatusNotifierItem on
+#     org.kde.StatusNotifierWatcher with our unique bus name so
+#     KDE Plasma picks up the tray icon
 #
 # Designed to be runnable on a CI host with a D-Bus session
 # bus already available (the case for every GitHub Actions
-# linux-runner). The D-Bus *capture* of `Register` is asserted
-# here with `dbus-monitor --session`; the libnotify log line is
-# checked in the in-process log.
+# linux-runner). The D-Bus *capture* of
+# `RegisterStatusNotifierItem` is asserted here with
+# `dbus-monitor --session`; the libnotify log line is checked
+# in the in-process log.
 set -euo pipefail
 
 # Resolve the repo root from the script's location so the test
@@ -29,7 +31,7 @@ cargo build --workspace --release --locked
 version=$(cargo pkgid -p audiovek-gui | sed 's/.*[#@]//')
 ./target/release/audiovek-gui --version | grep -qx "audiovek-gui ${version}"
 
-# 3. Capture the StatusNotifierWatcher `Register` call on the
+# 3. Capture the `RegisterStatusNotifierItem` call on the
 #    session bus. Run `dbus-monitor` in the background so it
 #    can survive the very short lifetime of the smoke binary.
 dbus-monitor --session "interface='org.kde.StatusNotifierWatcher'" \

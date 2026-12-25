@@ -187,6 +187,13 @@ the project uses [Semantic Versioning](https://semver.org/).
   and KDE Plasma hid the icon. Hovering the icon shows the battery.
 * A click on the tray icon of the desktop app shows its window, also when
   it is minimised or behind other windows. It used to do nothing.
+* The tray icon of the desktop app also appears when the tray starts
+  after the app, at login for example, and comes back when the tray
+  restarts while the app is open. The app used to register its icon only
+  once, at the start.
+* The desktop app no longer crashes when the session bus closes while it
+  is open, at the end of a session for example: it just ends. The Flatpak
+  did not have this crash.
 * Some rows of the desktop app showed a missing-image icon, because no
   icon theme has every name the app used. On GNOME, also in the Flatpak:
   "Auto-off", "Physical Bluetooth address", "Firmware version",

@@ -137,17 +137,27 @@ const SNI_OBJECT_PATH: &str = "/StatusNotifierItem";
 const WATCHER_BUS_NAME: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_OBJECT_PATH: &str = "/StatusNotifierWatcher";
 
+/// The bus itself: its name, which is also its interface, and its
+/// object path.
+const DBUS_NAME: &str = "org.freedesktop.DBus";
+const DBUS_OBJECT_PATH: &str = "/org/freedesktop/DBus";
+
 /// Hand-rolled SNI service: the session bus connection that
 /// exports the item, and the state its properties answer with.
 pub struct TrayService {
     conn: gtk::gio::DBusConnection,
     snapshot: Arc<Mutex<TraySnapshot>>,
+    /// Held only to keep it alive: a `SignalSubscription` ends its
+    /// signal when it is dropped, and a new watcher would go unseen.
+    _watcher_changes: gtk::gio::SignalSubscription,
 }
 
 impl TrayService {
-    /// Acquire the session bus, the unique bus name, register the
-    /// SNI interface, then call `RegisterStatusNotifierItem` on
-    /// the watcher so KDE Plasma picks the icon up. The icon is
+    /// Take the session bus, request the item's bus name, export
+    /// the SNI interface, then register the item with
+    /// `StatusNotifierWatcher`: now, and each time one appears, so
+    /// the icon also shows in a tray that starts later or restarts.
+    /// The bus and the watcher answer after this returns. The icon is
     /// loaded from the GResource bundle at the URI registered by
     /// `resources/gresource.xml`. The clicks arrive on the receiver.
     pub fn start() -> anyhow::Result<(Self, flume::Receiver<TrayCommand>)> {
@@ -157,9 +167,9 @@ impl TrayService {
         let conn =
             gtk::gio::bus_get_sync(gtk::gio::BusType::Session, None::<&gtk::gio::Cancellable>)?;
 
-        // 2. Acquire the unique bus name. Without BUS_NAME_OWNER
-        // flags, the watcher treats us as a "host" so we have
-        // to follow up with a RegisterHost call too.
+        // 2. Request the bus name of the item. gio's own functions to
+        // own and to watch a name panic when the bus closes, so
+        // neither is used, here nor in step 5.
         // A Flatpak sandbox may not own `org.kde.*` names: there, the
         // item registers under the connection's own name.
         let sandboxed_name = crate::services::sandbox::is_flatpak()
@@ -170,21 +180,8 @@ impl TrayService {
         let (cmd_tx, cmd_rx) = flume::unbounded::<TrayCommand>();
         let snapshot_handle = Arc::new(Mutex::new(TraySnapshot::default()));
 
-        let acquired = bus_name.clone();
-        let lost = bus_name.clone();
         if owns_name {
-            // The `gio::OwnerId` keeps the name until the process ends.
-            let _ = gtk::gio::bus_own_name_on_connection(
-                &conn,
-                &bus_name,
-                gtk::gio::BusNameOwnerFlags::NONE,
-                move |_conn, _name| {
-                    tracing::info!(target: "tray", "acquired bus name {acquired}");
-                },
-                move |_conn, _name| {
-                    tracing::warn!(target: "tray", "lost bus name {lost}");
-                },
-            );
+            request_bus_name(&conn, &bus_name);
         }
 
         // 3. Parse the interface XML. `for_xml` returns a tree;
@@ -255,24 +252,38 @@ impl TrayService {
             })
             .build()?;
 
-        // 5. Tell the watcher we exist. The SNI spec requires
-        // `RegisterHost` for the bus name we own, or just
-        // `Register` if we're a plain item. We try Register
-        // first; if the watcher isn't running (no Plasma 6
-        // session) the call returns ENOENT and we log a warning.
-        if let Err(e) = call_watcher_register(&conn, &bus_name) {
-            tracing::warn!(
-                target: "tray",
-                "StatusNotifierWatcher not reachable ({}); tray icon will not appear until Plasma starts it",
-                e,
-            );
-        } else {
-            tracing::info!(target: "tray", "registered with StatusNotifierWatcher as {bus_name}");
-        }
+        // 5. Register the item with the watcher that runs already,
+        // and with each one that appears later or after a restart.
+        // This comes last because Plasma's watcher silently ignores an
+        // item whose bus name has no owner yet: the bus handles the
+        // messages of a connection in order, so the request for the
+        // name (step 2) goes first. The subscription goes before the
+        // first call, so that no watcher is missed between the two; to
+        // register twice is harmless.
+        let item = bus_name.clone();
+        let watcher_changes = conn.subscribe_to_signal(
+            Some(DBUS_NAME),
+            Some(DBUS_NAME),
+            Some("NameOwnerChanged"),
+            Some(DBUS_OBJECT_PATH),
+            Some(WATCHER_BUS_NAME),
+            gtk::gio::DBusSignalFlags::NONE,
+            move |signal| {
+                // The name, its old owner and its new one, empty when
+                // there is none.
+                match signal.parameters.get::<(String, String, String)>() {
+                    Some((_, _, owner)) if owner.is_empty() => log_no_watcher(),
+                    Some(_) => call_watcher_register(signal.connection, &item),
+                    None => {}
+                }
+            },
+        );
+        call_watcher_register(&conn, &bus_name);
 
         let service = Self {
             conn,
             snapshot: snapshot_handle,
+            _watcher_changes: watcher_changes,
         };
         Ok((service, cmd_rx))
     }
@@ -495,42 +506,85 @@ fn prop_value(snap: &TraySnapshot, property: &str) -> gtk::glib::Variant {
     }
 }
 
-/// Send `RegisterStatusNotifierItem` to the watcher so KDE
-/// Plasma picks the icon up. The watcher's exact method
-/// name is the one listed by `gdbus introspect
-/// --object-path /StatusNotifierWatcher`:
+/// Ask the bus for `bus_name`, and log its answer when it comes.
+/// The connection keeps the name until it ends.
+fn request_bus_name(conn: &gtk::gio::DBusConnection, bus_name: &str) {
+    /// `DBUS_REQUEST_NAME_REPLY_PRIMARY_OWNER`: the name is ours.
+    const PRIMARY_OWNER: u32 = 1;
+
+    let name = bus_name.to_string();
+    conn.call(
+        Some(DBUS_NAME),
+        DBUS_OBJECT_PATH,
+        DBUS_NAME,
+        "RequestName",
+        Some(&(bus_name, 0u32).to_variant()), // no flags
+        None,
+        gtk::gio::DBusCallFlags::NONE,
+        -1, // the default time limit
+        None::<&gtk::gio::Cancellable>,
+        move |answer| {
+            let problem = match answer {
+                Ok(reply) if reply.get() == Some((PRIMARY_OWNER,)) => {
+                    tracing::info!(target: "tray", "acquired bus name {name}");
+                    return;
+                }
+                Ok(reply) => format!("the bus answered {reply}"),
+                Err(err) => err.to_string(),
+            };
+            tracing::warn!(
+                target: "tray",
+                "bus name {name} not acquired, the tray may not show the icon: {problem}",
+            );
+        },
+    );
+}
+
+/// Nobody has the name of the watcher. It is a normal state, for
+/// example on GNOME without an extension for the tray.
+fn log_no_watcher() {
+    tracing::info!(
+        target: "tray",
+        "no StatusNotifierWatcher now, so no tray icon; it registers when one appears",
+    );
+}
+
+/// Ask the watcher to show the item of `bus_name`, and log its
+/// answer when it comes.
 ///
-/// ```text
-/// methods:
-///   RegisterStatusNotifierItem(in  s service);
-///   RegisterStatusNotifierHost(in  s service);
-/// ```
-///
-/// **The canonical KDE Plasma 6 watcher has no `Register`
-/// method.** Calling the wrong name returns
-/// `org.freedesktop.DBus.Error.UnknownMethod`, the watcher
-/// silently ignores our existence, and the icon never
-/// appears in the tray. (Our pre-fix code shipped `Register`
-/// and the smoke test erroneously grep-matched
-/// `RegisterStatusNotifierItem` by suffix, which masked the
-/// regression for a couple of sessions.)
-fn call_watcher_register(
-    conn: &gtk::gio::DBusConnection,
-    our_bus_name: &str,
-) -> anyhow::Result<()> {
-    let msg = gtk::gio::DBusMessage::new_method_call(
+/// The name of the method matters: KDE Plasma 6's watcher has no
+/// `Register`. It answers that one with `UnknownMethod`, and the
+/// icon never appears.
+fn call_watcher_register(conn: &gtk::gio::DBusConnection, bus_name: &str) {
+    let item = bus_name.to_string();
+    conn.call(
         Some(WATCHER_BUS_NAME),
         WATCHER_OBJECT_PATH,
-        Some("org.kde.StatusNotifierWatcher"),
+        "org.kde.StatusNotifierWatcher",
         "RegisterStatusNotifierItem",
+        Some(&(bus_name,).to_variant()),
+        None,
+        gtk::gio::DBusCallFlags::NONE,
+        -1, // the default time limit
+        None::<&gtk::gio::Cancellable>,
+        move |answer| match answer {
+            Ok(_) => {
+                tracing::info!(target: "tray", "registered with StatusNotifierWatcher as {item}");
+            }
+            Err(err)
+                if err.matches(gtk::gio::DBusError::ServiceUnknown)
+                    || err.matches(gtk::gio::DBusError::NameHasNoOwner) =>
+            {
+                log_no_watcher();
+            }
+            Err(err) => {
+                tracing::warn!(
+                    target: "tray",
+                    "StatusNotifierWatcher did not register {item}: {err}",
+                );
+            }
+        },
     );
-    // Single argument: the bus name (a `s`).
-    msg.set_body(&gtk::glib::Variant::tuple_from_iter([
-        our_bus_name.to_variant()
-    ]));
-    let serial = conn.send_message(&msg, gtk::gio::DBusSendMessageFlags::NONE)?;
-    tracing::debug!(target: "tray", "Register call serial={serial}");
-    Ok(())
 }
 
 // ---------------------------------------------------------------------------

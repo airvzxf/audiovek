@@ -66,7 +66,7 @@ dbus-monitor --session \
 #    Plasma watcher on the session bus.
 dbus-monitor --session \
     "interface='org.kde.StatusNotifierWatcher'" 2>&1 | tee /tmp/sni.log
-# → expect a `Register` call on the watcher
+# → expect a `RegisterStatusNotifierItem` call on the watcher
 
 # 4) Verify registration of our application on the D-Bus session bus.
 gdbus call --session --dest org.freedesktop.DBus --object-path / \
@@ -123,8 +123,10 @@ AUDIOVEK_GUI_SIMULATOR=disconnected cargo run -p audiovek-gui
   bus as a `gtk::Application` (verified with `gdbus call … ListNames`).
 * `org.kde.StatusNotifierItem-<pid>-1` registered as the KDE
   Plasma tray icon, hand-rolled on `gio::DBus`. The watcher
-  picks the icon up after a real `Register` call captured by
+  picks the icon up after a real `RegisterStatusNotifierItem` call
+  captured by
   `dbus-monitor --session interface='org.kde.StatusNotifierWatcher'`.
+  The item registers again when the watcher restarts.
 * BlueZ (`org.bluez` over the **system** bus) lists the Bose
   devices paired with this computer (`GetManagedObjects`, a
   `Modalias` with vendor `009E`) for the device menu and the

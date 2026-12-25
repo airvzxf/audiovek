@@ -348,11 +348,10 @@ fn activate(
 
     // Tray icon — hand-rolled StatusNotifierItem. We always start
     // it (even when running headless) so the smoke test can
-    // verify the `RegisterStatusNotifierItem` call reaches
-    // the watcher. When the session bus isn't available
-    // (`DBusConnection::get` returns an error) we degrade
-    // silently and the GUI continues without a tray icon —
-    // KDE Plasma expects this for non-graphical sessions.
+    // verify that the `RegisterStatusNotifierItem` call goes out:
+    // once at the start, and again each time a watcher appears on
+    // the session bus. When there is no session bus we log a
+    // warning and the GUI continues without a tray icon.
     // The item starts without a device, like the model; the battery
     // tick below keeps it up to date.
     let (tray, tray_rx) = match TrayService::start() {
