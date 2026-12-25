@@ -121,7 +121,12 @@ Ultra, firmware 1.6.7, on 2026-12-11:
   the app was stopped. Next channel, then retried.
 * `EBUSY`: another connection from this computer holds the channel, or
   it closed a moment ago (for 0.16 s on the QC35 II, 0.26 s on the QC
-  Ultra). Next channel, then retried.
+  Ultra). Next channel, then retried. Also seen with a SoundLink Color
+  II, firmware 4.0.1, that switched itself off as a session closed: the
+  next command failed with it 12.6 s (2026-12-23) and 13.1 s
+  (2026-12-24) after it started. This computer kept the Bluetooth link
+  for up to 20 s after the speaker was gone; from then on, a command
+  ends in `BoseError::Unreachable`.
 * `EALREADY`: the QC35 II answered it to 11 of 96 connections opened
   0.4 s after a close. The kernel reports a link being set up or torn
   down as `EALREADY`, `ECONNRESET` or `ECONNABORTED` (HCI status `0x0b`,

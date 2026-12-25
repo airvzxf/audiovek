@@ -228,7 +228,9 @@ pub(crate) enum ConnectFailure {
     /// Another connection from this computer holds the channel, or it
     /// closed a moment ago. Linux reports a busy channel for 0.16 s
     /// after a close on a QC35 II and 0.26 s on a QC Ultra
-    /// (2026-12-11).
+    /// (2026-12-11), and for longer after a SoundLink Color II that
+    /// switched itself off as a session closed (see `docs/protocol.md`).
+    /// See [`BoseError::is_channel_busy`].
     Busy,
     /// The Bluetooth link was being set up or torn down at the same
     /// moment. A QC35 II answered this to 11 of 96 connections opened
@@ -250,9 +252,15 @@ impl ConnectFailure {
     pub(crate) fn of(error: &BoseError) -> Option<Self> {
         match error {
             BoseError::Unreachable { .. } => Some(ConnectFailure::Unreachable),
-            BoseError::Connect { source, .. } => sys::connect_failure(source),
+            BoseError::Connect { source, .. } => Self::of_os_error(source),
             _ => None,
         }
+    }
+
+    /// What the OS error of a failed `connect()` means, as the platform's
+    /// backend translates it.
+    pub(crate) fn of_os_error(error: &std::io::Error) -> Option<Self> {
+        sys::connect_failure(error)
     }
 }
 
@@ -515,6 +523,21 @@ mod tests {
             ]),
             BoseError::Unreachable { .. }
         ));
+    }
+
+    #[test]
+    fn a_busy_channel_reads_as_busy_after_the_refusals_on_the_others() {
+        let error = fallback_error([
+            || os_error(libc::EBUSY),
+            || os_error(libc::ECONNREFUSED),
+            || os_error(libc::ECONNREFUSED),
+        ]);
+        assert!(error.is_channel_busy(), "{error:?}");
+        assert_eq!(
+            error.to_string(),
+            "failed to connect to AA:BB:CC:DD:EE:FF: this computer already has a connection to \
+             the device, open or still closing"
+        );
     }
 
     /// How many times `with_connect_retries` runs `connect` when every

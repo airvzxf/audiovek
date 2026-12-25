@@ -531,8 +531,8 @@ fn main() -> ExitCode {
 /// `error` and its causes joined by ": ", skipping a cause that the
 /// text before it already ends with: a library error shows its OS
 /// error and also returns it as its source. The OS error behind a
-/// device that did not answer in time says nothing more, so it is left
-/// out.
+/// device that did not answer in time, or a busy channel, says nothing
+/// more, so it is left out.
 fn error_chain(error: &anyhow::Error) -> String {
     let mut text = String::new();
     for cause in error.chain() {
@@ -545,7 +545,7 @@ fn error_chain(error: &anyhow::Error) -> String {
         }
         if cause
             .downcast_ref::<BoseError>()
-            .is_some_and(BoseError::is_no_answer)
+            .is_some_and(|e| e.is_no_answer() || e.is_channel_busy())
         {
             break;
         }
@@ -560,6 +560,13 @@ fn open_error(address: &str, error: BoseError) -> anyhow::Error {
         return anyhow::anyhow!(
             "{failed}: the device accepted the connection but did not answer; check that it is \
              still on, or switch it off and on again"
+        );
+    }
+    if error.is_channel_busy() {
+        return anyhow::anyhow!(
+            "{failed}: this computer already has a connection to the device, open or still \
+             closing; close any other program that uses it, check that the device is on, and try \
+             again in half a minute"
         );
     }
     anyhow::Error::from(error).context(failed)
@@ -2084,6 +2091,40 @@ mod tests {
             assert_eq!(
                 super::error_chain(&anyhow::Error::from(error()).context(context)),
                 context
+            );
+        }
+    }
+
+    #[test]
+    fn a_connection_this_computer_already_has_is_told_without_the_os_error() {
+        let codes: &[i32] = &[
+            // EBUSY.
+            #[cfg(target_os = "linux")]
+            16,
+            // WSAEADDRINUSE.
+            #[cfg(windows)]
+            10048,
+        ];
+        for &code in codes {
+            let error = || BoseError::Connect {
+                address: "AA:BB:CC:DD:EE:FF".into(),
+                source: std::io::Error::from_raw_os_error(code),
+            };
+            assert_eq!(
+                super::error_chain(&super::open_error("AA:BB:CC:DD:EE:FF", error())),
+                "failed to open Bose device at AA:BB:CC:DD:EE:FF: this computer already has a \
+                 connection to the device, open or still closing; close any other program that \
+                 uses it, check that the device is on, and try again in half a minute"
+            );
+            // Opening it again after a command, with and without context.
+            let text = "failed to connect to AA:BB:CC:DD:EE:FF: this computer already has a \
+                        connection to the device, open or still closing";
+            assert_eq!(super::error_chain(&error().into()), text);
+            assert_eq!(
+                super::error_chain(
+                    &anyhow::Error::from(error()).context("failed to open the headset again")
+                ),
+                format!("failed to open the headset again: {text}")
             );
         }
     }
