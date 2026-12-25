@@ -1,27 +1,26 @@
 //! KDE Plasma / freedesktop StatusNotifierItem.
 //!
 //! Hand-rolled on top of `gio::DBus` (already in the dependency
-//! tree via `glib 0.22`). The KDE Plasma spec exposes four
-//! methods (`Activate`, `ContextMenu`, `Scroll`,
-//! `SecondaryActivate`), two signals (`NewIcon`, `NewTitle`),
-//! and a bag of properties; we export enough of the surface that
-//! the Plasma 6 status-notifier watcher picks the icon up and
-//! routes click / scroll events back through the same
-//! `glib::MainContext::spawn_local` pump that drives the rest of
-//! the GUI.
+//! tree via `glib 0.22`). We export enough of the KDE Plasma spec
+//! that the Plasma 6 status-notifier watcher picks the icon up.
+//! The panel reads the properties once, and again only on a
+//! signal: [`TrayService::update`] sends them when the text or
+//! the status changes. A left click (`Activate`) goes to the
+//! binary over a channel, to show the window; the other clicks
+//! and the scroll get an empty reply and do nothing.
 //!
 //! Why a hand-roll rather than the `ksni` crate? `ksni 0.3`
 //! pins `glib 0.20`, which conflicts with the rest of the GUI
-//! stack on `glib 0.22` / `gtk4 0.11`. Four methods, two signals,
-//! and ~10 string properties is well under 250 lines of Rust + a
+//! stack on `glib 0.22` / `gtk4 0.11`. The part of the spec we
+//! need is a handful of methods, signals and properties and a
 //! static introspection XML.
 
+use std::cell::Cell;
 use std::sync::Arc;
 
 use gtk::glib::variant::ToVariant;
 
 use parking_lot::Mutex;
-use tokio::sync::mpsc;
 
 #[derive(Debug, Clone, Default)]
 pub struct TraySnapshot {
@@ -30,30 +29,28 @@ pub struct TraySnapshot {
     pub name: String,
 }
 
-/// Lightweight command emitted by the tray icon back to the
-/// GUI. The reducer maps these onto the same `AppMsg` enum the
-/// widgets use, so a click on the tray icon is indistinguishable
-/// from a click on the in-app button.
-#[derive(Debug, Clone)]
+/// What a click on the tray icon asks of the window. It has no
+/// `Debug`, so the token cannot end up in the log.
 pub enum TrayCommand {
-    /// Single left click — toggle the window.
-    Activate,
-    /// Right click — KDE Plasma opens a built-in context menu
-    /// (we don't ship one). We forward it so the binary can
-    /// surface future menu items here.
-    ContextMenu,
-    /// Mouse scroll (volume / track skip).
-    Scroll(TrayScrollDirection),
-    /// Middle click — toggle quiet mode.
-    SecondaryActivate,
+    /// Left click: show the window. On Wayland the compositor may
+    /// refuse it the focus without the token the panel gave.
+    Activate { token: Option<String> },
 }
 
-#[derive(Debug, Clone, Copy)]
-pub enum TrayScrollDirection {
-    Up,
-    Down,
-    Left,
-    Right,
+/// The activation token the panel sends right before `Activate`,
+/// kept for that one call.
+#[derive(Default)]
+struct PendingToken(Cell<Option<String>>);
+
+impl PendingToken {
+    /// Keep `token` in place of any earlier one; an empty one is none.
+    fn keep(&self, token: String) {
+        self.0.set(Some(token).filter(|token| !token.is_empty()));
+    }
+
+    fn take(&self) -> Option<String> {
+        self.0.take()
+    }
 }
 
 /// The KDE Plasma SNI interface. We embed the full XML so the
@@ -88,9 +85,13 @@ const SNI_INTERFACE_XML: &str = r##"
     <property name="OverlayIconName" type="s" access="read"/>
     <property name="OverlayIconPixmap" type="a(iiay)" access="read"/>
     <property name="OverlayIconDescription" type="s" access="read"/>
+    <property name="ToolTip" type="(sa(iiay)ss)" access="read"/>
     <property name="ItemIsMenu" type="b" access="read"/>
     <property name="Menu" type="o" access="read"/>
     <property name="ScrollOn" type="b" access="read"/>
+    <method name="ProvideXdgActivationToken">
+      <arg name="token" type="s" direction="in"/>
+    </method>
     <method name="Activate">
       <arg name="x" type="i" direction="in"/>
       <arg name="y" type="i" direction="in"/>
@@ -111,12 +112,16 @@ const SNI_INTERFACE_XML: &str = r##"
     <signal name="NewTitle"/>
     <signal name="NewAttentionIcon"/>
     <signal name="NewOverlayIcon"/>
+    <signal name="NewToolTip"/>
     <signal name="NewStatus">
       <arg name="status" type="s"/>
     </signal>
   </interface>
 </node>
 "##;
+
+/// Name of the interface above.
+const SNI_INTERFACE: &str = "org.kde.StatusNotifierItem";
 
 /// Stable per-process bus name. We append the PID so multiple
 /// instances of the binary don't clash on the session bus.
@@ -132,22 +137,10 @@ const SNI_OBJECT_PATH: &str = "/StatusNotifierItem";
 const WATCHER_BUS_NAME: &str = "org.kde.StatusNotifierWatcher";
 const WATCHER_OBJECT_PATH: &str = "/StatusNotifierWatcher";
 
-/// Hand-rolled SNI service. Owns the gio session connection,
-/// the bus name, and the registered object. The GUI receives
-/// commands from `events()` and re-emits them as `AppMsg`s in
-/// the main reducer loop.
+/// Hand-rolled SNI service: the session bus connection that
+/// exports the item, and the state its properties answer with.
 pub struct TrayService {
-    /// The KDE Plasma StatusNotifierWatcher. We don't use this
-    /// after the initial RegisterStatusNotifierItem call, but keeping the handle
-    /// prevents the gio binding from dropping the underlying
-    /// glib::Object.
-    _conn: gtk::gio::DBusConnection,
-    _bus_name_id: gtk::gio::OwnerId,
-    /// The exported object. Nothing reads it yet, but it is what
-    /// `unregister_object` needs to take the object off the bus:
-    /// dropping a `RegistrationId`, a plain number, does not.
-    #[allow(dead_code)]
-    registration_id: gtk::gio::RegistrationId,
+    conn: gtk::gio::DBusConnection,
     snapshot: Arc<Mutex<TraySnapshot>>,
 }
 
@@ -156,8 +149,8 @@ impl TrayService {
     /// SNI interface, then call `RegisterStatusNotifierItem` on
     /// the watcher so KDE Plasma picks the icon up. The icon is
     /// loaded from the GResource bundle at the URI registered by
-    /// `resources/gresource.xml`.
-    pub fn start() -> anyhow::Result<(TrayServiceHandle, mpsc::UnboundedReceiver<TrayCommand>)> {
+    /// `resources/gresource.xml`. The clicks arrive on the receiver.
+    pub fn start() -> anyhow::Result<(Self, flume::Receiver<TrayCommand>)> {
         // 1. The session bus. gio's `bus_get_sync` resolves the
         // session-bus address automatically (it parses `$DBUS_SESSION_BUS_ADDRESS`
         // or falls back to the launchd / systemd activation).
@@ -174,7 +167,7 @@ impl TrayService {
             .flatten();
         let owns_name = sandboxed_name.is_none();
         let bus_name = sandboxed_name.map_or_else(unique_bus_name, |name| name.to_string());
-        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<TrayCommand>();
+        let (cmd_tx, cmd_rx) = flume::unbounded::<TrayCommand>();
         let snapshot_handle = Arc::new(Mutex::new(TraySnapshot::default()));
 
         let acquired = bus_name.clone();
@@ -202,7 +195,7 @@ impl TrayService {
         let iface_info = node_info
             .interfaces()
             .iter()
-            .find(|i| i.name() == "org.kde.StatusNotifierItem")
+            .find(|i| i.name() == SNI_INTERFACE)
             .ok_or_else(|| anyhow::anyhow!("SNI interface not found in XML"))?;
 
         // 4. The get_property handler returns Variant values per
@@ -210,37 +203,36 @@ impl TrayService {
         // trigger an empty Variant reply, matching what
         // `ksni 0.3` does on `unknown` — Plasma tolerates it.
         let snapshot_for_prop = snapshot_handle.clone();
-        let registration_id = conn
-            .register_object(SNI_OBJECT_PATH, iface_info)
+        let pending_token = PendingToken::default();
+        // The object stays exported until the process ends: dropping
+        // the `RegistrationId`, a plain number, does not remove it.
+        conn.register_object(SNI_OBJECT_PATH, iface_info)
             .method_call(
                 move |_conn,
                       _sender,
                       _path,
                       _iface,
                       method,
-                      _params,
+                      params,
                       invocation: gtk::gio::DBusMethodInvocation| {
-                    let tx = cmd_tx.clone();
                     match method {
+                        // Plasma 6 calls it right before `Activate`.
+                        "ProvideXdgActivationToken" => {
+                            if let Some((token,)) = params.get::<(String,)>() {
+                                pending_token.keep(token);
+                            }
+                            invocation.return_value(None);
+                        }
                         "Activate" => {
-                            let _ = tx.send(TrayCommand::Activate);
+                            let token = pending_token.take();
+                            let _ = cmd_tx.send(TrayCommand::Activate { token });
                             invocation.return_value(None);
                         }
-                        "ContextMenu" => {
-                            let _ = tx.send(TrayCommand::ContextMenu);
-                            invocation.return_value(None);
-                        }
-                        "SecondaryActivate" => {
-                            let _ = tx.send(TrayCommand::SecondaryActivate);
-                            invocation.return_value(None);
-                        }
-                        "Scroll" => {
-                            // `params` carries a `(is)` tuple —
-                            // delta and orientation. We don't
-                            // bother deserialising it; the
-                            // default Up direction is enough to
-                            // route the event.
-                            let _ = tx.send(TrayCommand::Scroll(TrayScrollDirection::Up));
+                        // Plasma calls these too: answer, and only
+                        // drop their token, so that a later
+                        // `Activate` does not use it.
+                        "ContextMenu" | "SecondaryActivate" | "Scroll" => {
+                            pending_token.take();
                             invocation.return_value(None);
                         }
                         other => {
@@ -262,7 +254,6 @@ impl TrayService {
                 false
             })
             .build()?;
-        let _ = registration_id;
 
         // 5. Tell the watcher we exist. The SNI spec requires
         // `RegisterHost` for the bus name we own, or just
@@ -279,59 +270,27 @@ impl TrayService {
             tracing::info!(target: "tray", "registered with StatusNotifierWatcher as {bus_name}");
         }
 
-        Ok((TrayServiceHandle::new(snapshot_handle), cmd_rx))
+        let service = Self {
+            conn,
+            snapshot: snapshot_handle,
+        };
+        Ok((service, cmd_rx))
     }
 
-    /// Update the snapshot the watcher's read-property handler
-    /// returns. Triggers `NewTitle` / `NewIcon` / `NewStatus` so
-    /// KDE refreshes. **Critically**: we also emit `NewStatus`
-    /// because every Plasma 6 implementation of the SNI watcher
-    /// caches the first `Status` it reads and only re-polls on
-    /// a `NewStatus` signal — without it, an icon registered
-    /// with `Status=Passive` (the default snapshot at start)
-    /// stays hidden even after we flip the snapshot to
-    /// `Active` / `NeedsAttention`.
+    /// Store what the properties answer from now on, then tell the
+    /// panel what changed. It reads the properties again only on a
+    /// signal: without `NewStatus`, an item registered as `Passive`
+    /// (the state at start) stays hidden for ever.
     pub fn update(&self, snap: TraySnapshot) {
-        // Capture the prior status so we only emit NewStatus
-        // when the band actually changes — keeps the watcher
-        // noise-free and (importantly) ensures the very first
-        // transition out of Passive is observable.
-        let prev_status = status_for(&self.snapshot.lock());
-        *self.snapshot.lock() = snap.clone();
-        let new_status = status_for(&self.snapshot.lock());
-
-        let if_name = "org.kde.StatusNotifierItem";
-        let _ = self
-            ._conn
-            .emit_signal(None, SNI_OBJECT_PATH, if_name, "NewIcon", None);
-        let _ = self
-            ._conn
-            .emit_signal(None, SNI_OBJECT_PATH, if_name, "NewTitle", None);
-        if prev_status != new_status {
-            // NewStatus takes a `s` parameter with the new
-            // status value, per the SNI DBus interface XML.
-            let body = gtk::glib::Variant::tuple_from_iter([new_status.as_str().to_variant()]);
-            let _ =
-                self._conn
-                    .emit_signal(None, SNI_OBJECT_PATH, if_name, "NewStatus", Some(&body));
+        let old = std::mem::replace(&mut *self.snapshot.lock(), snap.clone());
+        for (signal, args) in signals_for(&old, &snap) {
+            if let Err(err) =
+                self.conn
+                    .emit_signal(None, SNI_OBJECT_PATH, SNI_INTERFACE, signal, args.as_ref())
+            {
+                tracing::debug!(target: "tray", "{signal} not sent: {err}");
+            }
         }
-    }
-}
-
-/// SNI tray icon returned by `start()`. Hand-out type for the
-/// binary; its commands arrive on the receiver that `start()`
-/// returns with it.
-pub struct TrayServiceHandle {
-    snapshot: Arc<Mutex<TraySnapshot>>,
-}
-
-impl TrayServiceHandle {
-    fn new(snapshot: Arc<Mutex<TraySnapshot>>) -> Self {
-        Self { snapshot }
-    }
-
-    pub fn update(&self, snap: TraySnapshot) {
-        *self.snapshot.lock() = snap;
     }
 }
 
@@ -377,7 +336,7 @@ impl SniStatus {
 /// whenever the item is in `NeedsAttention` (the same icon
 /// swaps in and out). That animation flickers on the panel
 /// every 1–2 s, which is distractingly loud in idle time.
-/// Battery priority is communicated via the Title string
+/// Battery priority is communicated via the text of the item
 /// (`"AudioVek (10%)"`) and via the bell pop-up, both of
 /// which the user looks at on demand — the tray icon stays a
 /// steady SVG until the next UI polish pass.
@@ -386,6 +345,38 @@ pub fn status_for(snap: &TraySnapshot) -> SniStatus {
         return SniStatus::Passive;
     }
     SniStatus::Active
+}
+
+/// The text of the item. KDE Plasma shows it from `ToolTip` when
+/// hovering the icon, and from `Title` only as the label in the
+/// list of hidden icons.
+fn title_for(snap: &TraySnapshot) -> String {
+    if snap.connected {
+        crate::t!("tray-battery", percent = snap.battery)
+    } else if snap.name.is_empty() {
+        "AudioVek".to_string()
+    } else {
+        crate::t!("tray-disconnected", name = snap.name.as_str())
+    }
+}
+
+/// The signals, with their arguments, that tell the panel what
+/// changed from `old` to `new`; none when the item shows the same.
+/// Never `NewIcon`: the icon is always the same picture.
+fn signals_for(
+    old: &TraySnapshot,
+    new: &TraySnapshot,
+) -> Vec<(&'static str, Option<gtk::glib::Variant>)> {
+    let mut signals = Vec::new();
+    if title_for(old) != title_for(new) {
+        signals.push(("NewTitle", None));
+        signals.push(("NewToolTip", None));
+    }
+    let status = status_for(new);
+    if status_for(old) != status {
+        signals.push(("NewStatus", Some((status.as_str(),).to_variant())));
+    }
+    signals
 }
 
 /// GResource path of the full-colour icon used for `IconPixmap`
@@ -442,6 +433,14 @@ fn pixmap_element_type() -> &'static gtk::glib::VariantTy {
     gtk::glib::VariantTy::new("(iiay)").expect("valid d-bus type")
 }
 
+/// An empty pixmap array, still typed `a(iiay)`: "no picture".
+fn no_pixmaps() -> gtk::glib::Variant {
+    gtk::glib::Variant::array_from_iter_with_type(
+        pixmap_element_type(),
+        std::iter::empty::<gtk::glib::Variant>(),
+    )
+}
+
 /// Map an SNI property name to a `glib::Variant` value the
 /// watcher can consume. Unknown properties trigger an empty
 /// `()` Variant reply so the watcher doesn't loop on retries.
@@ -460,14 +459,7 @@ fn prop_value(snap: &TraySnapshot, property: &str) -> gtk::glib::Variant {
     match property {
         "Category" => "ApplicationStatus".to_variant(),
         "Id" => "io.github.airvzxf.audiovek".to_variant(),
-        "Title" => if snap.connected {
-            crate::t!("tray-battery", percent = snap.battery)
-        } else if snap.name.is_empty() {
-            "AudioVek".to_string()
-        } else {
-            crate::t!("tray-disconnected", name = snap.name.as_str())
-        }
-        .to_variant(),
+        "Title" => title_for(snap).to_variant(),
         "Status" => status_for(snap).as_str().to_variant(),
         "WindowId" => 0u32.to_variant(),
         // IconName is intentionally empty: the watcher must
@@ -483,15 +475,16 @@ fn prop_value(snap: &TraySnapshot, property: &str) -> gtk::glib::Variant {
         "AttentionIconPixmap" => pixmap_variant(1),
         "AttentionIconDescription" => crate::t!("tray-battery-low").to_variant(),
         "OverlayIconName" => String::new().to_variant(),
-        "OverlayIconPixmap" => {
-            // a(iiay) — empty array; KDE represents "no
-            // overlay" as a zero-length array.
-            gtk::glib::Variant::array_from_iter_with_type(
-                pixmap_element_type(),
-                std::iter::empty::<gtk::glib::Variant>(),
-            )
-        }
+        // KDE represents "no overlay" as a zero-length array.
+        "OverlayIconPixmap" => no_pixmaps(),
         "OverlayIconDescription" => String::new().to_variant(),
+        // Icon name, icon pixmaps, title, description.
+        "ToolTip" => gtk::glib::Variant::tuple_from_iter([
+            String::new().to_variant(),
+            no_pixmaps(),
+            title_for(snap).to_variant(),
+            String::new().to_variant(),
+        ]),
         "ItemIsMenu" => false.to_variant(),
         // The SNI spec uses an object path (`o`) here. We don't
         // ship a D-Bus menu object; returning `/` is the
@@ -562,7 +555,7 @@ mod tests {
         // do not return NeedsAttention, because KDE Plasma 6
         // animates between IconPixmap and AttentionIconPixmap for
         // NeedsAttention items, and that flicker is distracting.
-        // Priority instead travels through the Title string and
+        // Priority instead travels through the text of the item and
         // the bell pop-up, both of which the user can ignore.
         assert_eq!(status_for(&snap(0, false, "")), SniStatus::Passive);
         assert_eq!(
@@ -574,7 +567,7 @@ mod tests {
         assert_eq!(status_for(&snap(80, true, "")), SniStatus::Passive);
         // Connected + battery at every band → Active. The spec
         // text "Battery low / critical / ok" travels in the
-        // Title and the bell, not the icon status.
+        // item's text and the bell, not the icon status.
         for &battery in &[100u8, 80, 50, 30, 25, 15, 5, 0] {
             let s = snap(battery, true, "Bose QC35");
             assert_eq!(
@@ -593,6 +586,157 @@ mod tests {
         assert_eq!(SniStatus::Active.as_str(), "Active");
         assert_eq!(SniStatus::Passive.as_str(), "Passive");
         assert_eq!(SniStatus::NeedsAttention.as_str(), "NeedsAttention");
+    }
+
+    /// What the item sends when it goes from `old` to `new`, as text.
+    fn sent(old: &TraySnapshot, new: &TraySnapshot) -> Vec<(&'static str, Option<String>)> {
+        signals_for(old, new)
+            .into_iter()
+            .map(|(signal, args)| (signal, args.map(|args| args.print(false).to_string())))
+            .collect()
+    }
+
+    #[test]
+    fn only_what_the_item_shows_differently_is_signalled() {
+        let start = TraySnapshot::default();
+        let at_84 = snap(84, true, "Bose QC35");
+        let at_83 = snap(83, true, "Bose QC35");
+        let status = |status: &str| ("NewStatus", Some(format!("('{status}',)")));
+
+        assert_eq!(
+            sent(&start, &at_84),
+            [("NewTitle", None), ("NewToolTip", None), status("Active")],
+            "the first snapshot of a connected device"
+        );
+        assert_eq!(
+            sent(&at_84, &at_83),
+            [("NewTitle", None), ("NewToolTip", None)],
+            "the battery"
+        );
+        assert_eq!(sent(&at_83, &at_83), [], "no change");
+        assert_eq!(
+            sent(&at_83, &start),
+            [("NewTitle", None), ("NewToolTip", None), status("Passive")],
+            "the disconnection"
+        );
+        // The text of a connected device does not name it.
+        assert_eq!(sent(&at_84, &snap(84, true, "Another name")), []);
+    }
+
+    /// One snapshot for each text that `title_for` gives.
+    fn one_per_text() -> [TraySnapshot; 3] {
+        [
+            TraySnapshot::default(),
+            snap(84, true, "Bose QC35"),
+            snap(0, false, "Bose QC35"),
+        ]
+    }
+
+    #[test]
+    fn title_property_is_the_text_the_signals_compare() {
+        for s in one_per_text() {
+            assert_eq!(prop_value(&s, "Title"), title_for(&s).to_variant());
+        }
+    }
+
+    #[test]
+    fn tooltip_is_the_same_text_in_the_type_the_xml_declares() {
+        let declared = interface()
+            .lookup_property("ToolTip")
+            .expect("Plasma shows it when hovering the icon");
+        // SAFETY: `declared` outlives the borrow of its signature.
+        let declared = unsafe { std::ffi::CStr::from_ptr((*declared.as_ptr()).signature) }
+            .to_str()
+            .expect("a D-Bus signature is ASCII")
+            .to_string();
+        assert_eq!(declared, "(sa(iiay)ss)");
+        for s in one_per_text() {
+            let tooltip = prop_value(&s, "ToolTip");
+            assert_eq!(tooltip.type_().as_str(), declared);
+            let (icon_name, pixmaps, title, description) = tooltip
+                .get::<(String, Vec<(i32, i32, Vec<u8>)>, String, String)>()
+                .expect("the type is checked above");
+            assert_eq!(title, title_for(&s));
+            assert_eq!((icon_name.as_str(), description.as_str()), ("", ""));
+            assert!(pixmaps.is_empty(), "no picture next to the text");
+        }
+    }
+
+    /// The types of a null-terminated array of D-Bus arguments, joined.
+    ///
+    /// # Safety
+    ///
+    /// `args` is null or the argument array of a live signal or
+    /// method description.
+    unsafe fn arg_types(args: *mut *mut gtk::gio::ffi::GDBusArgInfo) -> String {
+        let mut types = String::new();
+        if args.is_null() {
+            return types;
+        }
+        for i in 0.. {
+            let arg = unsafe { *args.add(i) };
+            if arg.is_null() {
+                break;
+            }
+            let signature = unsafe { std::ffi::CStr::from_ptr((*arg).signature) };
+            types.push_str(signature.to_str().expect("a D-Bus signature is ASCII"));
+        }
+        types
+    }
+
+    fn interface() -> gtk::gio::DBusInterfaceInfo {
+        gtk::gio::DBusNodeInfo::for_xml(SNI_INTERFACE_XML)
+            .expect("the XML must parse")
+            .lookup_interface(SNI_INTERFACE)
+            .expect("the XML must describe the item")
+    }
+
+    #[test]
+    fn signals_match_the_interface_xml() {
+        // From nothing to a connected device, every signal goes out.
+        let signals = signals_for(&TraySnapshot::default(), &snap(84, true, "Bose QC35"));
+        assert_eq!(signals.len(), 3);
+        let interface = interface();
+        for (signal, args) in signals {
+            let declared = interface
+                .lookup_signal(signal)
+                .unwrap_or_else(|| panic!("{signal} is not in the XML"));
+            // SAFETY: `declared` outlives the call.
+            let declared = unsafe { arg_types((*declared.as_ptr()).args) };
+            let sent = args.map_or_else(|| "()".to_string(), |args| args.type_().to_string());
+            assert_eq!(sent, format!("({declared})"), "arguments of {signal}");
+        }
+    }
+
+    #[test]
+    fn xml_declares_the_activation_token_method() {
+        let method = interface()
+            .lookup_method("ProvideXdgActivationToken")
+            .expect("Plasma 6 calls it before `Activate`");
+        // SAFETY: `method` outlives both calls.
+        let (inputs, outputs) = unsafe {
+            let method = method.as_ptr();
+            (arg_types((*method).in_args), arg_types((*method).out_args))
+        };
+        assert_eq!((inputs.as_str(), outputs.as_str()), ("s", ""));
+    }
+
+    #[test]
+    fn activation_token_is_used_once() {
+        let pending = PendingToken::default();
+        assert_eq!(pending.take(), None, "a click without a token");
+
+        pending.keep("token-1".to_string());
+        assert_eq!(pending.take().as_deref(), Some("token-1"));
+        assert_eq!(pending.take(), None, "never twice");
+
+        pending.keep("token-2".to_string());
+        pending.keep("token-3".to_string());
+        assert_eq!(pending.take().as_deref(), Some("token-3"), "the last one");
+
+        pending.keep("token-4".to_string());
+        pending.keep(String::new());
+        assert_eq!(pending.take(), None, "an empty one is none");
     }
 
     #[test]

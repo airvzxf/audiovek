@@ -18,6 +18,7 @@ use audiovek_gui::services::device::{
 };
 use audiovek_gui::services::notifications::{NotificationLevel, Notifications};
 use audiovek_gui::services::sessions::{self, ResetFailure, ResetState};
+use audiovek_gui::services::tray::{TrayCommand, TrayService, TraySnapshot};
 use audiovek_gui::services::{PersistedState, ProfileSettings};
 use audiovek_gui::t;
 use audiovek_gui::transport;
@@ -351,46 +352,23 @@ fn activate(
     // (`DBusConnection::get` returns an error) we degrade
     // silently and the GUI continues without a tray icon —
     // KDE Plasma expects this for non-graphical sessions.
-    let mut tray_handle_opt = None;
-    let mut tray_rx_opt = None;
-    match audiovek_gui::services::tray::TrayService::start() {
-        Ok((handle, tray_rx)) => {
-            tray_handle_opt = Some(handle);
-            tray_rx_opt = Some(tray_rx);
-        }
+    // The item starts without a device, like the model; the battery
+    // tick below keeps it up to date.
+    let (tray, tray_rx) = match TrayService::start() {
+        Ok((tray, tray_rx)) => (Some(tray), Some(tray_rx)),
         Err(err) => {
             tracing::warn!(
                 target: "tray",
                 "status-notifier-item unavailable: {err}; running without tray icon",
             );
+            (None, None)
         }
-    }
-    let tray_rx_opt = tray_rx_opt;
-
-    // Push the initial tray snapshot to the SNI immediately. Without
-    // this, the watcher's `Get` for `Status` / `IconPixmap` would
-    // return our default values (Passive, grey glyph) even when the
-    // model already has a live `DeviceSnapshot`. We push once now
-    // and again on every battery-tick so the tray icon's status /
-    // colour track the model's battery band live.
-    if let Some(tray) = tray_handle_opt.as_ref() {
-        let initial = audiovek_gui::services::tray::TraySnapshot {
-            connected: model.snapshot.is_some(),
-            battery: model.snapshot.as_ref().map(|s| s.battery).unwrap_or(0),
-            name: model
-                .snapshot
-                .as_ref()
-                .map(|s| s.name.clone())
-                .unwrap_or_default(),
-        };
-        tray.update(initial);
-    }
+    };
 
     let model_holder: std::rc::Rc<std::cell::RefCell<AppModel>> =
         std::rc::Rc::new(std::cell::RefCell::new(model));
     let model_for_pump = model_holder.clone();
     let service_clone = _service.clone();
-    let tx_for_widget_tray = tx.clone();
 
     // Render-trigger — a closure we can call from inside the
     // widget pump to rebuild the content tree after the model
@@ -640,26 +618,6 @@ fn activate(
         }
     });
 
-    // Tray pump — drains the `TrayCommand` channel into the
-    // same message stream as the widgets, but on a fast glib
-    // poll (250 ms) so we can use the synchronous
-    // `try_recv`. The tokio mpsc receiver's async methods
-    // require a tokio runtime which we don't have on the
-    // glib main context, so polling is the simpler option.
-    if let Some(mut tray_rx) = tray_rx_opt {
-        let tx_for_tray = tx_for_widget_tray.clone();
-        glib::source::timeout_add_local(Duration::from_millis(250), move || {
-            while let Ok(cmd) = tray_rx.try_recv() {
-                let _ = tx_for_tray.send(AppMsg::TrayEvent(cmd));
-            }
-            glib::ControlFlow::Continue
-        });
-    } else {
-        // Drop the unused sender so the borrow checker doesn't
-        // panic on `None`.
-        let _ = tx_for_widget_tray;
-    }
-
     // BlueZ device events. Connects to the system bus and
     // subscribes to its object and property changes. The
     // mpsc is polled on a slow (500 ms) glib timer so we can stay
@@ -722,7 +680,6 @@ fn activate(
         TICK_INTERVAL_MS
     };
     let tick_service = _service.clone();
-    let tray_handle_for_tick = tray_handle_opt.take();
     glib::timeout_add_local(Duration::from_millis(tick_period_ms), move || {
         // Pull the live battery from the service so the mock's
         // background drain actually reaches the GUI. The model
@@ -780,30 +737,20 @@ fn activate(
                 );
                 let _ = Notifications::notify(title, &body, level);
             }
+        }
 
-            // Mirror the latest snapshot into the SNI so the
-            // tray icon's `Status` / `IconPixmap` track the live
-            // battery band (Active ≥ 26 %, NeedsAttention ≤ 25 %,
-            // Passive when no device).
-            if let Some(tray) = tray_handle_for_tick.as_ref() {
-                let snap = if real_device {
-                    tick_model.borrow().snapshot.clone()
-                } else {
-                    tick_service.refresh().ok()
-                };
-                tray.update(match snap {
-                    Some(snap) => audiovek_gui::services::tray::TraySnapshot {
-                        connected: true,
-                        battery: snap.battery,
-                        name: snap.name.clone(),
-                    },
-                    None => audiovek_gui::services::tray::TraySnapshot {
-                        connected: false,
-                        battery: 0,
-                        name: String::new(),
-                    },
-                });
-            }
+        // The tray icon shows the battery while a device is
+        // connected (`Active`), and hides without one (`Passive`).
+        if let Some(tray) = &tray {
+            let shown = match (&tick_model.borrow().snapshot, now) {
+                (Some(device), Some(battery)) => TraySnapshot {
+                    connected: true,
+                    battery,
+                    name: device.name.clone(),
+                },
+                _ => TraySnapshot::default(),
+            };
+            tray.update(shown);
         }
         glib::ControlFlow::Continue
     });
@@ -941,6 +888,24 @@ fn activate(
     window.set_content(Some(&root_widget));
     window.set_visible(true);
 
+    // Tray pump — a click on the tray icon shows the window, also
+    // when it is minimised or behind other windows, and never hides
+    // it.
+    if let Some(tray_rx) = tray_rx {
+        let window = window.downgrade();
+        glib::MainContext::default().spawn_local(async move {
+            while let Ok(TrayCommand::Activate { token }) = tray_rx.recv_async().await {
+                let Some(window) = window.upgrade() else {
+                    break;
+                };
+                if let Some(token) = token {
+                    window.set_startup_id(&token);
+                }
+                window.present();
+            }
+        });
+    }
+
     // Debug keyboard shortcuts for verifying the navigation pump
     // when we can't simulate real mouse clicks. Ctrl+1/2 jump
     // straight to the corresponding page.
@@ -1026,10 +991,7 @@ fn activate(
         // dumps the widget tree after each step. This proves the
         // `AppMsg::NavigateTo` plumbing actually swaps the
         // content area, even on a headless host with no display
-        // server. We pick up the sender that lives in
-        // `activate()` (cloned into `tx_for_widget_tray`); in
-        // headless mode the tray pump never fires so `tx_for_tray`
-        // is dropped and we own the original `tx`.
+        // server.
         if cli.tour {
             let tour_tx = tx.clone();
             let tour_widget = root_widget.clone();

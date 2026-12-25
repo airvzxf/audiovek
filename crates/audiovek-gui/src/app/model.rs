@@ -24,7 +24,6 @@ use crate::services::device::{
     Availability, Capability, DeviceService, DeviceSnapshot, MusicSource, NowPlaying,
 };
 use crate::services::state::{PersistedState, ProfileName, ProfileSettings, Profiles};
-use crate::services::tray::TrayCommand;
 
 /// A single entry in the activity log.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -652,9 +651,6 @@ pub enum AppMsg {
     PairedConnect(audiovek::BdAddr),
     PairedDisconnect(audiovek::BdAddr),
     PairedRemove(audiovek::BdAddr),
-
-    /// Tray-related outputs.
-    TrayEvent(TrayCommand),
 
     /// Connection-state change with a reason (used by
     /// initialConnect / disconnectAll / timeouts).

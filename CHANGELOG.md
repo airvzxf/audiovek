@@ -103,6 +103,12 @@ the project uses [Semantic Versioning](https://semver.org/).
   the error is still a `BoseError::Io` with the same system error
   inside. Seen with a SoundLink Color II from Windows 11; the new
   message was tested from Linux with the same model.
+* The tray icon of the desktop app follows the battery and the
+  connection. The app never told the panel that they had changed, so the
+  panel kept what it read at the start, before any device was connected,
+  and KDE Plasma hid the icon. Hovering the icon shows the battery.
+* A click on the tray icon of the desktop app shows its window, also when
+  it is minimised or behind other windows. It used to do nothing.
 
 ## [0.18.0][] - 2026-12-21
 
