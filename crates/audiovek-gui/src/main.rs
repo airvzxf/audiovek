@@ -3141,7 +3141,7 @@ mod tests {
         let (m, count) = after_reset(Err(ResetFailure::NotWritable("no room".into())));
         assert_eq!((count.used, count.open_places), (Some(2), 1));
         assert_eq!(count.no_folder, None);
-        let line = m.log.last().expect("a line in the history");
+        let line = m.log.last().expect("a line in the log");
         assert_eq!(line.level, LogLevel::Error, "{}", line.message);
         // It says why the reset did not start.
         assert!(line.message.contains("no room"), "{}", line.message);
@@ -3162,7 +3162,7 @@ mod tests {
             assert_eq!((count.used, count.open_places), (used, 0), "{saved}");
             // The reset is offered again.
             assert_eq!(count.no_folder, None);
-            let line = m.log.last().expect("a line in the history");
+            let line = m.log.last().expect("a line in the log");
             assert_eq!(line.level, level, "{}", line.message);
             assert_eq!(line.message.contains("could not be saved"), !saved);
         }

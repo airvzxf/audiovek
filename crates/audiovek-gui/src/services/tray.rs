@@ -328,7 +328,7 @@ impl SniStatus {
 /// Map a `TraySnapshot` to an SNI status string. The watcher
 /// uses `Status` to decide whether the icon shows up; KDE
 /// Plasma 6 hides `Passive` by default, so we only fall back
-/// to `Passive` when there is no device at all.
+/// to `Passive` while no device is connected.
 ///
 /// We deliberately do **not** return `NeedsAttention` for the
 /// low / critical battery bands: KDE Plasma 6's watcher

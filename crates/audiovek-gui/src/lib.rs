@@ -3,9 +3,9 @@
 //! GTK4 desktop application that wraps the [`audiovek`]
 //! library and adds:
 //!
-//! * A modern libadwaita UI with a hero battery readout, three
-//!   setting tiles, paired-devices panel, profile bar, and an
-//!   activity log.
+//! * A libadwaita window with the battery, the playback and the
+//!   settings of the device in use, and a page with the Bose devices
+//!   paired with this computer.
 //!
 //! * A KDE Plasma / freedesktop StatusNotifierItem tray icon,
 //!   wired directly through `gio::DBus` so we don't have to
@@ -47,19 +47,26 @@
 //!
 //! ## Screen tour
 //!
-//! The mockup is intentionally simple. A single toolbar at the top
-//! (menu / refresh), then a stacked layout:
+//! A header bar (device menu or back button, light or dark, main
+//! menu) and, below it, one of two pages:
 //!
-//!   * Connection banner
-//!   * Hero battery card (left = identity, right = battery %)
-//!   * Quick setting tiles (NC / voice / language / auto-off)
-//!   * Profiles and quiet mode
-//!   * Paired devices
-//!   * Activity log
+//!   * [`Overview`](app::model::Page::Overview), the device in use: a
+//!     card with its name, connection and battery, then audio and
+//!     playback, voice prompts, auto-off, the sources paired with it,
+//!     its details and the versions. Session count, party mode, audio
+//!     modes, profiles and quiet mode, and headset controls show only
+//!     on the devices that have them; a switch in the main menu also
+//!     shows the controls nobody has tested on the device. Without a
+//!     connection, it shows the Bose devices to connect to, or how to
+//!     pair one.
+//!   * [`MyBose`](app::model::Page::MyBose): the Bose devices paired
+//!     with this computer, and how to pair a new one.
 //!
-//! Battery and connection state are also reflected in the tray
-//! menu, so the user can hit the OS shortcut on the headphones
-//! and see the update without taking focus from their DAW.
+//! The tray icon has no menu. Its tooltip, and its title in Plasma's
+//! list of hidden icons, show the battery percent while a device is
+//! connected. While there is none the icon is passive, and it is the
+//! panel that hides it (Plasma does by default). A click on it shows
+//! the window.
 
 #![deny(rustdoc::broken_intra_doc_links, rustdoc::invalid_html_tags)]
 
