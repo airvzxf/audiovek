@@ -133,6 +133,9 @@ the project uses [Semantic Versioning](https://semver.org/).
   app, the reset's dialog says that the count was not saved, and the
   speaker's page shows no count until the next read, instead of 0 places
   used.
+* The log of the desktop app says only once per run that the sessions of
+  a SoundLink Color II are not counted, and why. It repeated that line
+  several times for each connection.
 * Media keys, connecting, disconnecting and removing a paired device,
   and joining and leaving party mode no longer wait for ever for a
   device that keeps sending other packets and never the result. The time
