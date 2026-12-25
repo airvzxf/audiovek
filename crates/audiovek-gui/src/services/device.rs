@@ -22,9 +22,9 @@ use audiovek::session_count::{
 };
 use audiovek::types::Device as DeviceInfo;
 use audiovek::{
-    AudioModeSettings, AudioModeSlot, AutoOff as AutoOffWire, BdAddr, BoseDevice, BoseError,
-    BoseResult, DeviceStatus, DeviceStatusReport, Feature, NoiseCancelling, PairedDevice,
-    PairedDevices, PartyMode, PromptLanguage, SelfVoice, ShortcutAction, Support,
+    AudioModeFavorites, AudioModeSettings, AudioModeSlot, AutoOff as AutoOffWire, BdAddr,
+    BoseDevice, BoseError, BoseResult, DeviceStatus, DeviceStatusReport, Feature, NoiseCancelling,
+    PairedDevice, PairedDevices, PartyMode, PromptLanguage, SelfVoice, ShortcutAction, Support,
 };
 
 use crate::services::audio::QUIET_BEFORE_JOIN;
@@ -74,6 +74,9 @@ pub struct Capability {
     pub party_mode: Availability,
     /// Audio modes the user creates (QC Ultra).
     pub audio_modes: Availability,
+    /// The favourite audio modes, the ones the device's button goes
+    /// through (QC Ultra, QuietComfort Headphones (2nd Gen)).
+    pub audio_mode_favorites: Availability,
     /// Earcup or button shortcut (QC Ultra, QC45, NC 700, QC35 II).
     pub shortcut: Availability,
 }
@@ -81,8 +84,8 @@ pub struct Capability {
 impl Capability {
     /// Whether the "Experimental" group has rows: noise cancelling,
     /// self voice, the shortcut and the pairing toggle go there when
-    /// untested. Party and audio modes keep their own groups, so they
-    /// do not count.
+    /// untested. Party and audio modes (with their favourites) keep
+    /// their own groups, so they do not count.
     pub fn has_experimental_group(&self) -> bool {
         [
             self.noise_cancelling,
@@ -94,6 +97,15 @@ impl Capability {
     }
 }
 
+/// How many audio modes have to stay favourites. The QC Ultra, firmware
+/// 1.6.7, refuses a shorter list with ERROR `08`.
+///
+/// It is the same for every product: nobody tried a list with one mode
+/// on the QuietComfort Headphones (2nd Gen), and with a single favourite
+/// the device's button would have nothing to change to, so asking for
+/// two takes nothing useful away.
+pub const MIN_FAVORITES: usize = 2;
+
 /// The audio modes of a device with custom ones (QC Ultra).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioModes {
@@ -101,6 +113,9 @@ pub struct AudioModes {
     pub current: u8,
     /// Every slot, the free ones included.
     pub slots: Vec<AudioModeSlot>,
+    /// The favourite modes; `None` on devices without them, or when
+    /// the device did not answer.
+    pub favorites: Option<AudioModeFavorites>,
 }
 
 impl AudioModes {
@@ -110,6 +125,42 @@ impl AudioModes {
             .iter()
             .find(|slot| slot.editable && slot.mode.is_none())
             .map(|slot| slot.index)
+    }
+
+    fn holds_mode(&self, slot: u8) -> bool {
+        self.slots
+            .iter()
+            .any(|s| s.index == slot && s.mode.is_some())
+    }
+
+    /// Whether the mode in `slot` is a favourite.
+    pub fn is_favorite(&self, slot: u8) -> bool {
+        self.favorites.as_ref().is_some_and(|f| f.contains(slot))
+    }
+
+    /// Whether the mode in `slot` has to stay a favourite: it is one, and
+    /// [`MIN_FAVORITES`] or fewer favourites hold a mode. A favourite
+    /// free slot does not count, although the device counts it: its
+    /// button skips that slot.
+    pub fn is_required_favorite(&self, slot: u8) -> bool {
+        let usable = self
+            .favorites
+            .iter()
+            .flat_map(|favorites| favorites.iter())
+            .filter(|&favorite| self.holds_mode(favorite));
+        self.is_favorite(slot) && self.holds_mode(slot) && usable.count() <= MIN_FAVORITES
+    }
+
+    /// Give `slot` a star, or take it away, in this copy only.
+    pub fn mark_favorite(&mut self, slot: u8, favorite: bool) {
+        if let Some(favorites) = &mut self.favorites {
+            let bit = 1u16.checked_shl(u32::from(slot)).unwrap_or(0);
+            if favorite {
+                favorites.mask |= bit;
+            } else {
+                favorites.mask &= !bit;
+            }
+        }
     }
 }
 
@@ -357,8 +408,14 @@ pub trait DeviceService: Send + Sync + 'static {
     /// first free slot.
     fn save_audio_mode(&self, slot: Option<u8>, mode: &AudioModeSettings)
         -> Result<DeviceSnapshot>;
-    /// Delete the audio mode in slot `index`; refused for the mode in use.
+    /// Delete the audio mode in slot `index`; refused for the mode in
+    /// use, and by a QC Ultra for one of its only two favourites.
     fn delete_audio_mode(&self, index: u8) -> Result<DeviceSnapshot>;
+    /// Make the audio mode in slot `index` a favourite, or take its star
+    /// away. Taking it away is refused when fewer than [`MIN_FAVORITES`]
+    /// favourites that hold a mode would be left; the minimum is not
+    /// checked when setting one.
+    fn set_audio_mode_favorite(&self, index: u8, favorite: bool) -> Result<DeviceSnapshot>;
     /// Restart this computer's audio stream to the device, which a
     /// SoundLink Color II needs after every party-mode change. `false`
     /// when this computer is not sending it audio.
@@ -526,10 +583,13 @@ impl MockService {
                 .pairing_toggle
                 .is_shown()
                 .then_some(state.pairing_on),
-            audio_modes: capabilities
-                .audio_modes
-                .is_shown()
-                .then(|| state.audio_modes.clone()),
+            audio_modes: capabilities.audio_modes.is_shown().then(|| {
+                let mut modes = state.audio_modes.clone();
+                if !capabilities.audio_mode_favorites.is_shown() {
+                    modes.favorites = None;
+                }
+                modes
+            }),
             audio_rate: None,
             avrcp_player: None,
             sessions: (self.scenario == MockScenario::Speaker).then(|| SessionCount {
@@ -852,17 +912,40 @@ impl DeviceService for MockService {
         let index = slot
             .or_else(|| modes.free_slot())
             .ok_or_else(|| anyhow!(NO_FREE_SLOT))?;
+        // The slot keeps its favourite bit: with it, the new mode starts
+        // as a favourite, as on the real headphones.
         editable_slot(modes, index)?.mode = Some(mode.clone());
         Ok(self.snapshot_from(&state))
     }
 
     fn delete_audio_mode(&self, index: u8) -> Result<DeviceSnapshot> {
         let mut state = self.handle.write();
-        let modes = &mut state.audio_modes;
-        if modes.current == index {
+        if state.audio_modes.current == index {
             bail!(MODE_IN_USE);
         }
-        editable_slot(modes, index)?.mode = None;
+        let mut modes = state.audio_modes.clone();
+        editable_slot(&mut modes, index)?.mode = None;
+        if modes.is_favorite(index) {
+            // The favourite bit goes away with the mode.
+            modes.mark_favorite(index, false);
+            accept_favorites(modes.favorites.as_ref(), DELETE_AUDIO_MODE)?;
+        }
+        state.audio_modes = modes;
+        Ok(self.snapshot_from(&state))
+    }
+
+    fn set_audio_mode_favorite(&self, index: u8, favorite: bool) -> Result<DeviceSnapshot> {
+        let mut state = self.handle.write();
+        let modes = &mut state.audio_modes;
+        let current = modes
+            .favorites
+            .as_ref()
+            .ok_or_else(|| anyhow!("this device does not have favourite audio modes"))?;
+        let holds_mode = |slot| Ok(modes.holds_mode(slot));
+        if let Some(changed) = changed_favorites(current, index, favorite, holds_mode)? {
+            accept_favorites(Some(&changed), WRITE_FAVORITES)?;
+            modes.favorites = Some(changed);
+        }
         Ok(self.snapshot_from(&state))
     }
 
@@ -884,8 +967,69 @@ fn editable_slot(modes: &mut AudioModes, index: u8) -> Result<&mut AudioModeSlot
         .ok_or_else(|| anyhow!("audio mode slot {index} holds a built-in mode"))
 }
 
+/// Functions of block `1f` that change the favourites.
+const WRITE_FAVORITES: u8 = 0x08;
+const DELETE_AUDIO_MODE: u8 = 0x09;
+
+/// Whether the simulated headphones take the list that the request of
+/// `function` would leave. Like a QC Ultra, they answer ERROR `08` when
+/// it has fewer than [`MIN_FAVORITES`] bits, those of free slots
+/// included.
+fn accept_favorites(favorites: Option<&AudioModeFavorites>, function: u8) -> BoseResult<()> {
+    if favorites.is_some_and(|list| list.iter().count() < MIN_FAVORITES) {
+        return Err(BoseError::DeviceError {
+            block: 0x1f,
+            function,
+            code: 0x08,
+        });
+    }
+    Ok(())
+}
+
 const NO_FREE_SLOT: &str = "every audio mode slot is in use";
 const MODE_IN_USE: &str = "the audio mode is in use; switch to another one first";
+const TOO_FEW_FAVORITES: &str = "at least two audio modes have to stay favourites";
+
+/// The favourites to write so that `slot` is one (`favorite`) or not, or
+/// `None` when it is already as asked. The bits of the other slots stay,
+/// also those of the free ones.
+///
+/// Taking a star away, also that of a free slot, is refused when fewer
+/// than [`MIN_FAVORITES`] of the favourites left hold a mode.
+/// `holds_mode` is asked only then, and only until that many do: on a
+/// real device each question is a request.
+fn changed_favorites(
+    current: &AudioModeFavorites,
+    slot: u8,
+    favorite: bool,
+    mut holds_mode: impl FnMut(u8) -> BoseResult<bool>,
+) -> BoseResult<Option<AudioModeFavorites>> {
+    // The mask has 16 bits.
+    let slots = current.slot_count.min(16);
+    if slot >= slots {
+        return Err(BoseError::InvalidArgument(format!(
+            "audio mode slot {slot} is not one of the device's {slots}"
+        )));
+    }
+    if current.contains(slot) == favorite {
+        return Ok(None);
+    }
+    let mut changed = current.clone();
+    changed.mask ^= 1 << slot;
+    if !favorite {
+        let mut others = changed.iter();
+        let mut usable = 0;
+        while usable < MIN_FAVORITES {
+            let Some(other) = others.next() else {
+                return Err(BoseError::InvalidArgument(TOO_FEW_FAVORITES.into()));
+            };
+            if holds_mode(other)? {
+                usable += 1;
+            }
+        }
+    }
+    Ok(Some(changed))
+}
 
 // ---------------------------------------------------------------------------
 // Real RFCOMM
@@ -1031,7 +1175,7 @@ impl RealService {
             let self_voice = read_feature(capabilities.self_voice, || dev.self_voice())?;
             let shortcut = read_feature(capabilities.shortcut, || dev.shortcut())?;
             let audio_modes = read_feature(capabilities.audio_modes, || {
-                read_audio_modes(dev, device_id)
+                read_audio_modes(dev, device_id, capabilities.audio_mode_favorites)
             })?;
             let local_source = local.is_some() && active_device == local;
             local_source_max = volume.filter(|_| local_source).map(|v| v.max);
@@ -1177,12 +1321,18 @@ fn device_info_with_retry(dev: &mut BoseDevice, addr: BdAddr) -> BoseResult<Pair
     }
 }
 
-fn read_audio_modes(dev: &mut BoseDevice, device_id: u16) -> BoseResult<AudioModes> {
+/// Read the audio modes, and the favourites unless they are hidden.
+fn read_audio_modes(
+    dev: &mut BoseDevice,
+    device_id: u16,
+    favorites: Availability,
+) -> BoseResult<AudioModes> {
     Ok(AudioModes {
         current: dev.audio_mode()?,
         slots: (0..audiovek::profile::audio_mode_slots(device_id))
             .map(|index| dev.audio_mode_slot(index))
             .collect::<BoseResult<_>>()?,
+        favorites: read_feature(favorites, || dev.audio_mode_favorites())?,
     })
 }
 
@@ -1215,6 +1365,7 @@ fn capability_for(device_id: u16, experimental: bool) -> Capability {
         pairing_toggle: of(Feature::PairingToggle),
         party_mode: of(Feature::PartyMode),
         audio_modes: of(Feature::CustomAudioModes),
+        audio_mode_favorites: of(Feature::AudioModeFavorites),
         shortcut: of(Feature::Shortcut),
     }
 }
@@ -1471,7 +1622,9 @@ impl DeviceService for RealService {
                 Some(index) => index,
                 None => {
                     let (device_id, _) = dev.device_id()?;
-                    read_audio_modes(dev, device_id)?
+                    // Without the favourites, which a free slot does not
+                    // depend on.
+                    read_audio_modes(dev, device_id, Availability::Hidden)?
                 }
                 .free_slot()
                 .ok_or_else(|| BoseError::InvalidArgument(NO_FREE_SLOT.into()))?,
@@ -1487,6 +1640,19 @@ impl DeviceService for RealService {
                 return Err(BoseError::InvalidArgument(MODE_IN_USE.into()));
             }
             dev.reset_audio_mode(index)
+        })
+    }
+
+    fn set_audio_mode_favorite(&self, index: u8, favorite: bool) -> Result<DeviceSnapshot> {
+        self.set_and_read(|dev| {
+            // The write replaces the whole list, so read it now: the
+            // phone's app may have changed the one in the last snapshot.
+            let current = dev.audio_mode_favorites()?;
+            let holds_mode = |slot| Ok(dev.audio_mode_slot(slot)?.mode.is_some());
+            match changed_favorites(&current, index, favorite, holds_mode)? {
+                Some(changed) => dev.set_audio_mode_favorites(&changed),
+                None => Ok(()),
+            }
         })
     }
 
@@ -2112,6 +2278,272 @@ mod tests {
         assert!(!after.capabilities.has_experimental_group());
         assert!(after.party_mode.is_some());
         assert!(after.audio_modes.is_none());
+    }
+
+    #[test]
+    fn only_products_with_favourite_audio_modes_show_them() {
+        let of = |device_id, on| capability_for(device_id, on).audio_mode_favorites;
+        // QC Ultra Headphones, QuietComfort Headphones (2nd Gen).
+        assert_eq!(of(0x4066, false), Availability::Shown);
+        assert_eq!(of(0x4083, false), Availability::Shown);
+        // The QC45 has audio modes, but nobody has tested its
+        // favourites. They add no "Experimental" group of their own.
+        assert_eq!(of(0x4039, false), Availability::Hidden);
+        assert_eq!(of(0x4039, true), Availability::Experimental);
+        let only_favorites = Capability {
+            audio_mode_favorites: Availability::Experimental,
+            ..capability_for(0x4066, false)
+        };
+        assert!(!only_favorites.has_experimental_group());
+        // QC35 II and SoundLink Color II: no audio modes at all.
+        for device_id in [0x4020, 0x400d] {
+            assert_eq!(of(device_id, false), Availability::Hidden);
+            assert_eq!(of(device_id, true), Availability::Hidden);
+        }
+
+        let svc = mock_service_with(MockSeed::speaker(), MockScenario::Speaker);
+        svc.set_experimental(true);
+        assert_eq!(svc.snapshot().audio_modes, None);
+
+        // Audio modes without an answer about the favourites.
+        let svc = mock_service_with(MockSeed::qc_ultra(), MockScenario::QcUltra);
+        svc.handle.write().audio_modes.favorites = None;
+        let modes = svc.snapshot().audio_modes.expect("audio modes");
+        assert!(!modes.is_favorite(0) && !modes.is_required_favorite(0));
+        assert!(svc.set_audio_mode_favorite(0, false).is_err());
+    }
+
+    fn favorites(mask: u16) -> AudioModeFavorites {
+        AudioModeFavorites {
+            slot_count: 10,
+            mask,
+        }
+    }
+
+    /// [`changed_favorites`] on a device with modes in slots 0 to 3, and
+    /// the slots it asked about.
+    fn change(mask: u16, slot: u8, favorite: bool) -> (BoseResult<Option<u16>>, Vec<u8>) {
+        let mut asked = Vec::new();
+        let changed = changed_favorites(&favorites(mask), slot, favorite, |slot| {
+            asked.push(slot);
+            Ok(slot < 4)
+        });
+        let changed = changed.map(|favorites| {
+            favorites.map(|favorites| {
+                assert_eq!(favorites.slot_count, 10);
+                favorites.mask
+            })
+        });
+        (changed, asked)
+    }
+
+    #[test]
+    fn a_star_changes_one_bit_of_the_list() {
+        let (added, asked) = change(0b0111, 3, true);
+        assert_eq!(added.unwrap(), Some(0b1111));
+        assert!(asked.is_empty(), "a new star asks nothing");
+        // The first two favourites left hold a mode: no need to ask
+        // about the third one.
+        let (removed, asked) = change(0b1111, 0, false);
+        assert_eq!(removed.unwrap(), Some(0b1110));
+        assert_eq!(asked, [1, 2]);
+        // Three to two, whichever slot loses its star.
+        for (slot, left) in [(0, 0b1010), (1, 0b1001), (3, 0b0011)] {
+            assert_eq!(change(0b1011, slot, false).0.unwrap(), Some(left));
+        }
+        // The favourite free slots 5 and 9 stay.
+        let free = 0b10_0010_0000;
+        assert_eq!(change(free | 0b01, 1, true).0.unwrap(), Some(free | 0b11));
+        let (removed, asked) = change(free | 0b0111, 1, false);
+        assert_eq!(removed.unwrap(), Some(free | 0b0101));
+        assert_eq!(asked, [0, 2]);
+    }
+
+    #[test]
+    fn a_short_list_of_favourites_can_grow() {
+        // From none, and from one: whether the list is long enough is
+        // for the headphones to say.
+        for (mask, longer) in [(0b0000, 0b0100), (0b0001, 0b0101)] {
+            let (added, asked) = change(mask, 2, true);
+            assert_eq!(added.unwrap(), Some(longer));
+            assert!(asked.is_empty());
+        }
+    }
+
+    #[test]
+    fn a_star_that_is_already_as_asked_writes_nothing() {
+        for (slot, favorite) in [(0, true), (1, false), (9, false)] {
+            let (changed, asked) = change(0b0001, slot, favorite);
+            assert_eq!(changed.unwrap(), None);
+            assert!(asked.is_empty());
+        }
+    }
+
+    #[test]
+    fn two_favourites_keep_their_stars() {
+        // Two, in any slots, and one.
+        for (mask, slot) in [
+            (0b0011, 0),
+            (0b0011, 1),
+            (0b1100, 2),
+            (0b1100, 3),
+            (0b0100, 2),
+        ] {
+            let refused = change(mask, slot, false).0;
+            let refused = refused.expect_err("one of two").to_string();
+            assert!(refused.contains(TOO_FEW_FAVORITES), "{refused}");
+        }
+        // Of the favourites left, slots 5 and 9 are free.
+        let (refused, asked) = change(0b10_0010_0110, 2, false);
+        assert!(refused.is_err());
+        assert_eq!(asked, [1, 5, 9]);
+        // The star of a free slot follows the same rule.
+        assert!(change(0b10_0001, 5, false).0.is_err());
+        assert_eq!(change(0b10_0011, 5, false).0.unwrap(), Some(0b0011));
+        // Free slots before and between those that hold a mode: it goes
+        // on after them, and stops at the second mode.
+        let mut asked = Vec::new();
+        let changed = changed_favorites(&favorites(0b1111_0101), 0, false, |slot| {
+            asked.push(slot);
+            Ok(slot == 4 || slot >= 6)
+        });
+        assert_eq!(changed.unwrap(), Some(favorites(0b1111_0100)));
+        assert_eq!(asked, [2, 4, 5, 6]);
+    }
+
+    #[test]
+    fn a_star_needs_an_answer_and_a_slot_of_the_device() {
+        let error = changed_favorites(&favorites(0b111), 0, false, |_| Err(BoseError::Closed));
+        assert!(matches!(error, Err(BoseError::Closed)));
+        for slot in [10, 15, 16, 255] {
+            for favorite in [true, false] {
+                let (refused, asked) = change(0b11, slot, favorite);
+                assert!(matches!(refused, Err(BoseError::InvalidArgument(_))));
+                assert!(asked.is_empty());
+            }
+        }
+        // More slots than the list has bits.
+        let too_many = AudioModeFavorites {
+            slot_count: 255,
+            mask: 0b11,
+        };
+        let refused = changed_favorites(&too_many, 16, true, |_| Ok(true));
+        assert!(matches!(refused, Err(BoseError::InvalidArgument(_))));
+    }
+
+    #[test]
+    fn two_or_fewer_favourites_that_hold_a_mode_are_required() {
+        let svc = mock_service_with(MockSeed::qc_ultra(), MockScenario::QcUltra);
+        let mut modes = svc.snapshot().audio_modes.expect("audio modes");
+        // Modes in slots 0 to 2, the other seven free.
+        let mut required = |mask: Option<u16>| {
+            modes.favorites = mask.map(favorites);
+            (0..=255)
+                .filter(|&slot| modes.is_required_favorite(slot))
+                .collect::<Vec<u8>>()
+        };
+        assert!(required(Some(0b0111)).is_empty());
+        // Two, in any slots, and one.
+        assert_eq!(required(Some(0b0011)), [0, 1]);
+        assert_eq!(required(Some(0b0101)), [0, 2]);
+        assert_eq!(required(Some(0b0110)), [1, 2]);
+        assert_eq!(required(Some(0b0010)), [1]);
+        // Favourite free slots are of no use to the button: they do not
+        // count, and they are not required.
+        assert_eq!(required(Some(0b10_0010_0110)), [1, 2]);
+        assert_eq!(required(Some(0b10_0010)), [1]);
+        assert!(required(Some(0b10_0111)).is_empty());
+        assert!(required(Some(0b10_0000)).is_empty());
+        assert!(required(Some(0)).is_empty());
+        assert!(required(None).is_empty());
+    }
+
+    /// Whether `error` is ERROR `08` to the request of `function` of
+    /// block `1f`.
+    fn is_error_08(error: &BoseError, function: u8) -> bool {
+        matches!(
+            error,
+            BoseError::DeviceError { block: 0x1f, function: f, code: 0x08 } if *f == function
+        )
+    }
+
+    #[test]
+    fn the_simulator_refuses_a_list_with_fewer_than_two_favourites() {
+        let accept = |mask| accept_favorites(Some(&favorites(mask)), WRITE_FAVORITES);
+        for mask in [0b0000, 0b0001, 0b0010, 0b0100, 0b10_0000_0000] {
+            let refused = accept(mask).expect_err("too short");
+            assert!(is_error_08(&refused, WRITE_FAVORITES), "{refused:?}");
+        }
+        // The bits of free slots count, as on the real headphones.
+        for mask in [0b0011, 0b0110, 0b1001, 0b1_1000, 0b0111] {
+            assert!(accept(mask).is_ok(), "{mask:#b}");
+        }
+
+        // From none to one, which only the headphones refuse.
+        let svc = mock_service_with(MockSeed::qc_ultra(), MockScenario::QcUltra);
+        svc.handle.write().audio_modes.favorites = Some(favorites(0));
+        let before = svc.snapshot().audio_modes;
+        let refused = svc.set_audio_mode_favorite(1, true).expect_err("only one");
+        let refused = refused.downcast_ref().expect("the device's error");
+        assert!(is_error_08(refused, WRITE_FAVORITES), "{refused:?}");
+        assert_eq!(svc.snapshot().audio_modes, before);
+        // From one to two.
+        svc.handle.write().audio_modes.favorites = Some(favorites(0b0001));
+        let after = svc.set_audio_mode_favorite(1, true).expect("two");
+        let after = after.audio_modes.expect("audio modes").favorites;
+        assert_eq!(after, Some(favorites(0b0011)));
+    }
+
+    #[test]
+    fn the_simulator_keeps_a_mode_that_is_one_of_two_favourites() {
+        let svc = mock_service_with(MockSeed::qc_ultra(), MockScenario::QcUltra);
+        let focus = AudioModeSettings {
+            name: "Focus".to_owned(),
+            prompt: [0, 0],
+            noise_cancelling: 7,
+            immersive_audio: audiovek::ImmersiveAudio::Off,
+            wind_block: false,
+        };
+        // `Ok` with the list after deleting the mode in slot 3.
+        let delete = |mask| {
+            svc.save_audio_mode(Some(3), &focus).expect("create");
+            svc.handle.write().audio_modes.favorites = Some(favorites(mask));
+            let before = svc.snapshot().audio_modes;
+            match svc.delete_audio_mode(3) {
+                Ok(after) => {
+                    let after = after.audio_modes.expect("audio modes");
+                    assert!(after.slots[3].mode.is_none());
+                    Ok(after.favorites.expect("favourites").mask)
+                }
+                Err(refused) => {
+                    let refused = refused.downcast::<BoseError>().expect("the device's error");
+                    assert_eq!(svc.snapshot().audio_modes, before, "nothing changes");
+                    Err(refused)
+                }
+            }
+        };
+        for mask in [0b1001, 0b1010, 0b1100, 0b1000] {
+            let refused = delete(mask).expect_err("one of two");
+            assert!(is_error_08(&refused, DELETE_AUDIO_MODE), "{refused:?}");
+        }
+        // Three favourites, the last one a free slot in the second list.
+        assert_eq!(delete(0b1011).unwrap(), 0b0011);
+        assert_eq!(delete(0b1_1001).unwrap(), 0b1_0001);
+        // Not a favourite.
+        assert_eq!(delete(0b0011).unwrap(), 0b0011);
+        assert_eq!(delete(0b0001).unwrap(), 0b0001);
+    }
+
+    #[test]
+    fn a_marked_star_shows_in_the_copy() {
+        let svc = mock_service_with(MockSeed::qc_ultra(), MockScenario::QcUltra);
+        let mut modes = svc.snapshot().audio_modes.expect("audio modes");
+        modes.mark_favorite(3, true);
+        modes.mark_favorite(0, false);
+        // Not a slot: nothing to mark, and no overflow.
+        modes.mark_favorite(16, true);
+        modes.mark_favorite(255, false);
+        assert_eq!(modes.favorites, Some(favorites(0b1110)));
     }
 
     #[test]

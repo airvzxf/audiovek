@@ -499,6 +499,11 @@ impl AppModel {
                     modes.current = *slot;
                 }
             }
+            AppMsg::SetAudioModeFavorite { slot, favorite } => {
+                if let Some(modes) = asked.audio_modes.as_mut() {
+                    modes.mark_favorite(*slot, *favorite);
+                }
+            }
             _ => {}
         }
         self.asked = Some(picked);
@@ -540,6 +545,7 @@ impl AppModel {
                 pairing_toggle: Availability::Shown,
                 party_mode: Availability::Hidden,
                 audio_modes: Availability::Hidden,
+                audio_mode_favorites: Availability::Hidden,
                 shortcut: Availability::Hidden,
             },
         }
@@ -634,6 +640,11 @@ pub enum AppMsg {
     },
     /// Delete the mode in this slot.
     DeleteAudioMode(u8),
+    /// Make the mode in `slot` a favourite, or take its star away.
+    SetAudioModeFavorite {
+        slot: u8,
+        favorite: bool,
+    },
     /// Make PipeWire open Bluetooth audio links at 44.1 kHz.
     Use44100,
     /// Start BlueZ's `mpris-proxy` now and at every login, so the

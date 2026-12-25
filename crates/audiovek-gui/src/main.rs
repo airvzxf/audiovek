@@ -1132,6 +1132,7 @@ fn before_call(model: &mut AppModel, msg: &AppMsg) -> bool {
         | AppMsg::SetAudioMode(_)
         | AppMsg::SaveAudioMode { .. }
         | AppMsg::DeleteAudioMode(_)
+        | AppMsg::SetAudioModeFavorite { .. }
             if model.connection == ConnectionState::Connected =>
         {
             model.modes_error = None;
@@ -1566,6 +1567,9 @@ fn call_service(
         M::SetAudioMode(slot) => snap(service.set_audio_mode(*slot)),
         M::SaveAudioMode { slot, mode } => snap(service.save_audio_mode(*slot, mode)),
         M::DeleteAudioMode(slot) => snap(service.delete_audio_mode(*slot)),
+        M::SetAudioModeFavorite { slot, favorite } => {
+            snap(service.set_audio_mode_favorite(*slot, *favorite))
+        }
         M::Use44100 => Outcome::Text(
             audiovek_gui::services::audio::use_44100_for_bluetooth()
                 .map(|path| path.display().to_string()),
@@ -2032,10 +2036,17 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
                 }
             }
         }
-        M::SetAudioMode(_) | M::SaveAudioMode { .. } | M::DeleteAudioMode(_) => {
+        M::SetAudioMode(_)
+        | M::SaveAudioMode { .. }
+        | M::DeleteAudioMode(_)
+        | M::SetAudioModeFavorite { .. } => {
             let done = match &msg {
                 M::SaveAudioMode { mode, .. } => format!("saved audio mode {}", mode.name),
                 M::DeleteAudioMode(slot) => format!("deleted the audio mode in slot {slot}"),
+                M::SetAudioModeFavorite { slot, favorite } => format!(
+                    "the audio mode in slot {slot} is {} a favourite",
+                    if *favorite { "now" } else { "no longer" }
+                ),
                 _ => "switched the audio mode".to_owned(),
             };
             match outcome.snapshot() {
@@ -2433,6 +2444,61 @@ mod tests {
         assert_eq!(shown(&m), Some((Some(SelfVoice::Off), Some(false))));
         assert_eq!(shortcut(&m), Some(ShortcutAction::VoiceAssistant));
         assert!(m.command_error.is_some_and(|e| e.contains("no answer")));
+    }
+
+    #[test]
+    fn a_star_shows_as_asked_and_goes_back_after_an_error() {
+        let seed = audiovek_gui::transport::MockSeed::qc_ultra();
+        let (handle, _ticker) =
+            runtime().block_on(async { audiovek_gui::transport::spawn(Some(seed), None) });
+        let service = MockService::with_scenario(handle.clone(), MockScenario::QcUltra);
+        let mut m = AppModel::new(Arc::new(service));
+        m.persisted = Default::default();
+        m.snapshot = m.service.refresh().ok();
+        m.connection = ConnectionState::Connected;
+        let stars = |snapshot: Option<&DeviceSnapshot>| {
+            let modes = snapshot?.audio_modes.as_ref()?;
+            Some(modes.favorites.as_ref()?.iter().collect::<Vec<u8>>())
+        };
+        assert_eq!(stars(m.shown_snapshot()), Some(vec![0, 1, 2]));
+
+        let set = |slot, favorite| AppMsg::SetAudioModeFavorite { slot, favorite };
+        m.modes_error = Some("an older error".to_owned());
+        assert!(before_call(&mut m, &set(1, false)));
+        assert!(m.device_busy);
+        assert_eq!(m.modes_error, None);
+        assert_eq!(stars(m.shown_snapshot()), Some(vec![0, 2]));
+        // A second change keeps the first one on screen.
+        before_call(&mut m, &set(3, true));
+        assert_eq!(stars(m.shown_snapshot()), Some(vec![0, 2, 3]));
+        // The headphones answered nothing yet.
+        assert_eq!(stars(m.snapshot.as_ref()), Some(vec![0, 1, 2]));
+
+        // It failed: the star is back, and the group says so.
+        let failed = Outcome::Snapshot(Err(anyhow::anyhow!("no answer")));
+        apply(&mut m, set(1, false), failed);
+        assert_eq!(stars(m.shown_snapshot()), Some(vec![0, 1, 2]));
+        m.device_busy = false;
+        assert_eq!(stars(m.shown_snapshot()), Some(vec![0, 1, 2]));
+        assert_eq!(m.modes_error.as_deref(), Some("no answer"));
+
+        // The headphones take it: the next snapshot has it.
+        send(&mut m, set(1, false));
+        assert_eq!(stars(m.snapshot.as_ref()), Some(vec![0, 2]));
+        assert_eq!(m.modes_error, None);
+        // One of the only two is refused.
+        send(&mut m, set(2, false));
+        assert_eq!(stars(m.shown_snapshot()), Some(vec![0, 2]));
+        assert!(m.modes_error.is_some());
+
+        // The headphones refuse a first star, which is not blocked here.
+        let clear = |slot| handle.write().audio_modes.mark_favorite(slot, false);
+        [0, 2].into_iter().for_each(clear);
+        m.snapshot = m.service.refresh().ok();
+        assert_eq!(stars(m.shown_snapshot()), Some(vec![]));
+        send(&mut m, set(1, true));
+        assert_eq!(stars(m.shown_snapshot()), Some(vec![]));
+        assert!(m.modes_error.is_some_and(|e| e.contains("error 0x08")));
     }
 
     /// A model connected to the simulated headset, and the headset.
