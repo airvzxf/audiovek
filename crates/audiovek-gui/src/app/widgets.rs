@@ -50,6 +50,14 @@ pub fn format_address(addr: audiovek::BdAddr) -> String {
     )
 }
 
+/// A spinner that already turns.
+pub fn busy_spinner() -> gtk::Spinner {
+    // Not `adw::Spinner`: it needs libadwaita 1.6, and the window supports 1.5.
+    let spinner = gtk::Spinner::new();
+    spinner.start();
+    spinner
+}
+
 pub fn segmented_control<F>(options: &[(&str, &str)], selected: &str, on_select: F) -> GtkBox
 where
     F: Fn(&str) + 'static + Clone,
@@ -674,7 +682,7 @@ fn avrcp_player_row(
     }
     if starting {
         row.set_subtitle(&t!("avrcp-player-starting"));
-        let spinner = adw::Spinner::new();
+        let spinner = busy_spinner();
         spinner.set_valign(gtk::Align::Center);
         row.add_suffix(&spinner);
         return Some(row);

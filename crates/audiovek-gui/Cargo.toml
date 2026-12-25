@@ -2,8 +2,8 @@
 name = "audiovek-gui"
 version.workspace = true
 edition.workspace = true
-# parking_lot 0.13 needs 1.95.
-rust-version = "1.95"
+# gtk4-rs 0.11 (the `gtk4` crate) needs 1.92.
+rust-version = "1.92"
 # Not published to crates.io; only the `audiovek` library is.
 publish = false
 license.workspace = true
@@ -38,14 +38,17 @@ directories = "6"
 notify-rust = { version = "4", default-features = false, features = ["z", "z-with-tokio", "images_no_default_features"] }
 
 # GUI core. We pin the stack together so `gtk4-sys` doesn't mismatch.
-gtk = { package = "gtk4", version = "0.11", features = ["v4_22", "gnome_50"] }
-adw = { package = "libadwaita", version = "0.9", features = ["v1_9"] }
+# The two features are the oldest GTK and libadwaita the window supports.
+# They hide newer functions from the compiler, and the `gui-min` job of
+# `ci.yml` checks them.
+gtk = { package = "gtk4", version = "0.11", features = ["v4_14"] }
+adw = { package = "libadwaita", version = "0.9", features = ["v1_5"] }
 # Image loading for the SNI IconPixmap. We render the SVG from
 # the GResource bundle at tray size and 2× for HiDPI.
 gdk-pixbuf = "0.22"
 
 once_cell = "1"
-parking_lot = "0.13"
+parking_lot = "0.12"
 rand = "0.10"
 flume = "0.12"
 cairo-rs = "0.22"

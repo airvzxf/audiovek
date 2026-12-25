@@ -16,7 +16,9 @@ use audiovek::{AudioState, BdAddr, DeviceStatus, PartyMode};
 use gtk::{glib, Box as GtkBox, Button, Image, Label, Orientation, StringList};
 
 use crate::app::model::{AppModel, AppMsg};
-use crate::app::widgets::{format_address, group_title, segmented_control, SenderExt};
+use crate::app::widgets::{
+    busy_spinner, format_address, group_title, segmented_control, SenderExt,
+};
 use crate::services::audio::{audio_quiet, watch_audio, PARTY_SAMPLE_RATE, QUIET_BEFORE_JOIN};
 use crate::services::swap::{self, SwapStage};
 use crate::t;
@@ -353,7 +355,7 @@ pub fn party_group(model: &AppModel, sender: &flume::Sender<AppMsg>) -> Option<g
         }
     }
     if busy {
-        let spinner = adw::Spinner::new();
+        let spinner = busy_spinner();
         spinner.set_valign(gtk::Align::Center);
         mode_row.add_suffix(&spinner);
     }
