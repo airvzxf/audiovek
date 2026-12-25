@@ -2058,12 +2058,12 @@ another headset connecting to the phone, and the app open on screen
 for 60 s.
 
 **Joining two speakers (party mode) uses places on both.** Measured on
-two speakers (firmware 4.0.1, 2026-12-24). Places used besides those of
-the laptop's own connections, on the speaker asked for the join (the
-first one) and on the one joined to it (the other one); a left and right
-swap asks the other one for the next join. The first two runs were made
-with no sound, the phone's Bluetooth off and both counts at zero before
-each one:
+two speakers (firmware 4.0.1, 2026-12-24; the last run, 2026-12-25).
+Places used besides those of the laptop's own connections, on the speaker
+asked for the join (the first one) and on the one joined to it (the other
+one); a left and right swap asks the other one for the next join. The
+first two runs were made with no sound, the phone's Bluetooth off and
+both counts at zero before each one:
 
 | Music source and client   | Joins and separations                             | On the first speaker         | On the other one                               |
 | ------------------------- | ------------------------------------------------- | ---------------------------- | ---------------------------------------------- |
@@ -2072,14 +2072,18 @@ each one:
 | phone, stereo             | 4 and 4; 3 joins by the swap                      | 8                            | 8 or 9: one channel may still have been open   |
 | laptop, command-line tool | 1 and 1                                           | 2                            | 2                                              |
 | laptop, desktop app       | 3 and 3; 2 joins in stereo, 1 of them by the swap | 7                            | 7                                              |
+| laptop, desktop app       | 3 and 3; 2 joins in stereo, both by the swap      | 6                            | 7                                              |
 
 So every join that finished left 2 places used on each speaker, however
-it ended, and took 4 on the first one while it lasted. In the last run
-each speaker had used one place more than that: 11 with those of the
-laptop's 2 connections. One of the two switched itself off one connection
-earlier than 2 places per connection and per join predict. In no run did
-a speaker use more than one place more. What uses that place is not
-known; the captures do not tell.
+it ended, and took 4 on the first one while it lasted. In the run before
+the last each speaker had used one place more than that: 11 with those of
+the laptop's 2 connections. One of the two switched itself off one
+connection earlier than 2 places per connection and per join predict. In
+the last run, with two swaps, it was still one place more at most: the
+first speaker had used exactly what its 3 connections and its joins
+account for, 12 in all, and the other one, one place more, 11 in all with
+its 2 connections. In no run did a speaker use more than one place more.
+What uses that place is not known; the captures do not tell.
 
 A join asked for while the other speaker was switched off got ERROR `0d`
 after 20.6 s and left 2 places used on the speaker asked for it (measured

@@ -89,6 +89,7 @@ fn no_reset_text(count: SessionCount) -> Option<String> {
 fn no_folder_text(reason: NoFolder) -> String {
     match reason {
         NoFolder::NotShared => t!("sessions-folder-not-shared"),
+        NoFolder::ReadOnly => t!("sessions-folder-read-only"),
         NoFolder::Unnamed => t!("sessions-no-folder"),
     }
 }
@@ -183,6 +184,11 @@ fn running_text(sessions: u32, waiting: bool) -> String {
     }
 }
 
+/// That a reset did not start, and why.
+fn not_started_text(reason: &str) -> String {
+    format!("{} {reason}", t!("sessions-failed-not-started"))
+}
+
 /// How the reset ended.
 fn end_text(result: &Result<audiovek::session_count::ResetEnd, ResetFailure>) -> String {
     match result {
@@ -193,10 +199,14 @@ fn end_text(result: &Result<audiovek::session_count::ResetEnd, ResetFailure>) ->
                 text.push_str(&t!("sessions-end-predicted", predicted = predicted));
             }
             text.push_str("\n\n");
-            text.push_str(&t!(
-                "sessions-end-charge",
-                max = sessions_left(0, OpenChannels::default())
-            ));
+            text.push_str(&if end.saved {
+                t!(
+                    "sessions-end-charge",
+                    max = sessions_left(0, OpenChannels::default())
+                )
+            } else {
+                t!("sessions-end-not-saved")
+            });
             text
         }
         Err(failure) => {
@@ -207,13 +217,12 @@ fn end_text(result: &Result<audiovek::session_count::ResetEnd, ResetFailure>) ->
                     t!("sessions-failed-still-on", max = RESET_MAX_SESSIONS)
                 }
                 ResetFailure::Stopped => t!("sessions-failed-stopped"),
-                // No session ran and there is no count to speak of.
+                // No session ran, so there is none that the count kept.
                 ResetFailure::NoFolder(reason) => {
-                    return format!(
-                        "{} {}",
-                        t!("sessions-failed-not-started"),
-                        no_folder_text(*reason)
-                    );
+                    return not_started_text(&no_folder_text(*reason));
+                }
+                ResetFailure::NotWritable(error) => {
+                    return not_started_text(&t!("sessions-not-writable", error = error.as_str()));
                 }
                 ResetFailure::Other(error) => t!("sessions-failed-other", error = error.as_str()),
             };
@@ -255,15 +264,25 @@ mod tests {
         assert_eq!(running_text(0, false), t!("sessions-progress-starting"));
         assert!(running_text(3, false).contains('3'));
         assert!(running_text(3, true).contains('3'));
-        let end = end_text(&Ok(ResetEnd {
-            left: 2,
-            predicted: Some(2),
-        }));
-        assert!(end.contains(&t!("sessions-end", left = 2)), "{end}");
-        assert!(
-            end.contains(&t!("sessions-end-predicted", predicted = 2)),
-            "{end}"
+        let charge = t!(
+            "sessions-end-charge",
+            max = sessions_left(0, OpenChannels::default())
         );
+        let not_saved = t!("sessions-end-not-saved");
+        for (saved, says, hides) in [(true, &charge, &not_saved), (false, &not_saved, &charge)] {
+            let end = end_text(&Ok(ResetEnd {
+                left: 2,
+                predicted: Some(2),
+                saved,
+            }));
+            assert!(end.contains(&t!("sessions-end", left = 2)), "{end}");
+            assert!(
+                end.contains(&t!("sessions-end-predicted", predicted = 2)),
+                "{end}"
+            );
+            assert!(end.contains(says), "{end}");
+            assert!(!end.contains(hides), "{end}");
+        }
         let stopped = end_text(&Err(ResetFailure::Stopped));
         assert!(
             stopped.ends_with(&t!("sessions-failed-count-kept")),
@@ -281,7 +300,8 @@ mod tests {
         // With a folder the reset is offered, also for an unknown count.
         assert_eq!(no_reset_text(count(None, None)), None);
         assert_eq!(no_reset_text(count(Some(2), None)), None);
-        let texts = [NoFolder::NotShared, NoFolder::Unnamed].map(|reason| {
+        let reasons = [NoFolder::NotShared, NoFolder::ReadOnly, NoFolder::Unnamed];
+        let texts = reasons.map(|reason| {
             let row = no_reset_text(count(None, Some(reason))).expect("a reason");
             let end = end_text(&Err(ResetFailure::NoFolder(reason)));
             assert!(end.contains(&row), "{end}");
@@ -290,5 +310,16 @@ mod tests {
             row
         });
         assert_ne!(texts[0], texts[1]);
+        assert_ne!(texts[1], texts[2]);
+        assert_ne!(texts[0], texts[2]);
+    }
+
+    #[test]
+    fn a_count_that_cannot_be_saved_stops_the_reset_before_it_starts() {
+        let failure = ResetFailure::NotWritable("/state/audiovek: no room".into());
+        let end = end_text(&Err(failure));
+        assert!(end.starts_with(&t!("sessions-failed-not-started")), "{end}");
+        assert!(end.contains("/state/audiovek: no room"), "{end}");
+        assert!(!end.contains(&t!("sessions-failed-count-kept")), "{end}");
     }
 }

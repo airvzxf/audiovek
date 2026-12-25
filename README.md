@@ -143,7 +143,7 @@ Sound:
   -m, --audio-mode <MODE>             Switch the audio mode (QC Ultra, QC45, QuietComfort Headphones (2nd Gen)). mode: its name (quiet, aware, immersion, …) or its slot index
       --save-mode <SETTINGS>          Create or change a custom audio mode (QC Ultra, QuietComfort Headphones (2nd Gen)), e.g. `name=Focus,nc=7,immersive=still,wind=off`. nc: 0..=10 (10 is the strongest). immersive: off, still, motion. wind: on (needs nc=10), off
       --delete-mode <MODE>            Delete a custom audio mode (QC Ultra, QuietComfort Headphones (2nd Gen)). mode: its name or its slot index
-      --audio-mode-favorites <MODES>  Set the favourite audio modes (QC Ultra, QuietComfort Headphones (2nd Gen)): at least one name or slot index, e.g. `quiet,aware` or `0,1`. The modes left out stop being favourites
+      --audio-mode-favorites <MODES>  Set the favourite audio modes (QC Ultra, QuietComfort Headphones (2nd Gen)): at least one name or slot index (at least two on the QC Ultra), e.g. `quiet,aware` or `0,1`. The modes left out stop being favourites
   -c, --noise-cancelling <LEVEL>      Change the noise-cancelling level. level: high, low, off. On the QC Ultra, QC45 and QuietComfort Headphones (2nd Gen), use --audio-mode instead. On the NC 700, level: off, high or 0..=10 (0 is off, as in the Bose Music app)
       --equalizer <BANDS>             Set equalizer bands (QC Ultra, QC45, QuietComfort Headphones (2nd Gen), NC 700), e.g. `bass=4,mid=0,treble=-3`. Each in -10..=10
       --immersive-audio <SETTING>     Immersive audio (QC Ultra). setting: off, still, motion
@@ -573,18 +573,21 @@ the CLI does not see the sessions the phone's Bose Connect app opens.
 A join uses places too, besides the sessions: the count takes 4 of the
 19 on each speaker while it lasts and gives 2 back when it ends. With
 the first join it also takes one spare place on each speaker, which stays
-until its count starts again: in one of the runs measured, both speakers
-had used one place more than their sessions and joins account for, and
-what uses it is not known. `--party-join` is refused, unless `--force` is
-given, when one of the speakers does not have enough free places for the
-join; the speaker the command connects to also needs those of the
-command's own session. The desktop app refuses "Join with…" and "Swap
-left/right" for the same reason.
+until its count starts again: in two of the six runs measured, a speaker
+had used one place more than its sessions and joins account for (both
+speakers in one run, only one of them in the other), and what uses it is
+not known. `--party-join` is refused, unless `--force` is given, when
+one of the speakers does not have enough free places for the join; the
+speaker the command connects to also needs those of the command's own
+session. The desktop app refuses "Join with…" and "Swap left/right" for
+the same reason.
 The desktop app shares this count: the speaker's page shows it and can
 reset it, and the window refuses the last session unless "Connect
 anyway" is clicked. The window's connection is one session while it
-stays open. The Flatpak reaches only `~/.local/state/audiovek`; when
-`XDG_STATE_HOME` is set elsewhere, share that folder with it:
+stays open. The Flatpak reaches only `~/.local/state/audiovek`; without
+that permission, or with a read-only one, the window counts nothing and
+the speaker's page says why. When `XDG_STATE_HOME` is set elsewhere,
+share that folder with it:
 
 ```bash
 flatpak override --user --filesystem="$XDG_STATE_HOME/audiovek:create" \

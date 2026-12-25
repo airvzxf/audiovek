@@ -57,6 +57,10 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 * Library (breaking): `Feature::ALL` grows from 15 to 16 features, so its
   type is now `[Feature; 16]`.
+* Library (breaking): `session_count::ResetEnd` has a new public field,
+  `saved`: whether the count was saved as zero at the end of the reset.
+  Code that takes a `ResetEnd` apart without `..`, or builds one, has to
+  name it.
 * Desktop app: with a phone as the music source, swapping left and right
   disconnects this computer's audio from the speaker once more, right
   before the speakers join again. Until now the last time was about a
@@ -76,10 +80,11 @@ the project uses [Semantic Versioning](https://semver.org/).
   the separation or its party mode reads off. A speaker found joined by
   another program, such as the phone's app, is counted too. The first
   join also counts one spare place on each speaker, which stays until its
-  count starts again: in one of the five runs measured, each speaker had
-  used one place more than its sessions and joins account for, and what
-  uses it is not known. A count too high only warns too early; one too
-  low switches the speaker off.
+  count starts again: in two of the six runs measured, a speaker had used
+  one place more than its sessions and joins account for (both speakers in
+  one run, only one of them in the other), and what uses it is not known.
+  A count too high only warns too early; one too low switches the speaker
+  off.
   `--party-join` is refused when a speaker does not have enough free
   places for the join, or the one it connects to for that connection
   too, unless `--force` is given, and so are the desktop app's join and
@@ -98,18 +103,36 @@ the project uses [Semantic Versioning](https://semver.org/).
   with nothing saved.
 * The desktop app no longer offers to reset the session count when
   there is no folder to keep it in: in the Flatpak, when the folder is
-  not shared with it; elsewhere, with neither `XDG_STATE_HOME` nor
-  `HOME` set. The speaker's page says why instead. A reset asked from a
-  page that is out of date is refused before the window closes its
-  connection: it used to switch the speaker off and then say that its
-  count started from zero, with nothing saved.
+  not shared with it or is shared read-only; elsewhere, with neither
+  `XDG_STATE_HOME` nor `HOME` set. The speaker's page says why instead. A
+  reset asked from a page that is out of date is refused before the
+  window closes its connection: it used to switch the speaker off and
+  then say that its count started from zero, with nothing saved.
+* The Flatpak no longer counts sessions in a folder that is not the
+  computer's. When the permission for `~/.local/state/audiovek` is taken
+  away, Flatpak leaves an empty folder there: the window took it as the
+  shared one, counted in it and offered the reset, and the count was gone
+  when the window closed. With a read-only folder the window showed a
+  count without its own session, one session too many. It now counts
+  nothing in either case.
 * `--reset-sessions` also refuses to run when it cannot save the session
   count in its folder, such as one on a read-only or full disk, and
   says which path failed and why. It finds out with a real write that
   changes no count (`SessionStore::check_writable`, new in the library)
   before it asks for confirmation and before it connects to the
   speaker: it used to switch the speaker off and then say that its
-  count started from zero, with nothing saved.
+  count started from zero, with nothing saved. The desktop app does the
+  same check once the reset is confirmed and before the window closes its
+  connection: no session runs, the dialog says why, and the page keeps
+  its count and its button.
+* When only the last save of a reset fails, with the speaker already
+  switched off, the command-line tool and the desktop app say that the
+  count could not be saved. Both used to say that it starts from zero,
+  and it did not. `--reset-sessions` now ends with an error that tells
+  how to correct the count file without spending sessions. In the desktop
+  app, the reset's dialog says that the count was not saved, and the
+  speaker's page shows no count until the next read, instead of 0 places
+  used.
 * Media keys, connecting, disconnecting and removing a paired device,
   and joining and leaving party mode no longer wait for ever for a
   device that keeps sending other packets and never the result. The time

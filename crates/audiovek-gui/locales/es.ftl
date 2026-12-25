@@ -329,6 +329,8 @@ sessions-reset-subtitle = Abre sesiones hasta que la bocina se apague sola; desp
 sessions-reset-button = Reiniciar
 sessions-no-folder = No hay ninguna carpeta donde guardar la cuenta, así que la cuenta no puede empezar desde cero.
 sessions-folder-not-shared = La carpeta donde se guarda la cuenta no está compartida con esta app de Flatpak, así que la cuenta no puede empezar desde cero.
+sessions-folder-read-only = Esta app de Flatpak solo puede leer la carpeta donde se guarda la cuenta, así que la cuenta no puede empezar desde cero.
+sessions-not-writable = La cuenta no se puede guardar, así que no puede empezar desde cero: { $error }
 sessions-reset-dialog-title = ¿Reiniciar la cuenta de sesiones?
 sessions-reset-dialog-body = AudioVek abre sesiones en “{ $name }” hasta que se apague sola (se rinde tras { $max }), para que su cuenta empiece desde cero. Después hay que ponerla a cargar y encenderla con su botón. Tarda unos minutos.
 sessions-reset-confirm = Reiniciar
@@ -352,6 +354,7 @@ sessions-end = { $left ->
 }
 sessions-end-predicted = La cuenta de aquí decía como máximo { $predicted }.
 sessions-end-charge = Ponla a cargar y enciéndela con su botón: su cuenta empieza desde cero, con { $max } sesiones como máximo.
+sessions-end-not-saved = La cuenta no se pudo guardar, así que aquí no empieza desde cero y puede seguir diciendo que no quedan sesiones. Pon la bocina a cargar y enciéndela con su botón.
 sessions-failed-not-answering = La bocina nunca respondió: ¿está encendida y al alcance?
 sessions-failed-still-connected = Nada llegó a la bocina en varios minutos, y aun así Bluetooth la reporta conectada.
 sessions-failed-still-on = La bocina seguía encendida tras { $max } sesiones.
