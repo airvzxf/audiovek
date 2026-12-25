@@ -127,8 +127,9 @@ struct Cli {
     )]
     device_bd_addr: bool,
 
-    /// Switch the audio mode (QC Ultra, QC45). mode: its name (quiet,
-    /// aware, immersion, …) or its slot index.
+    /// Switch the audio mode (QC Ultra, QC45, QuietComfort Headphones
+    /// (2nd Gen)). mode: its name (quiet, aware, immersion, …) or its slot
+    /// index.
     #[arg(
         help_heading = "Sound",
         short = 'm',
@@ -138,7 +139,8 @@ struct Cli {
     )]
     audio_mode: Option<String>,
 
-    /// Create or change a custom audio mode (QC Ultra), e.g.
+    /// Create or change a custom audio mode (QC Ultra, QuietComfort
+    /// Headphones (2nd Gen)), e.g.
     /// `name=Focus,nc=7,immersive=still,wind=off`. nc: 0..=10 (10 is the
     /// strongest). immersive: off, still, motion. wind: on (needs nc=10), off.
     #[arg(
@@ -149,7 +151,8 @@ struct Cli {
     )]
     save_mode: Option<String>,
 
-    /// Delete a custom audio mode (QC Ultra). mode: its name or its slot index.
+    /// Delete a custom audio mode (QC Ultra, QuietComfort Headphones (2nd
+    /// Gen)). mode: its name or its slot index.
     #[arg(
         help_heading = "Sound",
         long = "delete-mode",
@@ -170,8 +173,9 @@ struct Cli {
     audio_mode_favorites: Option<String>,
 
     /// Change the noise-cancelling level. level: high, low, off. On
-    /// the QC Ultra and QC45, use --audio-mode instead. On the NC 700,
-    /// level: off, high or 0..=10 (0 is off, as in the Bose Music app).
+    /// the QC Ultra, QC45 and QuietComfort Headphones (2nd Gen), use
+    /// --audio-mode instead. On the NC 700, level: off, high or 0..=10 (0
+    /// is off, as in the Bose Music app).
     #[arg(
         help_heading = "Sound",
         short = 'c',
@@ -181,7 +185,8 @@ struct Cli {
     )]
     noise_cancelling: Option<String>,
 
-    /// Set equalizer bands (QC Ultra, QC45, NC 700), e.g. `bass=4,mid=0,treble=-3`. Each in -10..=10.
+    /// Set equalizer bands (QC Ultra, QC45, QuietComfort Headphones (2nd Gen), NC 700), e.g.
+    /// `bass=4,mid=0,treble=-3`. Each in -10..=10.
     #[arg(
         help_heading = "Sound",
         long = "equalizer",
@@ -355,9 +360,9 @@ struct Cli {
     )]
     watch: Option<u64>,
 
-    /// Touch-and-hold shortcut of the right earcup (QC Ultra, QC45, NC 700) or Action button (QC35
-    /// II). action: battery, immersive, assistant, noise-cancelling (QC35 II), spotify, wake-word
-    /// (NC 700), off.
+    /// Touch-and-hold shortcut of the right earcup (QC Ultra, QC45, QuietComfort Headphones (2nd
+    /// Gen), NC 700) or Action button (QC35 II). action: battery, immersive, assistant,
+    /// noise-cancelling (QC35 II), spotify, wake-word (NC 700), off.
     #[arg(
         help_heading = "Settings",
         long = "shortcut",
@@ -511,8 +516,8 @@ struct Cli {
     )]
     yes: bool,
 
-    /// Run the command even when the count says its session switches
-    /// the SoundLink Color II off.
+    /// Run the command even when the count says its session or its join
+    /// switches a SoundLink Color II off.
     #[arg(help_heading = "Session count (SoundLink Color II)", long = "force")]
     force: bool,
 }
@@ -615,12 +620,24 @@ fn dispatch(cli: Cli) -> Result<()> {
              from BlueZ, which runs only on Linux"
         );
     }
+    // A wrong address must not cost a session.
+    let peer_text = cli.party_join.as_deref().or(cli.party_leave.as_deref());
+    let peer = peer_text.map(parse_address).transpose()?;
     let mut counter = sessions::Counter::for_device(&cli.address, cli.sessions);
+    // A join takes places on the other speaker too.
+    let peer_counter = peer_text.and_then(|peer| sessions::Counter::for_device(peer, false));
+    if cli.party_join.is_some() {
+        sessions::Join::new(counter.as_ref(), peer_counter.as_ref(), cli.force).check()?;
+    }
     if !(cli.sessions || cli.reset_sessions) {
         if let Some(counter) = &mut counter {
+            if cli.party_join.is_some() {
+                counter.will_join();
+            }
             counter.check(cli.force)?;
         }
     }
+    let join = sessions::Join::new(counter.as_ref(), peer_counter.as_ref(), cli.force);
     let open_uncounted = || match cli.channel {
         Some(channel) => BoseDevice::open_channel(&cli.address, channel),
         None => BoseDevice::open(&cli.address),
@@ -734,29 +751,39 @@ fn dispatch(cli: Cli) -> Result<()> {
     } else if let Some(addr) = cli.remove_device.as_deref() {
         let addr = parse_address(addr)?;
         do_paired_op_verify(&mut device, "remove", addr, |d, a| d.remove_device(a))?;
-    } else if let Some(peer) = cli.party_join.as_deref() {
-        let peer = parse_address(peer)?;
+    } else if let (Some(peer), true) = (peer, cli.party_join.is_some()) {
         let source = match cli.party_source.as_deref() {
             Some(addr) => parse_address(addr)?,
             None => parse_address(&bluez::adapter_address()?)?,
         };
         require(&mut device, Feature::PartyMode, x)?;
-        device.join_party(peer, source)?;
+        join.join(|sent| device.join_party_tracked(peer, source, sent))?;
         println!("Joined {}; party mode", format_address(&peer));
-    } else if let Some(peer) = cli.party_leave.as_deref() {
-        let peer = parse_address(peer)?;
+    } else if let Some(peer) = peer {
         require(&mut device, Feature::PartyMode, x)?;
-        device.leave_party(peer)?;
-        println!("Separated {}", format_address(&peer));
+        let confirmed = join.separate(|| device.leave_party_confirmed(peer))?;
+        println!("{}", describe_separation(confirmed, &cli.address, &peer));
     } else if let Some(mode) = cli.party_mode.as_deref() {
         require(&mut device, Feature::PartyMode, x)?;
-        match mode {
-            "status" => {}
-            "party" => device.set_party_mode(PartyMode::Party)?,
-            "stereo" => device.set_party_mode(PartyMode::Stereo)?,
+        let switched = match mode {
+            "status" => Ok(()),
+            "party" => device.set_party_mode(PartyMode::Party),
+            "stereo" => device.set_party_mode(PartyMode::Stereo),
             other => bail!("invalid party mode: {other} (status, party, stereo)"),
+        };
+        let mut read_mode = || match &counter {
+            Some(counter) => counter.read_mode(|| device.party_mode()),
+            None => device.party_mode(),
+        };
+        if let Err(e) = switched {
+            // A speaker that did not switch may not be joined any more:
+            // its count needs the mode.
+            if matches!(e, BoseError::UnconfirmedValue { .. }) {
+                let _ = read_mode();
+            }
+            return Err(e.into());
         }
-        println!("Party mode: {}", party_mode_name(device.party_mode()?));
+        println!("Party mode: {}", party_mode_name(read_mode()?));
     } else if let Some(mode) = cli.audio_mode.as_deref() {
         do_set_audio_mode(&mut device, mode, x)?;
     } else if let Some(settings) = cli.save_mode.as_deref() {
@@ -1981,6 +2008,19 @@ fn media_key_name(key: MediaKey, by_state: bool) -> &'static str {
     }
 }
 
+/// What `--party-leave` prints, by whether the `speaker` it talked to
+/// confirmed that it separated `peer`.
+fn describe_separation(confirmed: bool, speaker: &str, peer: &BdAddr) -> String {
+    let peer = format_address(peer);
+    if confirmed {
+        return format!("Separated {peer}");
+    }
+    format!(
+        "The speaker did not confirm that it separated {peer}: `audiovek {speaker} --party-mode \
+         status` says whether it is still joined, and corrects its session count"
+    )
+}
+
 fn party_mode_name(mode: PartyMode) -> &'static str {
     match mode {
         PartyMode::Off => "off",
@@ -2020,6 +2060,19 @@ fn describe_music(status: &audiovek::MusicStatus) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_separation_the_speaker_did_not_confirm_is_not_told_as_done() {
+        let peer = super::parse_address("11:22:33:44:55:66").unwrap();
+        let text = |confirmed| super::describe_separation(confirmed, "AA:BB:CC:DD:EE:FF", &peer);
+        assert_eq!(text(true), "Separated 11:22:33:44:55:66");
+        let unconfirmed = text(false);
+        assert!(unconfirmed.contains("did not confirm"), "{unconfirmed}");
+        assert!(
+            unconfirmed.contains("`audiovek AA:BB:CC:DD:EE:FF --party-mode status`"),
+            "{unconfirmed}"
+        );
+    }
+
     #[test]
     fn the_media_key_sent_is_named_by_what_it_does() {
         use audiovek::MediaKey;

@@ -140,12 +140,12 @@ Device information:
       --audio-state       Print how BlueZ sees the device's audio link to this computer, without opening a Bose connection
 
 Sound:
-  -m, --audio-mode <MODE>             Switch the audio mode (QC Ultra, QC45). mode: its name (quiet, aware, immersion, …) or its slot index
-      --save-mode <SETTINGS>          Create or change a custom audio mode (QC Ultra), e.g. `name=Focus,nc=7,immersive=still,wind=off`. nc: 0..=10 (10 is the strongest). immersive: off, still, motion. wind: on (needs nc=10), off
-      --delete-mode <MODE>            Delete a custom audio mode (QC Ultra). mode: its name or its slot index
+  -m, --audio-mode <MODE>             Switch the audio mode (QC Ultra, QC45, QuietComfort Headphones (2nd Gen)). mode: its name (quiet, aware, immersion, …) or its slot index
+      --save-mode <SETTINGS>          Create or change a custom audio mode (QC Ultra, QuietComfort Headphones (2nd Gen)), e.g. `name=Focus,nc=7,immersive=still,wind=off`. nc: 0..=10 (10 is the strongest). immersive: off, still, motion. wind: on (needs nc=10), off
+      --delete-mode <MODE>            Delete a custom audio mode (QC Ultra, QuietComfort Headphones (2nd Gen)). mode: its name or its slot index
       --audio-mode-favorites <MODES>  Set the favourite audio modes (QC Ultra, QuietComfort Headphones (2nd Gen)): at least one name or slot index, e.g. `quiet,aware` or `0,1`. The modes left out stop being favourites
-  -c, --noise-cancelling <LEVEL>      Change the noise-cancelling level. level: high, low, off. On the QC Ultra and QC45, use --audio-mode instead. On the NC 700, level: off, high or 0..=10 (0 is off, as in the Bose Music app)
-      --equalizer <BANDS>             Set equalizer bands (QC Ultra, QC45, NC 700), e.g. `bass=4,mid=0,treble=-3`. Each in -10..=10
+  -c, --noise-cancelling <LEVEL>      Change the noise-cancelling level. level: high, low, off. On the QC Ultra, QC45 and QuietComfort Headphones (2nd Gen), use --audio-mode instead. On the NC 700, level: off, high or 0..=10 (0 is off, as in the Bose Music app)
+      --equalizer <BANDS>             Set equalizer bands (QC Ultra, QC45, QuietComfort Headphones (2nd Gen), NC 700), e.g. `bass=4,mid=0,treble=-3`. Each in -10..=10
       --immersive-audio <SETTING>     Immersive audio (QC Ultra). setting: off, still, motion
   -e, --self-voice <LEVEL>            Change the self-voice level. level: high, medium, low, off
       --nc-favorites <LEVELS>         Set the three noise-cancelling favourites (NC 700), e.g. `10,5,0` (0 is off, 10 is the strongest)
@@ -166,7 +166,7 @@ Settings:
       --auto-answer <SWITCH>      Answer calls by putting the headphones on (QC Ultra). switch: on, off
       --remember-mode <SWITCH>    Start in the last audio mode used (QC Ultra, QC45) or at the last noise-cancelling step (NC 700). switch: on, off
       --motion-auto-off <SWITCH>  Switch off after an hour without motion (NC 700). switch: on, off
-      --shortcut <ACTION>         Touch-and-hold shortcut of the right earcup (QC Ultra, QC45, NC 700) or Action button (QC35 II). action: battery, immersive, assistant, noise-cancelling (QC35 II), spotify, wake-word (NC 700), off
+      --shortcut <ACTION>         Touch-and-hold shortcut of the right earcup (QC Ultra, QC45, QuietComfort Headphones (2nd Gen), NC 700) or Action button (QC35 II). action: battery, immersive, assistant, noise-cancelling (QC35 II), spotify, wake-word (NC 700), off
 
 Advanced:
       --watch <SECONDS>    Print what the device sends on its own (button presses, battery, setting changes) for this many seconds
@@ -192,7 +192,7 @@ Session count (SoundLink Color II):
       --sessions        Print how many sessions a SoundLink Color II has left before it switches itself off, without connecting. Every command is one session
       --reset-sessions  Open sessions on a SoundLink Color II until it switches itself off, so that its count starts from zero. It then has to be put on charge and switched on with its button. Asks first
       --yes             Do not ask before --reset-sessions
-      --force           Run the command even when the count says its session switches the SoundLink Color II off
+      --force           Run the command even when the count says its session or its join switches a SoundLink Color II off
 ```
 
 When a device is connected but this computer has no audio stream to
@@ -570,6 +570,16 @@ starts from zero; do it before a party-mode session, with the speaker
 on charge. The count is kept in `~/.local/state/audiovek/session-count`
 (`$XDG_STATE_HOME/audiovek` when that is set). It is an upper bound:
 the CLI does not see the sessions the phone's Bose Connect app opens.
+A join uses places too, besides the sessions: the count takes 4 of the
+19 on each speaker while it lasts and gives 2 back when it ends. With
+the first join it also takes one spare place on each speaker, which stays
+until its count starts again: in one of the runs measured, both speakers
+had used one place more than their sessions and joins account for, and
+what uses it is not known. `--party-join` is refused, unless `--force` is
+given, when one of the speakers does not have enough free places for the
+join; the speaker the command connects to also needs those of the
+command's own session. The desktop app refuses "Join with…" and "Swap
+left/right" for the same reason.
 The desktop app shares this count: the speaker's page shows it and can
 reset it, and the window refuses the last session unless "Connect
 anyway" is clicked. The window's connection is one session while it

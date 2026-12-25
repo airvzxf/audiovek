@@ -374,6 +374,8 @@ pub fn party_group(model: &AppModel, sender: &flume::Sender<AppMsg>) -> Option<g
     if let Some(error) = &model.party_error {
         let row = adw::ActionRow::new();
         row.set_title(&t!("party-error"));
+        // It can hold the name of a speaker.
+        row.set_use_markup(false);
         row.set_subtitle(error);
         row.set_subtitle_lines(0);
         let icon = Image::from_icon_name("dialog-error-symbolic");

@@ -18,7 +18,7 @@ use anyhow::{anyhow, bail, Result};
 use parking_lot::Mutex;
 
 use audiovek::session_count::{
-    sessions_left, OpenChannels, OpenError, ResetEnd, PLACES_PER_SESSION,
+    sessions_left, JoinError, OpenChannels, OpenError, ResetEnd, PLACES_PER_SESSION,
 };
 use audiovek::types::Device as DeviceInfo;
 use audiovek::{
@@ -1074,6 +1074,11 @@ struct RealInner {
     /// The device sent a volume at the last look: its volume may still
     /// be changing.
     volume_settling: bool,
+    /// A join was sent since a snapshot last read the party mode. The
+    /// speakers may still finish it, even one that failed, so the next
+    /// snapshot that reads the mode does not end it in the session count
+    /// when it finds them not joined.
+    join_asked: bool,
 }
 
 impl Default for RealService {
@@ -1137,13 +1142,17 @@ impl RealService {
 
     /// Every getter a snapshot needs, over one connection.
     fn read_snapshot(&self) -> Result<DeviceSnapshot> {
-        let text = self.inner.lock().address.clone().unwrap_or_default();
+        let (text, join_asked) = {
+            let inner = self.inner.lock();
+            (inner.address.clone().unwrap_or_default(), inner.join_asked)
+        };
+        let mut mode_read = false;
         let audio = crate::services::bluetooth::audio_state(&text);
         let audio_rate = crate::services::bluetooth::audio_sample_rate(&text);
         let address = BdAddr::from_canonical(&text).unwrap_or(BdAddr::ANY);
         let mut local_source_max = None;
         let experimental = self.experimental.load(Ordering::Relaxed);
-        let mut snapshot = self.with_device(|dev| {
+        let result = self.with_device(|dev| {
             let (device_id, _index) = dev.device_id()?;
             let status = dev.device_status()?;
             let firmware = dev.firmware_version()?;
@@ -1170,7 +1179,10 @@ impl RealService {
                 .as_deref()
                 .and_then(BdAddr::from_canonical);
             let capabilities = capability_for(device_id, experimental);
-            let party_mode = read_feature(capabilities.party_mode, || dev.party_mode())?;
+            let party_mode = read_feature(capabilities.party_mode, || {
+                read_party_mode(dev, &text, join_asked)
+            })?;
+            mode_read = party_mode.is_some();
             let pairing = read_feature(capabilities.pairing_toggle, || dev.pairing())?;
             let self_voice = read_feature(capabilities.self_voice, || dev.self_voice())?;
             let shortcut = read_feature(capabilities.shortcut, || dev.shortcut())?;
@@ -1210,8 +1222,14 @@ impl RealService {
                 avrcp_player,
                 sessions: None,
             })
-        })?;
-        // After the opening, which counts a session.
+        });
+        // Also when the snapshot failed after it.
+        if mode_read {
+            self.inner.lock().join_asked = false;
+        }
+        let mut snapshot = result?;
+        // After the opening, which counts a session, and the party mode,
+        // which can end a join or show a new one.
         snapshot.sessions = sessions::count(&text);
         self.inner.lock().local_source_max = local_source_max;
         Ok(snapshot)
@@ -1234,17 +1252,63 @@ fn open_counted(address: &str, refuse_last: bool) -> Result<BoseDevice> {
     let Some(counter) = sessions::counter(address) else {
         return Ok(BoseDevice::open(address)?);
     };
-    let warn = |e: &std::io::Error| {
-        tracing::warn!(target: "sessions", "cannot update the session count: {e}");
-    };
     counter
         .sessions
-        .open(refuse_last, || BoseDevice::open(address), warn)
+        .open(refuse_last, || BoseDevice::open(address), sessions::warn)
         .map_err(|e| match e {
             // The callers look for the device's own errors.
             OpenError::Device(e) => anyhow::Error::from(e),
             e => anyhow::Error::from(e),
         })
+}
+
+/// The party mode of the speaker at `address`, open as `dev`, correcting
+/// its session count with it. `after_join`: see
+/// [`audiovek::session_count::SessionCounter::read_mode`].
+fn read_party_mode(dev: &mut BoseDevice, address: &str, after_join: bool) -> BoseResult<PartyMode> {
+    match sessions::counter(address) {
+        Some(counter) => {
+            counter
+                .sessions
+                .read_mode(after_join, || dev.party_mode(), sessions::warn)
+        }
+        None => dev.party_mode(),
+    }
+}
+
+/// Switch the speaker at `address`, open as `dev`, to party or stereo
+/// mode. When it does not, it may not be joined any more: its session
+/// count needs the mode it is in. After a switch, the snapshot reads it.
+fn switch_party_mode(dev: &mut BoseDevice, address: &str, mode: PartyMode) -> BoseResult<()> {
+    let result = dev.set_party_mode(mode);
+    if matches!(result, Err(BoseError::UnconfirmedValue { .. })) {
+        if let Err(e) = read_party_mode(dev, address, false) {
+            tracing::debug!(target: "party", "read the mode after the switch: {e}");
+        }
+    }
+    result
+}
+
+/// `result` for [`RealService::with_device`], which looks at the errors
+/// of the device: a refusal of the session count is not one.
+fn device_error<T>(result: Result<T, JoinError>) -> BoseResult<Result<T, JoinError>> {
+    match result {
+        Err(JoinError::Device(e)) => Err(e),
+        other => Ok(other),
+    }
+}
+
+/// How the first step of a swap ended, from what [`device_error`] left of
+/// it: a refusal of the session count came before the separation, so its
+/// error must not read as a separation that failed.
+fn separated_to_swap(result: Result<Result<bool, JoinError>>) -> Result<()> {
+    match result {
+        Ok(Ok(_)) => Ok(()),
+        Ok(Err(refused)) => {
+            Err(anyhow::Error::from(refused).context("refused before separating the speakers"))
+        }
+        Err(e) => Err(e.context("separate the speakers")),
+    }
 }
 
 /// Errors after which the socket can no longer be trusted.
@@ -1673,7 +1737,7 @@ impl DeviceService for RealService {
                 .ok_or_else(|| anyhow!("cannot read this computer's Bluetooth address"))?,
         };
         let experimental = self.experimental.load(Ordering::Relaxed);
-        self.set_and_read(|dev| {
+        self.join_counted(peer, source, |dev| {
             require_party_mode(dev, experimental)?;
             let own = retry_late(|| dev.device_bd_addr())?;
             if peer == source || own == peer {
@@ -1683,23 +1747,28 @@ impl DeviceService for RealService {
                     "the other speaker's address is this speaker's or the source's".into(),
                 ));
             }
-            dev.join_party(peer, source)
-        })
+            Ok(())
+        })?;
+        self.read_snapshot()
     }
 
     fn leave_party(&self, peer: BdAddr) -> Result<DeviceSnapshot> {
         let experimental = self.experimental.load(Ordering::Relaxed);
+        let address = self.inner.lock().address.clone().unwrap_or_default();
         self.set_and_read(|dev| {
             require_party_mode(dev, experimental)?;
-            dev.leave_party(peer)
+            sessions::join_counter(&address, peer)
+                .separate(|| dev.leave_party_confirmed(peer), sessions::warn)
+                .map(drop)
         })
     }
 
     fn set_party_mode(&self, mode: PartyMode) -> Result<DeviceSnapshot> {
         let experimental = self.experimental.load(Ordering::Relaxed);
+        let address = self.inner.lock().address.clone().unwrap_or_default();
         self.set_and_read(|dev| {
             require_party_mode(dev, experimental)?;
-            dev.set_party_mode(mode)
+            switch_party_mode(dev, &address, mode)
         })
     }
 
@@ -1744,6 +1813,37 @@ fn drop_audio_profiles(address: &str) {
 }
 
 impl RealService {
+    /// Once `check` passes, ask the speaker in use to join `peer`, with
+    /// the music from `source`, and count the places that takes on both
+    /// ([`JoinError::NoPlaces`] when one lacks them).
+    fn join_counted(
+        &self,
+        peer: BdAddr,
+        source: BdAddr,
+        check: impl FnOnce(&mut BoseDevice) -> BoseResult<()>,
+    ) -> Result<()> {
+        let address = self.inner.lock().address.clone().unwrap_or_default();
+        let mut join_sent = false;
+        let result = self.with_device(|dev| {
+            check(dev)?;
+            device_error(sessions::join_counter(&address, peer).join(
+                true,
+                |sent| {
+                    let result = dev.join_party_tracked(peer, source, sent);
+                    join_sent = *sent;
+                    result
+                },
+                sessions::warn,
+            ))
+        });
+        // Also when it failed; `with_device` held the lock until here.
+        if join_sent {
+            self.inner.lock().join_asked = true;
+        }
+        result??;
+        Ok(())
+    }
+
     /// The steps of [`DeviceService::swap_stereo`], in the order that
     /// worked on two SoundLink Color II (firmware 4.0.1) with this
     /// computer and with a phone as the source.
@@ -1765,13 +1865,16 @@ impl RealService {
         tracing::info!(target: "party", "swapping left and right: {old} joins {new}");
 
         // Over the connection open now: a speaker that plays a phone's
-        // music in party mode accepts no new connection.
+        // music in party mode accepts no new connection. Refused when the
+        // session count says that the join below would be.
         swap::set_stage(Some(SwapStage::Leaving));
-        self.with_device(|dev| {
+        separated_to_swap(self.with_device(|dev| {
             require_party_mode(dev, experimental)?;
-            dev.leave_party(peer)
-        })
-        .map_err(|e| e.context("separate the speakers"))?;
+            device_error(
+                sessions::join_counter(&old, peer)
+                    .separate_to_swap(|| dev.leave_party_confirmed(peer), sessions::warn),
+            )
+        }))?;
         std::thread::sleep(swap::AFTER_LEAVE);
 
         swap::set_stage(Some(SwapStage::Moving));
@@ -1804,9 +1907,8 @@ impl RealService {
             drop_audio_profiles(&new);
         }
         let source_address = source.unwrap_or(computer);
-        self.with_device(|dev| {
-            require_party_mode(dev, experimental)?;
-            dev.join_party(this_speaker, source_address)
+        self.join_counted(this_speaker, source_address, |dev| {
+            require_party_mode(dev, experimental)
         })
         .map_err(|e| moved(e.context(format!("join {old} to {new}"))))?;
 
@@ -1816,7 +1918,7 @@ impl RealService {
             std::thread::sleep(Duration::from_secs(1));
         }
         swap::set_stage(Some(SwapStage::Stereo));
-        self.with_device(|dev| dev.set_party_mode(PartyMode::Stereo))
+        self.with_device(|dev| switch_party_mode(dev, &new, PartyMode::Stereo))
             .map_err(|e| moved(e.context("switch to stereo mode")))?;
         tracing::info!(target: "party", "swapped: {new} plays the left channel, {old} the right");
         self.read_snapshot().map_err(moved)
@@ -2205,6 +2307,41 @@ mod tests {
         let svc = RealService::new();
         let err = svc.refresh().expect_err("no address yet");
         assert!(err.to_string().contains("connect first"), "{err}");
+    }
+
+    /// Without an address nothing opens, so no mode is read and no join is
+    /// sent.
+    #[test]
+    fn only_a_join_sent_and_a_mode_read_change_the_join_asked() {
+        let svc = RealService::new();
+        let peer = BdAddr::from_canonical(transport::demo::SPEAKER).expect("an address");
+        svc.join_counted(peer, BdAddr::ANY, |_| Ok(()))
+            .expect_err("no address yet");
+        assert!(!svc.inner.lock().join_asked, "the join was not sent");
+        svc.inner.lock().join_asked = true;
+        svc.refresh().expect_err("no address yet");
+        assert!(svc.inner.lock().join_asked, "no mode was read");
+    }
+
+    #[test]
+    fn a_swap_refused_by_the_count_does_not_read_as_a_failed_separation() {
+        let peer = BdAddr::from_canonical(transport::demo::SPEAKER).expect("an address");
+        let refused = device_error(Err(JoinError::NoPlaces(vec![peer]))).expect("a refusal");
+        let error = separated_to_swap(Ok(refused)).expect_err("refused");
+        let text = format!("{error:#}");
+        assert!(
+            text.starts_with("refused before separating the speakers: by the session count"),
+            "{text}"
+        );
+        // The window finds the speakers in it.
+        assert!(matches!(
+            error.downcast_ref(),
+            Some(JoinError::NoPlaces(speakers)) if *speakers == [peer]
+        ));
+
+        let failed = separated_to_swap(Err(BoseError::Closed.into())).expect_err("failed");
+        assert!(format!("{failed:#}").starts_with("separate the speakers: "));
+        separated_to_swap(Ok(Ok(false))).expect("not confirmed is no error");
     }
 
     #[test]

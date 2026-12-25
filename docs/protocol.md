@@ -2057,6 +2057,43 @@ not open channel 8 of this speaker in the cases tried: the speaker or
 another headset connecting to the phone, and the app open on screen
 for 60 s.
 
+**Joining two speakers (party mode) uses places on both.** Measured on
+two speakers (firmware 4.0.1, 2026-12-24). Places used besides those of
+the laptop's own connections, on the speaker asked for the join (the
+first one) and on the one joined to it (the other one); a left and right
+swap asks the other one for the next join. The first two runs were made
+with no sound, the phone's Bluetooth off and both counts at zero before
+each one:
+
+| Music source and client   | Joins and separations                             | On the first speaker         | On the other one                               |
+| ------------------------- | ------------------------------------------------- | ---------------------------- | ---------------------------------------------- |
+| laptop, party mode only   | 4 and 4                                           | 8                            | 8                                              |
+| laptop, party mode only   | 4 and 3                                           | 10, still joined (seen once) | 8, after the first one had switched itself off |
+| phone, stereo             | 4 and 4; 3 joins by the swap                      | 8                            | 8 or 9: one channel may still have been open   |
+| laptop, command-line tool | 1 and 1                                           | 2                            | 2                                              |
+| laptop, desktop app       | 3 and 3; 2 joins in stereo, 1 of them by the swap | 7                            | 7                                              |
+
+So every join that finished left 2 places used on each speaker, however
+it ended, and took 4 on the first one while it lasted. In the last run
+each speaker had used one place more than that: 11 with those of the
+laptop's 2 connections. One of the two switched itself off one connection
+earlier than 2 places per connection and per join predict. In no run did
+a speaker use more than one place more. What uses that place is not
+known; the captures do not tell.
+
+A join asked for while the other speaker was switched off got ERROR `0d`
+after 20.6 s and left 2 places used on the speaker asked for it (measured
+once). While a join lasts, the joined speaker does not answer the laptop
+(2 tries of 2, 17 s of waiting).
+
+Not measured: what a join takes on the joined speaker while it lasts,
+whether the 2 that stay are used at the join or at the separation, and
+music playing. The library counts 4 places on both speakers while a join
+lasts, in those cases too, and one spare place on each speaker, once, with
+the first join since its count started: a count too high only warns too
+early, and one too low switches the speaker off (see
+`session_count::JoinCounter`).
+
 After it powers on again from that switch-off, the speaker answers no
 request until a client sends the handshake (`00 01 01 00`): 8
 connections that sent only a battery query got no reply. Once one
