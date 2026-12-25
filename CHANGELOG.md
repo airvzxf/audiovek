@@ -68,6 +68,10 @@ the project uses [Semantic Versioning](https://semver.org/).
   could drop this computer at the join. It is a precaution: in the two
   swaps measured with a phone, no audio link was opened again before the
   join.
+* Desktop app, for people who build it: it now needs GTK 4.14,
+  libadwaita 1.5 and Rust 1.92, instead of GTK 4.22, libadwaita 1.9 and
+  Rust 1.95. That adds Ubuntu 24.04, Linux Mint 22, Debian 13 and
+  Fedora 43. The packages still ask for the same versions as before.
 
 ### Fixed
 

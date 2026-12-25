@@ -5,11 +5,15 @@
 //!   - Content: A clamped, scrollable view (`AdwClamp` inside `GtkScrolledWindow`)
 //!     swapping between `OverviewPage` (the unified control center) and `MyBosePage` (laptop Bose manager).
 
+use std::cell::RefCell;
+
 use adw::prelude::*;
 use gtk::glib;
 
 use crate::app::model::{AppModel, AppMsg, Page};
-use crate::app::widgets::{build_header_bar, HeaderBarWidgets, MyBosePage, OverviewPage};
+use crate::app::widgets::{
+    build_header_bar, busy_spinner, HeaderBarWidgets, MyBosePage, OverviewPage,
+};
 
 /// Closure type used by [`build_root`] so the caller can rebuild
 /// the page content from anywhere (typically from the message
@@ -18,6 +22,8 @@ use crate::app::widgets::{build_header_bar, HeaderBarWidgets, MyBosePage, Overvi
 pub struct RenderHandle {
     rebuild: Box<dyn Fn()>,
     toasts: adw::ToastOverlay,
+    /// The last message shown, which may be gone already.
+    last_toast: RefCell<Option<adw::Toast>>,
 }
 
 impl RenderHandle {
@@ -34,7 +40,13 @@ impl RenderHandle {
         label.set_xalign(0.0);
         let toast = adw::Toast::new("");
         toast.set_custom_title(Some(&label));
-        self.toasts.dismiss_all();
+        // `ToastOverlay::dismiss_all` needs libadwaita 1.7. Its own
+        // statement, so that no borrow is alive while `dismiss` runs
+        // its handlers.
+        let old = self.last_toast.replace(Some(toast.clone()));
+        if let Some(old) = old {
+            old.dismiss();
+        }
         self.toasts.add_toast(toast);
     }
 }
@@ -110,6 +122,7 @@ fn build_render_handle(
 
     RenderHandle {
         toasts,
+        last_toast: RefCell::new(None),
         rebuild: Box::new(move || {
             let content_box = match content_box_weak.upgrade() {
                 Some(w) => w,
@@ -216,7 +229,7 @@ pub fn render_active_page(model: &AppModel, sender: &flume::Sender<AppMsg>) -> g
     let wrapper = gtk::Box::new(gtk::Orientation::Vertical, 12);
     let banner = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     banner.set_halign(gtk::Align::Center);
-    banner.append(&adw::Spinner::new());
+    banner.append(&busy_spinner());
     banner.append(&gtk::Label::new(Some(&crate::t!("device-busy"))));
     wrapper.append(&banner);
     page.set_sensitive(false);

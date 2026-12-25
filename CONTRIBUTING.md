@@ -65,12 +65,95 @@ Build and test with a local Rust toolchain, as described in the
 "Build and Installation" section of the [README][readme-build]. The
 pull request checks run the same commands.
 
+### Build the window
+
+The window (`crates/audiovek-gui`) needs GTK 4.14, libadwaita 1.5 and
+Rust 1.92, or newer. To work only on the library and the command line
+tool, none of this is needed: add `--exclude audiovek-gui` to the
+`cargo` commands with `--workspace`.
+
+| Distribution | Packages |
+| --- | --- |
+| Arch Linux, CachyOS, Manjaro | `sudo pacman -S --needed base-devel git rust gtk4 libadwaita` |
+| Debian 13, Ubuntu 24.04, Linux Mint 22, or newer | `sudo apt install build-essential git pkg-config libgtk-4-dev libadwaita-1-dev librsvg2-common` |
+| Fedora 43 or newer | `sudo dnf install gcc git cargo clippy rustfmt gtk4-devel libadwaita-devel` |
+| openSUSE Tumbleweed | `sudo zypper install gcc git cargo gtk4-devel libadwaita-devel glycin-loaders` |
+
+- The Rust of Debian 13, Ubuntu 24.04 and Linux Mint 22 is too old. Use
+  their package of rustup: `sudo apt install rustup`, then
+  `rustup default stable`. Ubuntu 26.04 has a new enough Rust:
+  `sudo apt install cargo rust-clippy rustfmt`. On any distribution you
+  can use [rustup][rustup] instead of its package of Rust.
+- Without `librsvg2-common` (`glycin-loaders` on openSUSE), five tests
+  fail with "Unrecognized image file format".
+
+Build it, test it and open it:
+
+```bash
+cargo build -p audiovek-gui --locked
+cargo test -p audiovek-gui --all-targets --locked
+AUDIOVEK_GUI_SIMULATOR=qc-ultra cargo run -p audiovek-gui
+```
+
+The last command opens the window with simulated headphones: no Bose
+device is needed. There are [more simulated devices][simulators]. Close
+an installed AudioVek first: both have the same application id, so the
+new one would only bring the open window to the front.
+
+New code has to stay within these versions: the compiler does not see
+newer functions of GTK and libadwaita, and CI checks the window with
+GTK 4.14, libadwaita 1.5 and Rust 1.92.
+
+#### On an older system
+
+Debian 12 and Ubuntu 22.04 have an older GTK. Build inside the GNOME SDK
+from Flathub. Flatpak has to be installed first
+(`sudo apt install flatpak`):
+
+```bash
+flatpak remote-add --user --if-not-exists flathub \
+  https://dl.flathub.org/repo/flathub.flatpakrepo
+flatpak install --user flathub org.gnome.Sdk//51 \
+  org.freedesktop.Sdk.Extension.rust-stable//26.08
+flatpak run --filesystem="$PWD" --share=network --command=sh org.gnome.Sdk//51 -c '
+  . /usr/lib/sdk/rust-stable/enable.sh
+  export CARGO_HOME="$PWD/target/flatpak-dev/cargo"
+  export CARGO_TARGET_DIR="$PWD/target/flatpak-dev"
+  cargo test -p audiovek-gui --all-targets --locked -- \
+    --skip renders_a_square --skip icon_renders_as --skip pixmap_'
+```
+
+It leaves out the seven tests that draw SVG icons: five of them cannot
+run inside the SDK, and the filters also catch two that could.
+
+To open the window with simulated headphones, without building a
+Flatpak:
+
+```bash
+flatpak run --filesystem="$PWD" --share=network --share=ipc \
+  --socket=wayland --socket=fallback-x11 --device=dri \
+  --own-name=io.github.airvzxf.audiovek \
+  --env=AUDIOVEK_GUI_SIMULATOR=qc-ultra --command=sh org.gnome.Sdk//51 -c '
+  . /usr/lib/sdk/rust-stable/enable.sh
+  export CARGO_HOME="$PWD/target/flatpak-dev/cargo"
+  export CARGO_TARGET_DIR="$PWD/target/flatpak-dev"
+  cargo run -p audiovek-gui --locked'
+```
+
+Without `--own-name` the window ends with "Failed to register", because
+the sandbox does not let it take its name on the session bus.
+
+That command has no access to Bluetooth. To install the window of your
+branch and use it with a real device, `packaging/flatpak/build-flatpak.sh`
+makes a Flatpak of it: see "Flatpak" in
+[`packaging/README.md`][packaging-flatpak].
+
 ### Build with Docker
 
 The `build` stage of the `Dockerfile` has the Rust toolchain and the
 BlueZ headers, so it can run the checks without installing Rust. It
-covers the library and the command line tool; the window needs GTK
-4.22 and libadwaita 1.9, which Debian does not ship yet.
+covers the library and the command line tool; the window is left out,
+because the image does not install the development files of GTK.
 
 ```bash
 docker build --target build -t audiovek-build .
@@ -102,3 +185,9 @@ To build only the release files, see "Docker" in the
 [fluent]: https://projectfluent.org/
 
 [readme-build]: ./README.md#build-and-installation
+
+[rustup]: https://rustup.rs/
+
+[simulators]: ./crates/audiovek-gui/README.md#simulated-device-developers-only
+
+[packaging-flatpak]: ./packaging/README.md#flatpak-flatpak

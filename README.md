@@ -87,11 +87,18 @@ let firmware = protocol::get_firmware_version(device.connection())?;
 
 ### Desktop app (`audiovek-gui`)
 
-Build from source (needs GTK 4.22 and libadwaita 1.9):
+Build from source (needs GTK 4.14, libadwaita 1.5 and Rust 1.92, or
+newer; [Build the window][build-window] has the packages of each
+distribution):
 
 ```bash
-cargo install --path crates/audiovek-gui
+cargo install --locked --path crates/audiovek-gui
 ```
+
+Without `--locked`, Cargo takes newer dependencies, which may need a
+newer Rust.
+
+[build-window]: CONTRIBUTING.md#build-the-window
 
 The app does not install anything into your home directory. Its
 notifications and tray icon carry their own icon; the launcher entry
@@ -285,7 +292,9 @@ The recipes live in `packaging/`; see `packaging/README.md`.
 ### Dependencies
 
 * Rust toolchain: 1.85 or newer for the library, 1.89 for the
-  command line tool, 1.95 for the window (tested on stable)
+  command line tool, 1.92 for the window (tested on stable)
+* GTK 4.14 and libadwaita 1.5 or newer, only for the window: see
+  [Build the window][build-window]
 * `pkg-config`
 * BlueZ headers
     * `bluez-libs` on Arch Linux
@@ -311,11 +320,14 @@ cargo build --workspace --release --locked
 ./target/release/audiovek --help
 ```
 
+Without the GTK development files, add `--exclude audiovek-gui` to the
+commands with `--workspace`.
+
 ### Docker
 
 The `Dockerfile` builds the command line tool and the C library
-without a local Rust toolchain. The window is left out: Debian does
-not ship GTK 4.22 and libadwaita 1.9 yet.
+without a local Rust toolchain. The window is left out: the image does
+not install the development files of GTK.
 
 ```bash
 docker build --target artifacts --output type=local,dest=dist .

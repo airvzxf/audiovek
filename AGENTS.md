@@ -17,10 +17,13 @@ cargo build --workspace --release --locked
 ```
 
 Locally these also cover the graphical user interface (GUI) crate,
-which needs the development files of the widget toolkit (GTK) 4.22,
-libadwaita 1.9 and GLib 2.88. CI runs them on `ubuntu-latest` with
-`--exclude audiovek-gui` (its GTK is too old) and checks the GUI
-separately in an Arch Linux container (the `gui` job).
+which needs the development files of the widget toolkit (GTK) 4.14 and
+libadwaita 1.5, and Rust 1.92, or newer: "Build the window" in
+`CONTRIBUTING.md` has the packages. CI runs them on `ubuntu-latest`
+with `--exclude audiovek-gui` (the runner has no GTK development
+files) and checks the GUI separately in two containers: the `gui` job
+with the newest versions (Arch Linux), and the `gui-min` job with the
+oldest ones it supports (Ubuntu 24.04), where it also draws the window.
 
 The non-blocking `windows-macos` job runs clippy and the tests of
 the library and the CLI on `windows-latest` and `macos-latest`.
@@ -184,6 +187,7 @@ inverses of each other, not to any byte reversal.
 * `test`, `doc`, `build` → `stable`. Build/test must keep passing
   against whatever stable is current at release time, otherwise
   the minimum supported Rust version (MSRV) gate is a fiction.
+* `gui-min` → exactly 1.92, the minimum of the GUI.
 * `release.yml` → `stable`. Reproducible release artefacts are a
   deliberate goal.
 

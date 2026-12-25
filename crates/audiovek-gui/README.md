@@ -35,6 +35,10 @@ crates/audiovek-gui
 
 ## Building
 
+"Build the window" in
+[`CONTRIBUTING.md`](../../CONTRIBUTING.md#build-the-window) says what it
+needs on each distribution.
+
 ```bash
 cargo build --workspace --all-targets          # entire workspace
 cargo run -p audiovek-gui                   # interactive launch
@@ -108,6 +112,7 @@ The value picks what the simulated computer has paired:
 | `disconnected` | Both paired, neither connected: "connect to a device" |
 | `no-devices` | No Bose device paired: how to pair one |
 | `qc-ultra` | A QC Ultra, connected: its audio modes |
+| `speaker` | A SoundLink Color II, connected, and a second one that is on: party mode and the session count |
 | `failing` | A headset, connected, that fails every command after 3 s |
 
 ```bash
