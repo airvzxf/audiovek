@@ -99,12 +99,18 @@ impl Counter {
 
 /// The counter of the SoundLink Color II at `address`, or `None` when
 /// BlueZ does not list it as one (or cannot be asked). Blocking.
+///
+/// Every connection calls it a few times: why the sessions are not
+/// counted is logged once per run.
 pub fn counter(address: &str) -> Option<Counter> {
     let parsed = BdAddr::from_canonical(address)?;
     let open = crate::services::bluetooth::soundlink_color_ii_channels(address)??;
     let store = store();
     if let Err(reason) = &store {
-        tracing::warn!(target: "sessions", "{}: sessions are not counted", reason.for_log());
+        static NOT_COUNTED: Once = Once::new();
+        NOT_COUNTED.call_once(|| {
+            tracing::warn!(target: "sessions", "{}: sessions are not counted", reason.for_log());
+        });
     }
     Some(Counter::new(store, parsed, open))
 }

@@ -137,7 +137,7 @@ Device information:
   -b, --battery-level     Print the battery level as a percent
       --device-id         Print the device id and index revision
       --device-bd-addr    Print the device's BT address
-      --audio-state       Print how BlueZ sees the device's audio link to this computer, without opening a Bose connection
+      --audio-state       Print how BlueZ sees the device's audio link to this computer, without opening a Bose connection. Linux only
 
 Sound:
   -m, --audio-mode <MODE>             Switch the audio mode (QC Ultra, QC45, QuietComfort Headphones (2nd Gen)). mode: its name (quiet, aware, immersion, …) or its slot index
@@ -152,6 +152,7 @@ Sound:
 
 Playback:
       --set-volume <LEVEL>    Set the volume. The range is device-specific (e.g. 0..=25 on a QC35 II)
+      --get-volume            Print the volume of the active source and the device's scale
       --send-media-key <KEY>  Send a media key. key: pause (play/pause), pause-only, next, prev
       --active-device         Print the active audio source's BT address
       --music-status          Print what the music source plays: state, position, title, artist, album
@@ -184,13 +185,13 @@ Paired devices:
 
 Party mode (SoundLink Color II):
       --party-join <SPEAKER>    Join the SoundLink Color II at the given address to this one (party mode). The other speaker must be on and paired with this one; put it in pairing mode and disconnect it from this computer and any phone first. Stop the music for a minute before joining when this computer is the source; see the README
-      --party-source <ADDRESS>  Music source for `--party-join` (default: this computer's Bluetooth adapter). Give the phone's address when the phone plays the music
+      --party-source <ADDRESS>  Music source for `--party-join` (default on Linux: this computer's Bluetooth adapter; needed elsewhere). Give the phone's address when the phone plays the music
       --party-leave <SPEAKER>   Separate the joined speaker at the given address
       --party-mode <MODE>       Print or switch the party mode. mode: status, party, stereo. In stereo the speaker given plays the left channel; see the README to swap them
 
 Session count (SoundLink Color II):
       --sessions        Print how many sessions a SoundLink Color II has left before it switches itself off, without connecting. Every command is one session
-      --reset-sessions  Open sessions on a SoundLink Color II until it switches itself off, so that its count starts from zero. It then has to be put on charge and switched on with its button. Asks first
+      --reset-sessions  Open sessions on a SoundLink Color II until it switches itself off, so that its count starts from zero. It then has to be put on charge and switched on with its button. Asks first. Linux only
       --yes             Do not ask before --reset-sessions
       --force           Run the command even when the count says its session or its join switches a SoundLink Color II off
 ```

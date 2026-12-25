@@ -25,7 +25,8 @@ use crate::services::device::{
 };
 use crate::services::state::{PersistedState, ProfileName, ProfileSettings, Profiles};
 
-/// A single entry in the activity log.
+/// A line of [`AppModel::log`]. No page shows it, and only an error
+/// also goes to the program's own log (`tracing`).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LogEntry {
     pub timestamp: SystemTime,
@@ -230,7 +231,9 @@ pub struct AppModel {
     /// shown while it plays).
     pub music: Option<NowPlaying>,
     pub music_read_at: Option<std::time::Instant>,
-    /// Activity log; newest first.
+    /// What the app did, the newest last; past 200 lines the oldest
+    /// goes. No page shows it, and only [`AppModel::log_error`] also
+    /// writes its line to the program's own log (`tracing`).
     pub log: Vec<LogEntry>,
     /// The last battery readings, for the low-battery notifications.
     pub history: Vec<u8>,
