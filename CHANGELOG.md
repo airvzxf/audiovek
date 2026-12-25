@@ -41,8 +41,9 @@ the project uses [Semantic Versioning](https://semver.org/).
   modes the button on the headphones goes through (QC Ultra and
   QuietComfort Headphones (2nd Gen)). A click on the star adds the mode
   to the favourites or takes it away. At least two modes have to stay
-  favourites, because the QC Ultra refuses a shorter list: with only two,
-  neither can lose its star or be deleted until another mode has one.
+  favourites, so that the button always has a mode to change to (the QC
+  Ultra refuses a shorter list): with only two, neither can lose its star
+  or be deleted until another mode has one.
 
 ### Changed
 

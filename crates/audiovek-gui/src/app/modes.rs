@@ -99,7 +99,7 @@ pub fn modes_group(model: &AppModel, sender: &flume::Sender<AppMsg>) -> Option<g
             let s = sender.clone();
             let name = mode.name.clone();
             delete.connect_clicked(move |b| open_delete_dialog(b, index, &name, &s));
-            row.add_suffix(&delete);
+            add_button(&row, &delete);
         }
 
         // The last suffix, so the stars of all rows line up.
@@ -127,7 +127,7 @@ pub fn modes_group(model: &AppModel, sender: &flume::Sender<AppMsg>) -> Option<g
                     favorite: !favorite,
                 });
             });
-            row.add_suffix(&star);
+            add_button(&row, &star);
         }
         group.add(&row);
     }
@@ -153,6 +153,25 @@ fn row_button(icon: &str, label: &str) -> Button {
     button.set_tooltip_text(Some(label));
     button.update_property(&[gtk::accessible::Property::Label(label)]);
     button
+}
+
+/// Put `button` at the end of `row`. A disabled button takes no clicks:
+/// they would reach the row and switch to its mode, so a box around the
+/// button takes them.
+fn add_button(row: &adw::ActionRow, button: &Button) {
+    if button.get_sensitive() {
+        row.add_suffix(button);
+        return;
+    }
+    let holder = GtkBox::new(Orientation::Horizontal, 0);
+    holder.set_valign(gtk::Align::Center);
+    holder.append(button);
+    let click = gtk::GestureClick::new();
+    click.connect_pressed(|click, _, _, _| {
+        click.set_state(gtk::EventSequenceState::Claimed);
+    });
+    holder.add_controller(click);
+    row.add_suffix(&holder);
 }
 
 fn describe(mode: &AudioModeSettings) -> String {

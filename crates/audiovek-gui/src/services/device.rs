@@ -411,9 +411,10 @@ pub trait DeviceService: Send + Sync + 'static {
     /// Delete the audio mode in slot `index`; refused for the mode in
     /// use, and by a QC Ultra for one of its only two favourites.
     fn delete_audio_mode(&self, index: u8) -> Result<DeviceSnapshot>;
-    /// Make the audio mode in slot `index` a favourite, or take its
-    /// star away; refused when fewer than [`MIN_FAVORITES`] favourites
-    /// that hold a mode would be left.
+    /// Make the audio mode in slot `index` a favourite, or take its star
+    /// away. Taking it away is refused when fewer than [`MIN_FAVORITES`]
+    /// favourites that hold a mode would be left; the minimum is not
+    /// checked when setting one.
     fn set_audio_mode_favorite(&self, index: u8, favorite: bool) -> Result<DeviceSnapshot>;
     /// Restart this computer's audio stream to the device, which a
     /// SoundLink Color II needs after every party-mode change. `false`
