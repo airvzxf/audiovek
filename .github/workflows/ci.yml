@@ -356,9 +356,11 @@ jobs:
             build-essential git pkg-config \
             libgtk-4-dev libadwaita-1-dev librsvg2-common
           # Only for this job: to download the code and Rust, and to
-          # draw the window without a screen.
+          # draw the window without a screen. Without the desktop settings
+          # (gsettings-desktop-schemas), GTK 4.14 has no text resolution
+          # and the content of the window gets its minimum width.
           apt-get install -y -qq --no-install-recommends \
-            ca-certificates curl dbus weston
+            ca-certificates curl dbus gsettings-desktop-schemas weston
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
@@ -381,8 +383,10 @@ jobs:
 
           socket="$XDG_RUNTIME_DIR/audiovek-ci"
           weston_log="$XDG_RUNTIME_DIR/weston.log"
+          # Its default screen is lower than the window, and the picture
+          # would be stretched.
           weston --backend=headless --socket=audiovek-ci --idle-time=0 \
-            >"$weston_log" 2>&1 &
+            --width=1280 --height=1024 >"$weston_log" 2>&1 &
           weston=$!
           trap 'kill "$weston" 2>/dev/null || true' EXIT
           # Up to 20 s, or until weston ends.
@@ -398,7 +402,6 @@ jobs:
             exit 1
           fi
 
-          domains='Gtk|Gdk|Gsk|Adwaita|GLib|GLib-GObject|GLib-GIO|Pango'
           failed=0
           for simulator in connected qc-ultra speaker disconnected no-devices; do
             log="$XDG_RUNTIME_DIR/$simulator.log"
@@ -418,7 +421,7 @@ jobs:
               echo "::error::$simulator: no picture of the window"
               failed=1
             fi
-            if grep -E "Theme parser|($domains)-(CRITICAL|WARNING)" "$log"; then
+            if grep -E 'Theme parser|(CRITICAL|WARNING) \*\*:' "$log"; then
               echo "::error::$simulator: GTK or one of its libraries gave a warning"
               failed=1
             fi
