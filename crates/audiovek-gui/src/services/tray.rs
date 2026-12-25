@@ -364,10 +364,8 @@ pub fn status_for(snap: &TraySnapshot) -> SniStatus {
 fn title_for(snap: &TraySnapshot) -> String {
     if snap.connected {
         crate::t!("tray-battery", percent = snap.battery)
-    } else if snap.name.is_empty() {
-        "AudioVek".to_string()
     } else {
-        crate::t!("tray-disconnected", name = snap.name.as_str())
+        "AudioVek".to_string()
     }
 }
 
@@ -678,12 +676,8 @@ mod tests {
     }
 
     /// One snapshot for each text that `title_for` gives.
-    fn one_per_text() -> [TraySnapshot; 3] {
-        [
-            TraySnapshot::default(),
-            snap(84, true, "Bose QC35"),
-            snap(0, false, "Bose QC35"),
-        ]
+    fn one_per_text() -> [TraySnapshot; 2] {
+        [TraySnapshot::default(), snap(84, true, "Bose QC35")]
     }
 
     #[test]

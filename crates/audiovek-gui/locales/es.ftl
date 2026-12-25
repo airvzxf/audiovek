@@ -207,7 +207,6 @@ notify-battery-critical = Batería crítica: último 5 %. Conecta el cargador ya
 notify-battery-low = Batería baja: conecta el cargador pronto.
 notify-battery-threshold = La batería bajó del umbral.
 tray-battery = AudioVek ({ $percent }%)
-tray-disconnected = { $name }: desconectado
 tray-battery-low = AudioVek: batería baja
 
 # Party mode (SoundLink Color II)

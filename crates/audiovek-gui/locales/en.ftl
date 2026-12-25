@@ -208,7 +208,6 @@ notify-battery-critical = Battery critical — last 5 %. Plug in now.
 notify-battery-low = Battery low — plug in soon.
 notify-battery-threshold = Battery dropped below the threshold.
 tray-battery = AudioVek ({ $percent }%)
-tray-disconnected = { $name } — disconnected
 tray-battery-low = AudioVek — battery is low
 
 # Party mode (SoundLink Color II)
