@@ -330,6 +330,8 @@ sessions-reset-subtitle = Opens sessions until the speaker switches itself off; 
 sessions-reset-button = Reset
 sessions-no-folder = There is no folder to keep the count in, so the count cannot start from zero.
 sessions-folder-not-shared = The folder that keeps the count is not shared with this Flatpak app, so the count cannot start from zero.
+sessions-folder-read-only = This Flatpak app can only read the folder that keeps the count, so the count cannot start from zero.
+sessions-not-writable = The count cannot be saved, so it cannot start from zero: { $error }
 sessions-reset-dialog-title = Reset the session count?
 sessions-reset-dialog-body = AudioVek opens sessions on “{ $name }” until it switches itself off (it gives up after { $max }), so that its count starts from zero. It then has to be put on charge and switched on with its button. This takes a few minutes.
 sessions-reset-confirm = Reset
@@ -353,6 +355,7 @@ sessions-end = { $left ->
 }
 sessions-end-predicted = The count here said at most { $predicted }.
 sessions-end-charge = Put it on charge and switch it on with its button: its count starts from zero, at most { $max } sessions.
+sessions-end-not-saved = The count could not be saved, so it does not start from zero here and may still say that no sessions are left. Put the speaker on charge and switch it on with its button.
 sessions-failed-not-answering = The speaker never answered: is it switched on and in range?
 sessions-failed-still-connected = Nothing reached the speaker for several minutes, yet Bluetooth still reports it connected.
 sessions-failed-still-on = The speaker was still on after { $max } sessions.

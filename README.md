@@ -583,8 +583,10 @@ left/right" for the same reason.
 The desktop app shares this count: the speaker's page shows it and can
 reset it, and the window refuses the last session unless "Connect
 anyway" is clicked. The window's connection is one session while it
-stays open. The Flatpak reaches only `~/.local/state/audiovek`; when
-`XDG_STATE_HOME` is set elsewhere, share that folder with it:
+stays open. The Flatpak reaches only `~/.local/state/audiovek`; without
+that permission, or with a read-only one, the window counts nothing and
+the speaker's page says why. When `XDG_STATE_HOME` is set elsewhere,
+share that folder with it:
 
 ```bash
 flatpak override --user --filesystem="$XDG_STATE_HOME/audiovek:create" \

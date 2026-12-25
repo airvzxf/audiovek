@@ -326,7 +326,9 @@ pub trait DeviceService: Send + Sync + 'static {
     /// so that its count starts from zero, recording how it goes in
     /// [`sessions::state`]; call [`sessions::begin`] first. Closes the
     /// connection, and blocks for minutes. Without a folder to keep the
-    /// count in it is refused, and the connection stays open.
+    /// count in, or when the count cannot be saved there, it is refused
+    /// and the connection stays open. An end whose count was not saved
+    /// is still an end: [`ResetEnd::saved`] tells.
     fn reset_sessions(&self) -> Result<ResetEnd> {
         bail!("this device has no session count")
     }
@@ -650,6 +652,7 @@ impl DeviceService for MockService {
         let end = ResetEnd {
             left,
             predicted: Some(left),
+            saved: true,
         };
         sessions::set_state(ResetState::Done(Ok(end)));
         Ok(end)
@@ -2287,7 +2290,8 @@ mod tests {
             end,
             ResetEnd {
                 left: 0,
-                predicted: Some(0)
+                predicted: Some(0),
+                saved: true
             }
         );
         assert_eq!(sessions::state(), Some(ResetState::Done(Ok(end))));

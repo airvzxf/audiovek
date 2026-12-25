@@ -836,7 +836,8 @@ impl SessionCounter {
     }
 
     /// Open sessions until the speaker switches itself off, then start
-    /// its count from zero.
+    /// its count from zero. [`ResetEnd::saved`] tells whether that could
+    /// be saved.
     ///
     /// The speaker has switched itself off when no opening reaches it
     /// for [`RESET_GONE_AFTER`] after its last session and BlueZ no
@@ -930,14 +931,23 @@ impl SessionCounter {
     }
 
     /// The speaker switched itself off with `left` sessions left before
-    /// the one that did it: start its count from zero.
+    /// the one that did it: start its count from zero, and tell in the end
+    /// whether that was saved. It is an end also when it was not: the
+    /// speaker is off.
     fn finish(&self, host: &mut impl ResetHost, left: u32, predicted: Option<u32>) -> ResetEnd {
-        if let Some(store) = &self.store {
-            if let Err(e) = store.reset(self.address) {
+        let saved = match self.store.as_ref().map(|store| store.reset(self.address)) {
+            Some(Ok(())) => true,
+            Some(Err(e)) => {
                 host.report(ResetEvent::Store(&e));
+                false
             }
+            None => false,
+        };
+        ResetEnd {
+            left,
+            predicted,
+            saved,
         }
-        ResetEnd { left, predicted }
     }
 }
 
@@ -1265,6 +1275,9 @@ pub struct ResetEnd {
     pub left: u32,
     /// What the count said it had left, when it was known.
     pub predicted: Option<u32>,
+    /// Whether its count was saved as zero; false when the save failed,
+    /// which [`ResetEvent::Store`] has reported, or without a store.
+    pub saved: bool,
 }
 
 /// Why a reset stopped before the speaker switched itself off. Its count
@@ -1633,6 +1646,12 @@ mod tests {
         stop_after_waits: Option<u32>,
         waits: u32,
         sessions: u32,
+        /// Once it is off, BlueZ's answer comes with a folder where the
+        /// count file of this store was: the save that follows fails, also
+        /// as root and on every system.
+        blocks_at_the_end: Option<SessionStore>,
+        /// The errors of the count file it heard of.
+        store_errors: u32,
     }
 
     impl FakeSpeaker {
@@ -1649,6 +1668,8 @@ mod tests {
                 stop_after_waits: None,
                 waits: 0,
                 sessions: 0,
+                blocks_at_the_end: None,
+                store_errors: 0,
             }
         }
 
@@ -1684,7 +1705,12 @@ mod tests {
         }
 
         fn is_connected(&mut self) -> io::Result<bool> {
-            Ok(!self.off || self.stays_connected)
+            let connected = !self.off || self.stays_connected;
+            if let Some(store) = self.blocks_at_the_end.take_if(|_| !connected) {
+                std::fs::remove_file(store.path())?;
+                std::fs::create_dir(store.path())?;
+            }
+            Ok(connected)
         }
 
         fn wait(&mut self, pause: Duration) -> bool {
@@ -1693,7 +1719,11 @@ mod tests {
             self.stop_after_waits.is_none_or(|n| self.waits < n)
         }
 
-        fn report(&mut self, _event: ResetEvent<'_>) {}
+        fn report(&mut self, event: ResetEvent<'_>) {
+            if matches!(event, ResetEvent::Store(_)) {
+                self.store_errors += 1;
+            }
+        }
 
         fn now(&mut self) -> Instant {
             self.start + self.clock
@@ -1720,8 +1750,48 @@ mod tests {
             assert_eq!(end.predicted, Some(predicted), "{open:?} {used}");
             assert_eq!(end.left, predicted, "{open:?} {used}");
             assert_eq!(speaker.sessions, predicted + 1, "{open:?} {used}");
+            assert!(end.saved, "{open:?} {used}");
+            assert_eq!(speaker.store_errors, 0, "{open:?} {used}");
             assert_eq!(store.used(WHITE).unwrap(), Some(0));
         }
+    }
+
+    #[test]
+    fn a_reset_whose_last_save_fails_ends_and_says_so() {
+        let store = store("reset-not-saved");
+        store.update(WHITE, |_| Some(14)).unwrap();
+        let mut speaker = FakeSpeaker::new(14, NOTHING);
+        speaker.blocks_at_the_end = Some(store.clone());
+        let end = counter(&store, NOTHING).reset(&mut speaker, false).unwrap();
+        assert_eq!(
+            end,
+            ResetEnd {
+                left: 2,
+                predicted: Some(2),
+                saved: false
+            }
+        );
+        // Only the last save failed, and the host heard why.
+        assert_eq!(speaker.store_errors, 1);
+        assert!(speaker.blocks_at_the_end.is_none());
+        store.used(WHITE).unwrap_err();
+    }
+
+    #[test]
+    fn a_reset_without_a_store_saves_nothing() {
+        let mut speaker = FakeSpeaker::new(14, NOTHING);
+        let end = SessionCounter::new(None, WHITE, NOTHING)
+            .reset(&mut speaker, false)
+            .unwrap();
+        assert_eq!(
+            end,
+            ResetEnd {
+                left: 2,
+                predicted: None,
+                saved: false
+            }
+        );
+        assert_eq!(speaker.store_errors, 0);
     }
 
     #[test]
@@ -1734,7 +1804,8 @@ mod tests {
             end,
             ResetEnd {
                 left: 4,
-                predicted: None
+                predicted: None,
+                saved: true
             }
         );
         assert_eq!(store.used(WHITE).unwrap(), Some(0));
@@ -1753,7 +1824,8 @@ mod tests {
             end,
             ResetEnd {
                 left: 0,
-                predicted: Some(0)
+                predicted: Some(0),
+                saved: true
             }
         );
         assert_eq!(speaker.sessions, 0);
@@ -1767,7 +1839,8 @@ mod tests {
             end,
             ResetEnd {
                 left: 2,
-                predicted: Some(2)
+                predicted: Some(2),
+                saved: true
             }
         );
         assert_eq!(speaker.sessions, 2);

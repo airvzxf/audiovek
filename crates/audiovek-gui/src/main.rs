@@ -1753,20 +1753,32 @@ fn apply(model: &mut AppModel, msg: AppMsg, outcome: Outcome) {
             match sessions::state() {
                 Some(ResetState::Done(Ok(end))) => {
                     // Its count starts from zero; the page shows it
-                    // until the window sees the speaker go.
+                    // until the window sees the speaker go. One that was
+                    // not saved is unknown until the next read.
                     if let Some(count) = model.snapshot.as_mut().and_then(|s| s.sessions.as_mut()) {
-                        count.used = Some(0);
+                        count.used = end.saved.then_some(0);
                         // Switched off: no channel is open.
                         count.open_places = 0;
                     }
-                    model.log_success(format!(
-                        "session count reset: the speaker had {} sessions left",
-                        end.left
-                    ))
+                    if end.saved {
+                        model.log_success(format!(
+                            "session count reset: the speaker had {} sessions left",
+                            end.left
+                        ))
+                    } else {
+                        model.log_error(format!(
+                            "session count reset: the speaker had {} sessions left and switched \
+                             itself off, but its count could not be saved as zero; the program's \
+                             output says why, in the terminal it was started from or in the \
+                             system journal",
+                            end.left
+                        ))
+                    }
                 }
                 Some(ResetState::Done(Err(failure))) => {
                     // The page was out of date: show what the next read
-                    // of the count will.
+                    // of the count will. After any other failure it keeps
+                    // its count and its button: the cause may pass.
                     if let ResetFailure::NoFolder(reason) = &failure {
                         if let Some(count) =
                             model.snapshot.as_mut().and_then(|s| s.sessions.as_mut())
@@ -2257,6 +2269,8 @@ fn capture_widget_ppm(widget: &gtk::Widget, path: &std::path::Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use audiovek::session_count::ResetEnd;
+    use audiovek_gui::app::model::LogLevel;
     use audiovek_gui::services::{ProfileName, Profiles};
     use audiovek_gui::transport::{demo, MockHandle, NO_ANSWER};
 
@@ -3086,14 +3100,19 @@ mod tests {
         assert!(!m.avrcp_player_busy);
     }
 
-    #[test]
-    fn a_refused_reset_takes_the_reset_off_an_old_page() {
-        use audiovek_gui::services::sessions::{NoFolder, SessionCount};
+    /// The model once a reset asked from a page with 2 places used and one
+    /// channel open ended with `result`, and the count its page shows then.
+    fn after_reset(
+        result: Result<ResetEnd, ResetFailure>,
+    ) -> (AppModel, audiovek_gui::services::sessions::SessionCount) {
+        use audiovek_gui::services::sessions::SessionCount;
+        // The tests that call it share the state of the reset.
+        static STATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _alone = STATE.lock().unwrap_or_else(|e| e.into_inner());
         let mut m = model();
         let (handle, _ticker) =
             runtime().block_on(async { audiovek_gui::transport::spawn(None, None) });
         m.snapshot = MockService::new(handle).refresh().ok();
-        // Read while the folder was there.
         m.snapshot.as_mut().expect("a snapshot").sessions = Some(SessionCount {
             used: Some(2),
             open_places: 1,
@@ -3101,18 +3120,54 @@ mod tests {
         });
         assert!(before_call(&mut m, &AppMsg::ResetSessions));
         assert!(m.sessions_resetting);
-        let refused = ResetFailure::NoFolder(NoFolder::NotShared);
-        sessions::set_state(ResetState::Done(Err(refused)));
+        sessions::set_state(ResetState::Done(result));
         apply(&mut m, AppMsg::ResetSessions, Outcome::None);
         assert!(!m.sessions_resetting);
-        assert_eq!(
-            m.snapshot.and_then(|s| s.sessions),
-            Some(SessionCount {
-                used: None,
-                open_places: 1,
-                no_folder: Some(NoFolder::NotShared),
-            })
-        );
+        let count = m.snapshot.as_ref().and_then(|s| s.sessions);
+        (m, count.expect("a session count"))
+    }
+
+    #[test]
+    fn a_refused_reset_takes_the_reset_off_an_old_page() {
+        use audiovek_gui::services::sessions::NoFolder;
+        // The page was read while the folder was there.
+        for reason in [NoFolder::NotShared, NoFolder::ReadOnly, NoFolder::Unnamed] {
+            let (_, count) = after_reset(Err(ResetFailure::NoFolder(reason)));
+            assert_eq!((count.used, count.open_places), (None, 1));
+            assert_eq!(count.no_folder, Some(reason));
+        }
+    }
+
+    #[test]
+    fn a_reset_that_cannot_save_leaves_the_page_as_it_was() {
+        let (m, count) = after_reset(Err(ResetFailure::NotWritable("no room".into())));
+        assert_eq!((count.used, count.open_places), (Some(2), 1));
+        assert_eq!(count.no_folder, None);
+        let line = m.log.last().expect("a line in the history");
+        assert_eq!(line.level, LogLevel::Error, "{}", line.message);
+        // It says why the reset did not start.
+        assert!(line.message.contains("no room"), "{}", line.message);
+    }
+
+    #[test]
+    fn the_page_shows_zero_only_when_the_reset_saved_it() {
+        for (saved, used, level) in [
+            (true, Some(0), LogLevel::Success),
+            (false, None, LogLevel::Error),
+        ] {
+            let (m, count) = after_reset(Ok(ResetEnd {
+                left: 3,
+                predicted: Some(3),
+                saved,
+            }));
+            // The speaker is off: no channel is open.
+            assert_eq!((count.used, count.open_places), (used, 0), "{saved}");
+            // The reset is offered again.
+            assert_eq!(count.no_folder, None);
+            let line = m.log.last().expect("a line in the history");
+            assert_eq!(line.level, level, "{}", line.message);
+            assert_eq!(line.message.contains("system journal"), !saved);
+        }
     }
 
     #[test]

@@ -15,10 +15,10 @@
 use std::io::{BufRead, IsTerminal, Write};
 use std::time::Duration;
 
-use anyhow::{bail, Result};
+use anyhow::{anyhow, bail, Result};
 use audiovek::session_count::{
-    sessions_left, BeforeJoin, JoinCounter, JoinError, OpenChannels, OpenError, ResetEvent,
-    ResetHost, SessionCounter, SessionStore, SpeakerCount, PLACES, PLACES_KEPT_BY_JOIN,
+    sessions_left, BeforeJoin, JoinCounter, JoinError, OpenChannels, OpenError, ResetEnd,
+    ResetEvent, ResetHost, SessionCounter, SessionStore, SpeakerCount, PLACES, PLACES_KEPT_BY_JOIN,
     PLACES_PER_JOIN, RESET_MAX_SESSIONS, RESET_RETRY, SPARE_PLACES,
 };
 use audiovek::{BdAddr, BoseDevice, BoseError, BoseResult, PartyMode};
@@ -252,7 +252,8 @@ impl Counter {
     /// itself off, then start its count from zero (see
     /// [`SessionCounter::reset`]). Refused, before it asks, when the
     /// count cannot be saved (no folder for it, or one that cannot be
-    /// written): the speaker would switch off for nothing.
+    /// written): the speaker would switch off for nothing. It also fails
+    /// when only the last save does, once the speaker is off.
     pub fn reset<F>(&self, yes: bool, open: F) -> Result<()>
     where
         F: Fn() -> BoseResult<BoseDevice>,
@@ -277,20 +278,48 @@ impl Counter {
             path: self.path(),
         };
         let end = self.counter.reset(&mut host, false)?;
+        let (switched_off, next) = self.after_reset(end);
+        println!("{switched_off}");
+        println!("{}", next?);
+        Ok(())
+    }
+
+    /// What `--reset-sessions` says once the speaker has switched itself
+    /// off: that it did, and what to do next. The second one is an error
+    /// when the count was not saved as zero; [`CliHost`] has already
+    /// printed why.
+    fn after_reset(&self, end: ResetEnd) -> (String, Result<String>) {
         let predicted = match end.predicted {
             Some(p) => format!(" (the count here said at most {p})"),
             None => String::new(),
         };
-        println!(
+        let switched_off = format!(
             "The speaker switched itself off: it had {} sessions left{predicted}.",
             end.left
         );
-        println!(
-            "Put it on charge and switch it on with its button: its count starts from zero, at \
-             most {} sessions.",
-            sessions_left(0, OpenChannels::default())
-        );
-        Ok(())
+        let next = if end.saved {
+            Ok(format!(
+                "Put it on charge and switch it on with its button: its count starts from zero, \
+                 at most {} sessions.",
+                sessions_left(0, OpenChannels::default())
+            ))
+        } else {
+            // The speaker stays off until the file is right: a window that
+            // connects to it before would count a session, and the zero
+            // written later would forget it. The address is as the file
+            // writes it, whatever the user wrote.
+            let speaker = crate::format_address(&self.counter.address());
+            Err(anyhow!(
+                "the speaker's count could not be saved, so it does not start from zero here. To \
+                 correct it without spending sessions, leave the speaker off and edit {} once it \
+                 can be written: set the line of this speaker to `{speaker} 0`, or add it, and \
+                 delete its lines `joined {speaker}` and `spare {speaker}`, if any, because with \
+                 them the count would come out too low. Leave the lines of other speakers as \
+                 they are. Then put the speaker on charge and switch it on with its button.",
+                self.path()
+            ))
+        };
+        (switched_off, next)
     }
 
     /// Ask before `--reset-sessions` switches the speaker off, unless
@@ -375,7 +404,7 @@ impl<'a> Join<'a> {
             .join(!self.force, request, |e| self.warn(e))
             .map_err(|e| match e {
                 JoinError::Device(e) => e.into(),
-                JoinError::NoPlaces(lacking) => anyhow::anyhow!(
+                JoinError::NoPlaces(lacking) => anyhow!(
                     "{} Give --force to join them anyway. See `--sessions`.",
                     self.no_places(&lacking)
                 ),
@@ -756,6 +785,86 @@ mod tests {
             assert_eq!(opened.get(), 1);
             assert_eq!(counter.used(), used);
             assert!(counter.counter.store().unwrap().path().is_file());
+        }
+    }
+
+    #[test]
+    fn after_a_reset_the_command_tells_a_saved_count_from_one_that_was_not() {
+        let folder = TempFolder::new("after-reset");
+        let mut counter = counter_with(&folder, ONE_LEFT);
+        // The file writes the address in capitals.
+        counter.text = ADDRESS.to_lowercase();
+        let end = |saved| ResetEnd {
+            left: 3,
+            predicted: Some(4),
+            saved,
+        };
+
+        let (switched_off, next) = counter.after_reset(end(true));
+        assert!(switched_off.contains("it had 3 sessions left"));
+        assert!(switched_off.contains("said at most 4"), "{switched_off}");
+        let next = next.unwrap();
+        assert!(next.contains("its count starts from zero"), "{next}");
+
+        let (same, next) = counter.after_reset(end(false));
+        assert_eq!(same, switched_off);
+        let error = next.unwrap_err().to_string();
+        assert!(error.contains("could not be saved"), "{error}");
+        assert!(error.contains("does not start from zero here"), "{error}");
+        assert!(!error.contains("its count starts from zero"), "{error}");
+        assert!(error.contains(&counter.path()), "{error}");
+        // The speaker is switched on only once the file is right.
+        let position = |text| error.find(text).expect(text);
+        assert!(position("leave the speaker off") < position(" 0`"));
+        assert!(position("`spare") < position("on charge"), "{error}");
+        for line in ["AA:BB:CC:DD:EE:FF 0", "joined AA:BB:CC:DD:EE:FF"] {
+            assert!(error.contains(&format!("`{line}`")), "{error}");
+        }
+        assert!(error.contains("`spare AA:BB:CC:DD:EE:FF`"), "{error}");
+    }
+
+    #[test]
+    fn the_edit_that_corrects_a_count_that_was_not_saved_leaves_what_a_reset_does() {
+        const OTHER: &str = "11:22:33:44:55:66";
+        let text = format!(
+            "# a comment\n\
+             {OTHER} 9\njoined {OTHER}\nspare {OTHER}\n\
+             {ADDRESS} {ONE_LEFT}\njoined {ADDRESS}\nspare {ADDRESS}\n"
+        );
+        let folders = ["edited", "reset"].map(TempFolder::new);
+        let [edited, reset] = folders.each_ref().map(|folder| {
+            let store = folder.store();
+            std::fs::write(store.path(), &text).unwrap();
+            store
+        });
+        let [address, other] = [ADDRESS, OTHER].map(|a| BdAddr::from_canonical(a).unwrap());
+        for speaker in [address, other] {
+            let count = edited.count(speaker).unwrap().unwrap();
+            assert!(count.used > 0 && count.joined && count.spare);
+        }
+
+        // The lines to set and to delete, as the error names them.
+        let counter = counter(Some(edited.clone()), OpenChannels::default());
+        let (_, next) = counter.after_reset(ResetEnd {
+            left: 0,
+            predicted: None,
+            saved: false,
+        });
+        let error = next.unwrap_err().to_string();
+        let named: Vec<&str> = error.split('`').skip(1).step_by(2).collect();
+        let (set, deleted) = named.split_first().unwrap();
+        let lines: Vec<&str> = text
+            .lines()
+            .filter(|line| !deleted.contains(line))
+            .map(|line| if line.starts_with(ADDRESS) { set } else { line })
+            .collect();
+        std::fs::write(edited.path(), lines.join("\n")).unwrap();
+
+        reset.reset(address).unwrap();
+        for speaker in [address, other] {
+            let count = edited.count(speaker).unwrap();
+            assert!(count.is_some());
+            assert_eq!(count, reset.count(speaker).unwrap());
         }
     }
 
