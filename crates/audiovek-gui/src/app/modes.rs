@@ -116,9 +116,9 @@ pub fn modes_group(model: &AppModel, sender: &flume::Sender<AppMsg>) -> Option<g
                     &t!("modes-favorite-add", name = &*mode.name),
                 )
             };
-            if modes.is_last_favorite(index) {
+            if modes.is_required_favorite(index) {
                 star.set_sensitive(false);
-                star.set_tooltip_text(Some(&t!("modes-favorite-last")));
+                star.set_tooltip_text(Some(&t!("modes-favorite-required")));
             }
             let s = sender.clone();
             star.connect_clicked(move |_| {
@@ -168,13 +168,13 @@ fn describe(mode: &AudioModeSettings) -> String {
     parts.join(" · ")
 }
 
-/// Why the mode in `slot` cannot be deleted now, for the user. Nobody
-/// knows what the headphones do without their only favourite.
+/// Why the mode in `slot` cannot be deleted now, for the user. The QC
+/// Ultra refuses to delete one of its only two favourites.
 fn delete_problem(modes: &AudioModes, slot: u8) -> Option<String> {
     if slot == modes.current {
         Some(t!("modes-delete-in-use"))
-    } else if modes.is_last_favorite(slot) {
-        Some(t!("modes-delete-last-favorite"))
+    } else if modes.is_required_favorite(slot) {
+        Some(t!("modes-delete-required-favorite"))
     } else {
         None
     }
@@ -405,30 +405,32 @@ mod tests {
         let deleted: Vec<u8> = stars(svc.delete_audio_mode(3));
         assert_eq!(deleted, [0, 1, 2]);
 
-        for slot in [0, 1] {
-            svc.set_audio_mode_favorite(slot, false).expect("remove");
+        // Three to two, and no further.
+        let removed: Vec<u8> = stars(svc.set_audio_mode_favorite(0, false));
+        assert_eq!(removed, [1, 2]);
+        for slot in [1, 2] {
+            let refused = svc.set_audio_mode_favorite(slot, false);
+            let refused = refused.expect_err("one of two").to_string();
+            assert!(refused.contains("at least two audio modes"), "{refused}");
+            assert_eq!(read(), [1, 2]);
         }
-        assert_eq!(read(), [2]);
-        let refused = svc.set_audio_mode_favorite(2, false).expect_err("last");
-        assert!(refused.to_string().contains("has to stay a favourite"));
-        assert_eq!(read(), [2]);
         // Already as asked: not an error.
         let same: Vec<u8> = stars(svc.set_audio_mode_favorite(2, true));
-        assert_eq!(same, [2]);
+        assert_eq!(same, [1, 2]);
 
-        // A favourite free slot does not save the last one, and gives
-        // its star to the mode created there.
+        // A favourite free slot does not count, and gives its star to
+        // the mode created there.
         let mark = |slot| headset.write().audio_modes.mark_favorite(slot, true);
         mark(3);
         assert!(svc.set_audio_mode_favorite(2, false).is_err());
         let created: Vec<u8> = stars(svc.save_audio_mode(None, &focus()));
-        assert_eq!(created, [2, 3]);
+        assert_eq!(created, [1, 2, 3]);
         let removed: Vec<u8> = stars(svc.set_audio_mode_favorite(2, false));
-        assert_eq!(removed, [3]);
+        assert_eq!(removed, [1, 3]);
     }
 
     #[test]
-    fn the_mode_in_use_and_the_last_favourite_are_not_deleted() {
+    fn the_mode_in_use_and_one_of_two_favourites_are_not_deleted() {
         let (svc, _headset) = qc_ultra();
         let problem = |current, favorites: Option<u16>| {
             let snap = svc.save_audio_mode(Some(3), &focus()).expect("create");
@@ -441,12 +443,19 @@ mod tests {
             delete_problem(&modes, 3)
         };
         let in_use = Some(t!("modes-delete-in-use"));
-        let last = Some(t!("modes-delete-last-favorite"));
-        assert_eq!(problem(0, Some(0b1000)), last);
+        let required = Some(t!("modes-delete-required-favorite"));
+        // One of two, with any other one, and the only one.
+        for mask in [0b1001, 0b1010, 0b1100, 0b1000] {
+            assert_eq!(problem(0, Some(mask)), required);
+        }
+        // Slot 4 is free: its star does not count.
+        assert_eq!(problem(0, Some(0b1_1001)), required);
         // Both: switching to another mode comes first.
-        assert_eq!(problem(3, Some(0b1000)), in_use);
         assert_eq!(problem(3, Some(0b1001)), in_use);
-        assert_eq!(problem(0, Some(0b1001)), None);
+        assert_eq!(problem(3, Some(0b1011)), in_use);
+        assert_eq!(problem(0, Some(0b1011)), None);
+        // Not a favourite.
+        assert_eq!(problem(0, Some(0b0011)), None);
         assert_eq!(problem(0, Some(0b0001)), None);
         // Headphones without favourites.
         assert_eq!(problem(0, None), None);

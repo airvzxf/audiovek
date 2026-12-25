@@ -2489,8 +2489,8 @@ mod tests {
         let seed = audiovek_gui::transport::MockSeed::qc_ultra();
         let (handle, _ticker) =
             runtime().block_on(async { audiovek_gui::transport::spawn(Some(seed), None) });
-        let scenario = MockScenario::QcUltra;
-        let mut m = AppModel::new(Arc::new(MockService::with_scenario(handle, scenario)));
+        let service = MockService::with_scenario(handle.clone(), MockScenario::QcUltra);
+        let mut m = AppModel::new(Arc::new(service));
         m.persisted = Default::default();
         m.snapshot = m.service.refresh().ok();
         m.connection = ConnectionState::Connected;
@@ -2524,11 +2524,19 @@ mod tests {
         send(&mut m, set(1, false));
         assert_eq!(stars(m.snapshot.as_ref()), Some(vec![0, 2]));
         assert_eq!(m.modes_error, None);
-        // The last one is refused.
-        send(&mut m, set(0, false));
+        // One of the only two is refused.
         send(&mut m, set(2, false));
-        assert_eq!(stars(m.shown_snapshot()), Some(vec![2]));
+        assert_eq!(stars(m.shown_snapshot()), Some(vec![0, 2]));
         assert!(m.modes_error.is_some());
+
+        // The headphones refuse a first star, which is not blocked here.
+        let clear = |slot| handle.write().audio_modes.mark_favorite(slot, false);
+        [0, 2].into_iter().for_each(clear);
+        m.snapshot = m.service.refresh().ok();
+        assert_eq!(stars(m.shown_snapshot()), Some(vec![]));
+        send(&mut m, set(1, true));
+        assert_eq!(stars(m.shown_snapshot()), Some(vec![]));
+        assert!(m.modes_error.is_some_and(|e| e.contains("error 0x08")));
     }
 
     /// A model connected to the simulated headset, and the headset.

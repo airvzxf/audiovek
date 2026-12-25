@@ -1546,6 +1546,10 @@ Verified on a QC Ultra, firmware 1.6.7, 2026-12-03, in the free slot 4:
 < 1f 09 06 00
 ```
 
+Deleting a mode that is one of the only two favourites answers ERROR
+`08` (`< 1f 09 04 01 08`) and the mode stays, see "Favourite audio modes"
+below.
+
 The last four bytes of the write are the noise cancelling (`00`
 strongest, `0a` hears the surroundings), a byte only tried as `00`, the
 immersive audio and the wind block. In the 47-byte reply, counting from
@@ -1628,6 +1632,32 @@ bit `n` marks slot `n`.
 Writing updates byte 5 of the affected `1f 06` slot payload (`00` not
 favourite, `01` favourite), on both.
 
+Free-slot bits are accepted and preserved, on both. On the QuietComfort
+Headphones (2nd Gen), with slot 4 free, `00 17` reads back `00 17` and
+slot 4's favourite byte becomes `01`. A mode created in a free slot
+inherits its bit: on the QC Ultra (2026-12-24), a mode created in a slot
+that had the bit started as a favourite (`00 0b` before and after), and
+one created in a slot without it did not. Deleting a mode clears its bit,
+on both.
+
+The QC Ultra, firmware 1.6.7, wants at least two favourites (2026-12-24):
+
+```text
+# With two favourites
+> 1f 08 02 03 0a 00 04             # leave only one
+< 1f 08 04 01 08                   # ERROR; the same with 00 02, 00 01 and 00 00
+> 1f 08 02 03 0a 00 05             # still two: slots 0 and 2
+< 1f 08 03 03 0a 00 05             # 00 03, 00 06, 00 07, 00 09 and 00 18 work too
+
+> 1f 09 05 01 03                   # delete one of the only two favourites
+< 1f 09 04 01 08                   # ERROR, and the mode stays
+```
+
+It counts bits, those of free slots too: `00 09` and `00 18` were accepted
+with slots 3 and 4 free. The deletion was refused in 4 of 4 tries, with
+the lists `00 09`, `00 0a` and `00 0c`; with three or more favourites, or
+when the mode is not a favourite, it works (`< 1f 09 06 00`).
+
 The rest was observed on the QuietComfort Headphones (2nd Gen) only,
 except for the last paragraph. A local write emits `1f 06` for the
 affected slot and `1f 08` with the new mask; a change made in the Bose
@@ -1640,11 +1670,8 @@ Validation:
 * Bits outside the slot count: the mask `0f ff` was accepted and read back
   as `07 ff`; `08 00` (slot 11 only) and `80 00` (bit 15) answer ERROR
   `08`.
-* An empty mask (`00 00`) answers ERROR `08`.
-
-Free-slot bits are accepted and preserved: with slot 4 free, `00 17`
-reads back `00 17` and slot 4's favourite byte becomes `01`. Creating a
-mode in that slot inherits the bit; deleting the mode clears it.
+* An empty mask (`00 00`) answers ERROR `08`. A mask with only one of
+  the slots was not tried.
 
 The Action button cycles only favourite modes that hold a mode, so a
 favourite free slot is skipped: with `00 07` (slots 0-2) it went Quiet ->

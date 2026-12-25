@@ -676,10 +676,11 @@ pub struct AudioModeSettings {
 /// Favourite audio modes (`1f 08`).
 ///
 /// The device stores one bit per audio-mode slot: bit `n` marks slot
-/// `n`, with bit 0 the first slot. On the QuietComfort Headphones (2nd
-/// Gen), firmware 10.12.14+gde0210e, free slots can carry a favourite
-/// bit too; the device preserves it and the mode created there later
-/// inherits it.
+/// `n`, with bit 0 the first slot. Free slots can carry a favourite bit
+/// too: the device preserves it and the mode created there later
+/// inherits it. Deleting a mode clears its bit. Verified on the QC
+/// Ultra, firmware 1.6.7, and on the QuietComfort Headphones (2nd Gen),
+/// firmware 10.12.14+gde0210e.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct AudioModeFavorites {
     /// Number of slots the device reported.

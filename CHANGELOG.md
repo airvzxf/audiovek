@@ -40,9 +40,9 @@ the project uses [Semantic Versioning](https://semver.org/).
 * Desktop app: a star on each audio mode marks the favourites, the only
   modes the button on the headphones goes through (QC Ultra and
   QuietComfort Headphones (2nd Gen)). A click on the star adds the mode
-  to the favourites or takes it away. At least one mode has to stay a
-  favourite: the star of the last one cannot be taken away, and that mode
-  cannot be deleted until another one has a star.
+  to the favourites or takes it away. At least two modes have to stay
+  favourites, because the QC Ultra refuses a shorter list: with only two,
+  neither can lose its star or be deleted until another mode has one.
 
 ### Changed
 
