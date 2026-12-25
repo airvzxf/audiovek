@@ -23,7 +23,8 @@ permissions:
 #   test                 ─┤
 #   doc                  ─┤   Round 2 (no inter-job deps)
 #   build                ─┤
-#   gui                  ─┘   (Arch Linux container, see below)
+#   gui                  ─┤   (Arch Linux container, see below)
+#   gui-min              ─┘   (Ubuntu 24.04 container, see below)
 #
 # Wall-clock critical path:
 #   round 1 = max(fmt-check, clippy)                       ~30 s
@@ -39,10 +40,11 @@ permissions:
 #   - doc
 #   - build
 #
-# `audiovek-gui` needs GTK 4.22 / libadwaita 1.9 / GLib 2.88
-# system libraries, far newer than what ubuntu-latest ships. The
-# jobs above therefore exclude it and cover the library + CLI only;
-# the `gui` job checks it inside an Arch Linux container instead.
+# `audiovek-gui` needs the development files of GTK and libadwaita,
+# which the runner does not have. The jobs above therefore exclude it
+# and cover the library + CLI only; two jobs check it inside a
+# container instead: `gui` with the newest versions (Arch Linux) and
+# `gui-min` with the oldest ones it supports (Ubuntu 24.04).
 jobs:
   fmt-check:
     name: 'T0 · fmt-check'
@@ -138,8 +140,8 @@ jobs:
     name: 'T2 · minimum Rust versions (library 1.85, CLI 1.89)'
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # Keeps each crate's `rust-version` honest. The GUI's (1.95) is
-    # not checked here: its GTK stack only builds in the `gui` job.
+    # Keeps each crate's `rust-version` honest. The GUI's (1.92) is
+    # checked in the `gui-min` job, which has the GTK it needs.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -304,12 +306,12 @@ jobs:
         run: packaging/flatpak/test-flatpak.sh
 
   gui:
-    name: 'T2 · gui (Arch Linux: GTK 4.22, libadwaita 1.9)'
+    name: 'T2 · gui with the newest GTK and libadwaita (Arch Linux)'
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    # Rolling distro on purpose: it tracks the GTK stack the GUI
-    # targets. The digest only pins the base image; `pacman -Syu`
-    # pulls current packages on every run.
+    # Rolling distro on purpose: it checks the newest GTK stack, and
+    # `gui-min` the oldest one. The digest only pins the base image;
+    # `pacman -Syu` pulls current packages on every run.
     container:
       image: archlinux:base-devel@sha256:8edb44f40a0cb5d3e44ef474f02780098ce0084e591c8641bdc01f02f185cc40
     env:
@@ -331,3 +333,101 @@ jobs:
       - run: cargo test -p audiovek-gui --all-targets --locked
       - run: cargo doc --no-deps -p audiovek-gui --locked
       - run: cargo build -p audiovek-gui --release --locked
+
+  gui-min:
+    name: 'T2 · gui at its minimum versions (Ubuntu 24.04, Rust 1.92)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # The oldest GTK (4.14), libadwaita (1.5) and Rust the window
+    # supports. A container and not the runner, as in the `deb` job: a
+    # clean system proves that the package list of CONTRIBUTING.md is
+    # complete.
+    container:
+      image: ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+    steps:
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update -qq
+          # Exactly the packages that "Build the window" of
+          # CONTRIBUTING.md gives for Debian and Ubuntu.
+          apt-get install -y -qq --no-install-recommends \
+            build-essential git pkg-config \
+            libgtk-4-dev libadwaita-1-dev librsvg2-common
+          # Only for this job: to download the code and Rust, and to
+          # draw the window without a screen.
+          apt-get install -y -qq --no-install-recommends \
+            ca-certificates curl dbus weston
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: '1.92'
+      - run: cargo test -p audiovek-gui --all-targets --locked
+      - run: cargo build -p audiovek-gui --locked
+      - name: Draw the window
+        # Fails on a style rule or a call that this GTK does not know,
+        # which the compiler cannot tell.
+        shell: bash
+        run: |
+          set -euo pipefail
+          # mktemp makes the folder with mode 700.
+          XDG_RUNTIME_DIR="$(mktemp -d)"
+          export XDG_RUNTIME_DIR
+          # There is no graphics card here.
+          export GSK_RENDERER=cairo
+
+          socket="$XDG_RUNTIME_DIR/audiovek-ci"
+          weston_log="$XDG_RUNTIME_DIR/weston.log"
+          weston --backend=headless --socket=audiovek-ci --idle-time=0 \
+            >"$weston_log" 2>&1 &
+          weston=$!
+          trap 'kill "$weston" 2>/dev/null || true' EXIT
+          # Up to 20 s, or until weston ends.
+          for _ in {1..100}; do
+            if [ -S "$socket" ] || ! kill -0 "$weston" 2>/dev/null; then
+              break
+            fi
+            sleep 0.2
+          done
+          if ! [ -S "$socket" ] || ! kill -0 "$weston" 2>/dev/null; then
+            cat "$weston_log"
+            echo '::error::weston ended or did not open its socket'
+            exit 1
+          fi
+
+          failed=0
+          for simulator in connected qc-ultra speaker; do
+            log="$XDG_RUNTIME_DIR/$simulator.log"
+            code=0
+            AUDIOVEK_GUI_SIMULATOR="$simulator" WAYLAND_DISPLAY=audiovek-ci \
+              timeout 60 dbus-run-session target/debug/audiovek-gui \
+              --screenshot "$simulator.ppm" --run-secs 5 \
+              >"$log" 2>&1 || code=$?
+            echo "::group::$simulator: exit code $code"
+            cat "$log"
+            echo '::endgroup::'
+            if [ "$code" -ne 0 ]; then
+              echo "::error::$simulator: the window ended with code $code"
+              failed=1
+            fi
+            if ! [ -s "$simulator.ppm" ]; then
+              echo "::error::$simulator: no picture of the window"
+              failed=1
+            fi
+            if grep -E 'Theme parser|(Gtk|Gdk|Adwaita|GLib-GObject)-CRITICAL' "$log"; then
+              echo "::error::$simulator: this GTK does not know a style rule or a call"
+              failed=1
+            fi
+          done
+          exit "$failed"
+      - name: Upload the pictures of the window
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gui-min-window-${{ github.sha }}
+          path: |
+            connected.ppm
+            qc-ultra.ppm
+            speaker.ppm
+          if-no-files-found: error
+          retention-days: 14
