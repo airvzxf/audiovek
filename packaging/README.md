@@ -185,6 +185,10 @@ that address and the public key, so it updates from the repository too.
   the site on the runner and runs `flatpak/test-flatpak.sh`: install
   from the `.flatpakref`, install the bundle, then publish a new commit
   in a new repository, as a release does, and update the bundle to it.
+  Last, it installs "AudioVek (Devel)" beside it and checks both. The job
+  then uploads that one, so that a pull request can be tried without
+  building it: see
+  [`CONTRIBUTING.md`](../CONTRIBUTING.md#try-a-pull-request-without-building-it).
 
 The sandbox cannot see `mpris-proxy` or restart WirePlumber, so the
 window hides the `mpris-proxy` notice and the button that sets

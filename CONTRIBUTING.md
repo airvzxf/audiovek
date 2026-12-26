@@ -145,8 +145,77 @@ the sandbox does not let it take its name on the session bus.
 
 That command has no access to Bluetooth. To install the window of your
 branch and use it with a real device, `packaging/flatpak/build-flatpak.sh`
-makes a Flatpak of it: see "Flatpak" in
+makes a Flatpak of it, "AudioVek (Devel)". It installs beside a released
+AudioVek and does not take its place. With a signing key the script makes
+the Flatpak of a release instead: see "Flatpak" in
 [`packaging/README.md`][packaging-flatpak].
+
+#### Try a pull request without building it
+
+CI makes a Flatpak of the window for each pull request, and for each
+change of `main`. It is "AudioVek (Devel)": it installs beside a released
+AudioVek, and both can be open at the same time. The stripes in its header
+bar tell them apart.
+
+**Warning:** this is the code of the pull request, and it has access to
+Bluetooth, the network, the audio and the folder of the session count. The
+pull request can also change the permissions of the Flatpak, how it is
+built and what its "Subject" says. Read the whole diff before you install
+it, also `packaging/` and `.github/`, above all when it comes from a fork.
+
+1. Download it. Find the run of the pull request in the
+   [list of CI runs][ci-runs] and open it. `audiovek-devel-flatpak` is
+   under "Artifacts", for 30 days. It is a ZIP file: unpack it in a new
+   folder, `pr-<number>`. You need a GitHub account.
+
+   Or use the [GitHub command line tool][github-cli]. `<run>` is the
+   number at the end of the address of that page,
+   `https://github.com/airvzxf/audiovek/actions/runs/<run>`:
+
+   ```bash
+   gh run download <run> -R airvzxf/audiovek -n audiovek-devel-flatpak -D pr-<number>
+   ```
+
+   The page of the run also has these commands with its number. Use a new
+   folder each time, so that it holds only one Flatpak.
+
+2. Install it. The Flatpak of another pull request replaces the one you
+   had:
+
+   ```bash
+   flatpak install --user ./pr-<number>/audiovek-devel-*.flatpak
+   ```
+
+3. Check what it was built from. "Subject" has the pull request and the
+   commit:
+
+   ```bash
+   flatpak info io.github.airvzxf.audiovek.Devel
+   ```
+
+4. Open it, from the menu or with the first command. The second one opens
+   it with simulated headphones, so no Bose device is needed:
+
+   ```bash
+   flatpak run io.github.airvzxf.audiovek.Devel
+   flatpak run --env=AUDIOVEK_GUI_SIMULATOR=qc-ultra io.github.airvzxf.audiovek.Devel
+   ```
+
+5. Remove it, with its settings:
+
+   ```bash
+   flatpak uninstall --user --delete-data io.github.airvzxf.audiovek.Devel
+   ```
+
+Good to know:
+
+- It is only for x86_64 computers.
+- It does not update itself. For a newer version, download it again.
+- It has its own settings. The session count of the SoundLink Color II is
+  the same one that the other AudioVek programs use, on purpose: the
+  speaker counts the sessions of all of them.
+- Only one program at a time can talk to a device. Close the released
+  AudioVek, or disconnect the device there, before you connect here.
 
 ### Build with Docker
 
@@ -187,6 +256,10 @@ To build only the release files, see "Docker" in the
 [readme-build]: ./README.md#build-and-installation
 
 [rustup]: https://rustup.rs/
+
+[github-cli]: https://cli.github.com/
+
+[ci-runs]: https://github.com/airvzxf/audiovek/actions/workflows/ci.yml
 
 [simulators]: ./crates/audiovek-gui/README.md#simulated-device-developers-only
 
