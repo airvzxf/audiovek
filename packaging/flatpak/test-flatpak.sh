@@ -42,7 +42,8 @@ for app in "$id" "$devel"; do
         fail "$app is already installed for this user"
     fi
 done
-if flatpak remotes --user --columns=name | grep -qx audiovek; then
+remotes="$(flatpak remotes --user --show-disabled --columns=name)"
+if grep -qxF audiovek <<<"$remotes"; then
     fail "this user already has a remote named audiovek"
 fi
 
@@ -118,9 +119,10 @@ metadata="$(flatpak info --user --show-metadata "$id" |
 devel_metadata="$(flatpak info --user --show-metadata "$devel")"
 diff <(echo "$metadata") <(echo "$devel_metadata") ||
     fail "the metadata of $devel differs in more than the name"
-# No address to update from. The URL is empty, so split only at tabs.
+# No address to update from. Flatpak lists such a remote only as a
+# disabled one. The URL is empty, so split only at tabs.
 origin="$(flatpak info --user --show-origin "$devel")"
-url="$(flatpak remotes --user --columns=name,url,options |
+url="$(flatpak remotes --user --show-disabled --columns=name,url,options |
     awk -F'\t' -v o="$origin" '$1 == o { found = 1; print $2 }
         END { exit !found }')" || fail "no remote named '$origin'"
 [ -z "$url" ] || fail "the remote of $devel has the address '$url'"
