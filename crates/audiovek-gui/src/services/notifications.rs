@@ -16,11 +16,12 @@
 //! into the user's home directory (see `services::assets`).
 //!
 //! - `app_icon` and `Hint::DesktopEntry(...)` name the
-//!   application id, which is what the packages install
-//!   (`io.github.airvzxf.audiovek.desktop` and the icon of the
-//!   same name). With a package installed, KDE Plasma 6 files the
-//!   notification under the application in the bell and applies
-//!   its per-application settings.
+//!   application id ([`icon::app_id`]), which is what the packages
+//!   install (`io.github.airvzxf.audiovek.desktop` and the icon of
+//!   the same name). With a package installed, KDE Plasma 6, GNOME
+//!   Shell and the other daemons that follow the specification file
+//!   the notification under the application and apply its
+//!   per-application settings.
 //! - `Hint::ImageData(...)` — the icon pixels.
 //! - `Hint::Category(...)` — KDE buckets by category for the
 //!   per-app settings page.
@@ -62,14 +63,7 @@ use std::time::Duration;
 use anyhow::Result;
 use notify_rust::{Hint, Image, Notification, Urgency};
 
-use crate::services::icon::{self, APP_ID};
-
-/// Filename (without extension) of the `.desktop` file the
-/// packages install. KDE Plasma 6, GNOME Shell, and every other
-/// spec-compliant notification daemon key on this string to route
-/// the notification to the right bell and apply the per-app
-/// preferences (sound, urgency, dismiss timeout).
-pub const DESKTOP_ENTRY: &str = APP_ID;
+use crate::services::icon;
 
 /// Side in pixels of the icon sent with each notification.
 const IMAGE_PX: i32 = 64;
@@ -107,8 +101,8 @@ impl Notifications {
             // honors the timeout instead of going sticky.
             .timeout(Duration::from_secs(Self::auto_dismiss_secs(level)))
             .appname("AudioVek")
-            .icon(APP_ID)
-            .hint(Hint::DesktopEntry(DESKTOP_ENTRY.to_string()))
+            .icon(icon::app_id())
+            .hint(Hint::DesktopEntry(icon::app_id().to_string()))
             .hint(Hint::Category("device.removed".to_string()))
             // resident=false: never pin this notification,
             // even if the user toggles a per-app "Persistent"
@@ -146,6 +140,7 @@ impl Notifications {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::services::icon::APP_ID;
 
     /// The auto-dismiss timeouts are the contract the smoke
     /// test enforces over D-Bus; keep the mapping pinned in
@@ -178,7 +173,7 @@ mod tests {
         let deb = include_str!("../../Cargo.toml");
         let aur = include_str!("../../../../packaging/aur/audiovek-gui/PKGBUILD");
         for recipe in [deb, aur] {
-            assert!(recipe.contains(&format!("applications/{DESKTOP_ENTRY}.desktop")));
+            assert!(recipe.contains(&format!("applications/{APP_ID}.desktop")));
             assert!(recipe.contains(&format!("scalable/apps/{APP_ID}.svg")));
         }
         // `make install` names its files after its own APP_ID.
@@ -188,7 +183,6 @@ mod tests {
                 .is_some_and(|(name, value)| name.trim() == "APP_ID" && value.trim() == APP_ID)
         };
         assert!(make.lines().any(assigned));
-        assert_eq!(DESKTOP_ENTRY, APP_ID);
         for file in [
             "$(DEST_APPS_DIR)/$(APP_ID).desktop",
             "$(DEST_METAINFO_DIR)/$(APP_ID).metainfo.xml",

@@ -16,6 +16,7 @@ use audiovek_gui::services::bluetooth::PairedBose;
 use audiovek_gui::services::device::{
     DeviceService, DeviceSnapshot, MockScenario, MockService, RealService, SettingsAccepted,
 };
+use audiovek_gui::services::icon::{app_id, DEVEL_ID};
 use audiovek_gui::services::notifications::{NotificationLevel, Notifications};
 use audiovek_gui::services::sessions::{self, ResetFailure, ResetState};
 use audiovek_gui::services::tray::{TrayCommand, TrayService, TraySnapshot};
@@ -236,7 +237,7 @@ fn main() -> anyhow::Result<()> {
     });
 
     let app = adw::Application::builder()
-        .application_id("io.github.airvzxf.audiovek")
+        .application_id(app_id())
         .flags(gtk::gio::ApplicationFlags::empty())
         .build();
 
@@ -829,6 +830,11 @@ fn activate(
         .default_width(780)
         .default_height(840)
         .build();
+    // libadwaita draws stripes in the header bar of a window with this
+    // class: it tells this one apart from a release that is open too.
+    if app_id() == DEVEL_ID {
+        window.add_css_class("devel");
+    }
     // The watch lasts as long as the window.
     window.connect_destroy(move |_| drop(player_watch.borrow_mut().take()));
 

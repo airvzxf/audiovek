@@ -1,14 +1,19 @@
 #!/usr/bin/env bash
-# Build the Flatpak of the window:
-#   target/flatpak/audiovek-gui-<version>-<arch>.flatpak   the bundle
-#   target/flatpak/site/                                    the repository
+# Build the Flatpak of the window.
 #
 # With GPG_KEY_ID set (and GPG_HOMEDIR, when the key is not in the
-# default keyring), the script signs the repository and writes the site
-# that the release publishes at SITE_URL: the repository, a .flatpakrepo
-# and a .flatpakref file. The bundle then carries the address and the
-# public key of the repository, so `flatpak update` updates it too.
-# Without a key it only builds a bundle, which does not update itself.
+# default keyring), it makes what a release publishes:
+#   target/flatpak/audiovek-gui-<version>-<arch>.flatpak   the bundle
+#   target/flatpak/site/                                    the repository
+# The script signs the repository and writes the site for SITE_URL: the
+# repository, a .flatpakrepo and a .flatpakref file. The bundle carries
+# the address and the public key of the repository, so `flatpak update`
+# updates it too.
+#
+# Without a key it ends with devel-bundle.sh, which makes
+#   target/flatpak/audiovek-devel-<version>-<arch>.flatpak
+# This bundle does not update itself, so it has an application id of its
+# own: it installs beside a release and does not take its place.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -58,10 +63,7 @@ install "org.freedesktop.Sdk.Extension.rust-stable//$branch"
     "$out/build" "packaging/flatpak/$id.yml"
 
 if [ ${#sign[@]} -eq 0 ]; then
-    # The bundle names Flathub, so installing it also finds the runtime.
-    flatpak build-bundle --runtime-repo="$flathub" "$out/repo" "$bundle" "$id"
-    echo "$bundle"
-    exit 0
+    exec packaging/flatpak/devel-bundle.sh
 fi
 
 gpg_args=()
@@ -83,8 +85,9 @@ homepage=https://github.com/airvzxf/audiovek
 flatpak build-update-repo "${sign[@]}" --title=AudioVek \
     --comment="$summary" --homepage="$homepage" \
     --generate-static-deltas "$out/repo"
-# The bundle points at the repository and trusts its key, so the
-# installed copy updates from it.
+# The bundle names Flathub, so installing it also finds the runtime. It
+# points at the repository and trusts its key, so the installed copy
+# updates from it.
 flatpak build-bundle --runtime-repo="$flathub" \
     --repo-url="$site_url/repo/" --gpg-keys="$key" \
     "$out/repo" "$bundle" "$id"
