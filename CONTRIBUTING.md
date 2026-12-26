@@ -163,27 +163,27 @@ pull request can also change the permissions of the Flatpak, how it is
 built and what its "Subject" says. Read the whole diff before you install
 it, also `packaging/` and `.github/`, above all when it comes from a fork.
 
-1. Download it. Find the run of the pull request in the
-   [list of CI runs][ci-runs] and open it. `audiovek-devel-flatpak` is
-   under "Artifacts", for 30 days. It is a ZIP file: unpack it in a new
-   folder, `pr-<number>`. You need a GitHub account.
+1. Download it. Among the checks of the pull request, open "T2 · Flatpak
+   bundle and repository" and then "Summary", at the left. For the Flatpak
+   of `main`, open its last run in the [list of CI runs][ci-runs].
+   `audiovek-devel-flatpak` is under "Artifacts", at the end of that page,
+   for 30 days. It is a ZIP file: unpack it in a new folder,
+   `audiovek-devel-<run>`. You need a GitHub account.
 
    Or use the [GitHub command line tool][github-cli]. `<run>` is the
-   number at the end of the address of that page,
-   `https://github.com/airvzxf/audiovek/actions/runs/<run>`:
+   number after `/runs/` in the address of that page, which also has these
+   commands with the number in place:
 
    ```bash
-   gh run download <run> -R airvzxf/audiovek -n audiovek-devel-flatpak -D pr-<number>
+   gh run download <run> -R airvzxf/audiovek -n audiovek-devel-flatpak -D audiovek-devel-<run>
    ```
 
-   The page of the run also has these commands with its number. Use a new
-   folder each time, so that it holds only one Flatpak.
-
 2. Install it. The Flatpak of another pull request replaces the one you
-   had:
+   had. If it is the very same Flatpak, the command ends with "already
+   installed", and that is fine:
 
    ```bash
-   flatpak install --user ./pr-<number>/audiovek-devel-*.flatpak
+   flatpak install --user ./audiovek-devel-<run>/audiovek-devel-*.flatpak
    ```
 
 3. Check what it was built from. "Subject" has the pull request and the
@@ -194,7 +194,9 @@ it, also `packaging/` and `.github/`, above all when it comes from a fork.
    ```
 
 4. Open it, from the menu or with the first command. The second one opens
-   it with simulated headphones, so no Bose device is needed:
+   it with simulated headphones, so no Bose device is needed. Close
+   AudioVek (Devel) before it: with the window already open, that command
+   only brings it to the front, without the simulator.
 
    ```bash
    flatpak run io.github.airvzxf.audiovek.Devel

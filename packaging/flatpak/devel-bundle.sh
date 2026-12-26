@@ -59,7 +59,9 @@ for path in "${paths[@]}"; do
 done
 sed -i -e "s/$old/$devel/g" -e 's/^Name=AudioVek$/Name=AudioVek (Devel)/' \
     "$build/files/share/applications/$devel.desktop"
-sed -i "s/$old/$devel/g" "$build/files/share/metainfo/$devel.metainfo.xml"
+sed -i -e "s/$old/$devel/g" \
+    -e 's|^\( *\)<name>AudioVek</name>$|\1<name>AudioVek (Devel)</name>|' \
+    "$build/files/share/metainfo/$devel.metainfo.xml"
 flatpak build-finish "$build"
 
 # Check the result: `sed` does not fail when it replaces nothing, and
@@ -79,6 +81,7 @@ has "$desktop" "Name=AudioVek (Devel)"
 has "$desktop" "Icon=$devel"
 has "$desktop" "StartupWMClass=$devel"
 has "$metainfo" "<id>$devel</id>"
+has "$metainfo" "<name>AudioVek (Devel)</name>"
 has "$metainfo" ">$devel.desktop</launchable>"
 # The old id is the start of the new one: take the new one away first.
 if sed "s/$old\.Devel//g" "$desktop" "$metainfo" | grep "$old"; then
