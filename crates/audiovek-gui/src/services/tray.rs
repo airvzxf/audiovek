@@ -467,7 +467,7 @@ fn no_pixmaps() -> gtk::glib::Variant {
 fn prop_value(snap: &TraySnapshot, property: &str) -> gtk::glib::Variant {
     match property {
         "Category" => "ApplicationStatus".to_variant(),
-        "Id" => "io.github.airvzxf.audiovek".to_variant(),
+        "Id" => crate::services::icon::app_id().to_variant(),
         "Title" => title_for(snap).to_variant(),
         "Status" => status_for(snap).as_str().to_variant(),
         "WindowId" => 0u32.to_variant(),

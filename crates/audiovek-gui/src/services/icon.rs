@@ -9,6 +9,28 @@
 /// icon that the packages install.
 pub const APP_ID: &str = "io.github.airvzxf.audiovek";
 
+/// Application id of the Flatpak that `packaging/flatpak/devel-bundle.sh`
+/// makes, such as the one CI uploads for each pull request. It is the
+/// same program: with its own id it can be installed, and open, beside
+/// a release.
+pub const DEVEL_ID: &str = "io.github.airvzxf.audiovek.Devel";
+
+/// The application id of this process: [`DEVEL_ID`] inside that
+/// Flatpak, [`APP_ID`] everywhere else.
+pub fn app_id() -> &'static str {
+    app_id_for(std::env::var("FLATPAK_ID").ok().as_deref())
+}
+
+/// `flatpak_id` is the `FLATPAK_ID` variable, which Flatpak sets to the
+/// id of the sandbox. Any other id does not count: inside the GNOME SDK
+/// it is `org.gnome.Sdk`.
+fn app_id_for(flatpak_id: Option<&str>) -> &'static str {
+    match flatpak_id {
+        Some(DEVEL_ID) => DEVEL_ID,
+        _ => APP_ID,
+    }
+}
+
 /// GResource path of the full-colour application icon.
 pub const APP_ICON_RESOURCE: &str =
     "/com/airvzxf/audiovek-gui/icons/hicolor/scalable/apps/audiovek-gui.svg";
@@ -47,6 +69,23 @@ pub fn render_rgba(side: i32) -> anyhow::Result<(i32, i32, Vec<u8>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_devel_flatpak_has_the_devel_id() {
+        assert_eq!(app_id_for(None), APP_ID);
+        assert_eq!(app_id_for(Some(APP_ID)), APP_ID);
+        assert_eq!(app_id_for(Some(DEVEL_ID)), DEVEL_ID);
+        assert_eq!(app_id_for(Some("org.gnome.Sdk")), APP_ID);
+    }
+
+    /// The Flatpak gets its id from the script, and the window takes it
+    /// only when both are the same.
+    #[test]
+    fn the_devel_flatpak_is_made_with_the_same_ids() {
+        let script = include_str!("../../../../packaging/flatpak/devel-bundle.sh");
+        assert!(script.lines().any(|l| l == format!("id={APP_ID}")));
+        assert!(script.lines().any(|l| l == format!("devel={DEVEL_ID}")));
+    }
 
     #[test]
     fn renders_a_square_rgba_icon() {

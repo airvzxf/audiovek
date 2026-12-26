@@ -2,10 +2,13 @@
 # Test the signed repository and the bundle that build-flatpak.sh made,
 # served from this machine: install from the .flatpakref, install the
 # bundle, then publish a new commit in a new repository, as a release
-# does, and check that `flatpak update` installs it on the bundle.
+# does, and check that `flatpak update` installs it on the bundle. Last,
+# install the bundle that devel-bundle.sh made beside the release one,
+# and check that neither takes the place of the other.
 #
 #   export SITE_URL=http://127.0.0.1:8080 GPG_KEY_ID=<key> GPG_HOMEDIR=<dir>
 #   packaging/flatpak/build-flatpak.sh
+#   packaging/flatpak/devel-bundle.sh
 #   packaging/flatpak/test-flatpak.sh
 #
 # It installs into the user installation and removes what it added.
@@ -13,6 +16,7 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 
 id=io.github.airvzxf.audiovek
+devel=io.github.airvzxf.audiovek.Devel
 out=target/flatpak
 site_url="${SITE_URL:?the http://127.0.0.1:<port> address the site was built for}"
 site_url="${site_url%/}"
@@ -27,11 +31,19 @@ fail() {
     exit 1
 }
 
-# Never touch a real installation of the app or of its repository.
-if flatpak info --user "$id" >/dev/null 2>&1; then
-    fail "$id is already installed for this user"
+devel_bundle=("$out"/audiovek-devel-*.flatpak)
+if [ ! -f "${devel_bundle[0]}" ]; then
+    fail "no $out/audiovek-devel-*.flatpak: run packaging/flatpak/devel-bundle.sh first"
 fi
-if flatpak remotes --user --columns=name | grep -qx audiovek; then
+
+# Never touch a real installation of the app or of its repository.
+for app in "$id" "$devel"; do
+    if flatpak info --user "$app" >/dev/null 2>&1; then
+        fail "$app is already installed for this user"
+    fi
+done
+remotes="$(flatpak remotes --user --show-disabled --columns=name)"
+if grep -qxF audiovek <<<"$remotes"; then
     fail "this user already has a remote named audiovek"
 fi
 
@@ -43,7 +55,10 @@ python3 -m http.server "$port" --bind 127.0.0.1 --directory "$served" \
     >/dev/null 2>&1 &
 server=$!
 cleanup() {
-    flatpak uninstall --user -y --noninteractive "$id" >/dev/null 2>&1 || true
+    # One at a time: one that is not installed must not stop the other.
+    for app in "$id" "$devel"; do
+        flatpak uninstall --user -y --noninteractive "$app" >/dev/null 2>&1 || true
+    done
     flatpak remote-delete --user --force audiovek >/dev/null 2>&1 || true
     kill "$server" 2>/dev/null || true
 }
@@ -84,3 +99,31 @@ new="$(flatpak info --user --show-commit "$id")"
 [ "$new" != "$old" ] || fail "flatpak update kept commit $old"
 flatpak run "$id" --version
 echo "OK: commit $old → $new"
+
+echo "== Install the Devel bundle beside the release"
+flatpak install --user -y --noninteractive "${devel_bundle[0]}"
+apps="$(flatpak list --user --app --columns=application)"
+exports="${FLATPAK_USER_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/flatpak}/exports/share"
+for app in "$id" "$devel"; do
+    flatpak run "$app" --version
+    grep -qxF "$app" <<<"$apps" || fail "flatpak list does not have $app"
+    for file in "applications/$app.desktop" \
+        "icons/hicolor/scalable/apps/$app.svg" \
+        "icons/hicolor/symbolic/apps/$app-symbolic.svg"; do
+        [ -f "$exports/$file" ] || fail "$app does not export $file"
+    done
+done
+# The same permissions: only the name is another one.
+metadata="$(flatpak info --user --show-metadata "$id" |
+    sed "s/^name=${id//./\\.}\$/name=$devel/")"
+devel_metadata="$(flatpak info --user --show-metadata "$devel")"
+diff <(echo "$metadata") <(echo "$devel_metadata") ||
+    fail "the metadata of $devel differs in more than the name"
+# No address to update from. Flatpak lists such a remote only as a
+# disabled one. The URL is empty, so split only at tabs.
+origin="$(flatpak info --user --show-origin "$devel")"
+url="$(flatpak remotes --user --show-disabled --columns=name,url,options |
+    awk -F'\t' -v o="$origin" '$1 == o { found = 1; print $2 }
+        END { exit !found }')" || fail "no remote named '$origin'"
+[ -z "$url" ] || fail "the remote of $devel has the address '$url'"
+echo "OK: $devel beside $id"

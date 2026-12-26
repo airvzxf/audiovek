@@ -281,7 +281,9 @@ jobs:
     # The release workflow builds the same bundle and repository, signed
     # with the real key; this job signs them with a throwaway key and
     # serves them from the runner, to catch a broken one before a tag
-    # does.
+    # does. It also uploads the window as "AudioVek (Devel)", which
+    # installs beside a release: whoever reviews a pull request can open
+    # it without building it.
     env:
       SITE_URL: http://127.0.0.1:8080
     steps:
@@ -302,8 +304,60 @@ jobs:
           echo "GPG_KEY_ID=$(gpg --list-keys --with-colons |
             awk -F: '/^fpr/ { print $10; exit }')" >> "$GITHUB_ENV"
       - run: packaging/flatpak/build-flatpak.sh
-      - name: Install from the repository and update the bundle
+      - name: Make the bundle that installs beside a release
+        # `flatpak info` shows the subject. In a pull request the checkout
+        # is GitHub's merge of its last commit into the base branch, and
+        # `github.sha` is that merge: name the commit that the pull
+        # request shows.
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          BRANCH: ${{ github.base_ref || github.ref_name }}
+        run: |
+          set -euo pipefail
+          version="$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)"
+          if [ -n "$PR_NUMBER" ]; then
+            built_from="pull request $PR_NUMBER at ${HEAD_SHA:0:7} merged into $BRANCH"
+          else
+            built_from="$BRANCH at ${HEAD_SHA:0:7}"
+          fi
+          DEVEL_SUBJECT="AudioVek $version, $built_from" \
+            packaging/flatpak/devel-bundle.sh
+      - name: Test the repository and both bundles
         run: packaging/flatpak/test-flatpak.sh
+      - name: Upload the bundle that installs beside a release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: audiovek-devel-flatpak
+          path: target/flatpak/audiovek-devel-*.flatpak
+          if-no-files-found: error
+          retention-days: 30
+      - name: Say how to try it
+        run: |
+          set -euo pipefail
+          folder="audiovek-devel-$GITHUB_RUN_ID"
+          guide="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/main/CONTRIBUTING.md"
+          {
+            echo '### Try this window without building it'
+            echo
+            echo 'It installs beside a released AudioVek (x86_64 only):'
+            echo
+            echo '```bash'
+            echo "gh run download $GITHUB_RUN_ID -R $GITHUB_REPOSITORY -n audiovek-devel-flatpak -D $folder"
+            echo "flatpak install --user ./$folder/audiovek-devel-*.flatpak"
+            echo 'flatpak run io.github.airvzxf.audiovek.Devel'
+            echo '```'
+            echo
+            echo 'To remove it, with its settings:'
+            echo
+            echo '```bash'
+            echo 'flatpak uninstall --user --delete-data io.github.airvzxf.audiovek.Devel'
+            echo '```'
+            echo
+            echo '**Warning:** it runs the code it was built from, with access to Bluetooth, the network, the audio and the folder of the session count, so read the whole diff of a pull request before you install it, also `packaging/` and `.github/`.'
+            echo
+            echo "More in [CONTRIBUTING.md]($guide#try-a-pull-request-without-building-it)."
+          } >>"$GITHUB_STEP_SUMMARY"
 
   gui:
     name: 'T2 · gui with the newest GTK and libadwaita (Arch Linux)'

@@ -129,16 +129,33 @@ On each release, set `Version`, reset `Release` to 1 and add a
 `flatpak/io.github.airvzxf.audiovek.yml` builds the
 window from this checkout on the GNOME 51 runtime. It brings its own
 GTK, so it does not depend on the one of the distribution. Cargo
-downloads the crates while building. Build the bundle with:
+downloads the crates while building. Build a bundle and open it with:
 
 ```bash
 packaging/flatpak/build-flatpak.sh
-# → target/flatpak/audiovek-gui-<version>-x86_64.flatpak
-flatpak install --user ./target/flatpak/audiovek-gui-*.flatpak
+# → target/flatpak/audiovek-devel-<version>-x86_64.flatpak
+flatpak install --user ./target/flatpak/audiovek-devel-*.flatpak
+flatpak run io.github.airvzxf.audiovek.Devel
 ```
 
 The script needs `flatpak` and `flatpak-builder` (or the Flatpak
 `org.flatpak.Builder`). It is not on Flathub.
+
+What it makes depends on the signing key:
+
+* Without a key, as above: "AudioVek (Devel)". It does not update
+  itself, so it has its own application id,
+  `io.github.airvzxf.audiovek.Devel`. It installs beside a release, with
+  its own settings and its own entry in the menu, and both can be open at
+  once. Its header bar has stripes.
+* With a key: the bundle and the repository of a release, with the id
+  `io.github.airvzxf.audiovek`. See "The Flatpak repository" below.
+
+`flatpak/devel-bundle.sh` makes "AudioVek (Devel)" from the last build
+in `target/flatpak/build`, without compiling again. `build-flatpak.sh`
+calls it when there is no key. `flatpak info
+io.github.airvzxf.audiovek.Devel` shows what the build was made from as
+"Subject": the version and the commit, or the text in `DEVEL_SUBJECT`.
 
 ### The Flatpak repository
 
@@ -168,6 +185,10 @@ that address and the public key, so it updates from the repository too.
   the site on the runner and runs `flatpak/test-flatpak.sh`: install
   from the `.flatpakref`, install the bundle, then publish a new commit
   in a new repository, as a release does, and update the bundle to it.
+  Last, it installs "AudioVek (Devel)" beside it and checks both. The job
+  then uploads that one, so that a pull request can be tried without
+  building it: see
+  [`CONTRIBUTING.md`](../CONTRIBUTING.md#try-a-pull-request-without-building-it).
 
 The sandbox cannot see `mpris-proxy` or restart WirePlumber, so the
 window hides the `mpris-proxy` notice and the button that sets

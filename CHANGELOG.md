@@ -52,6 +52,14 @@ the project uses [Semantic Versioning](https://semver.org/).
   favourites, so that the button always has a mode to change to (the QC
   Ultra refuses a shorter list): with only two, neither can lose its star
   or be deleted until another mode has one.
+* Desktop app, for people who review or test a change: CI makes a Flatpak
+  of the window of every pull request, "AudioVek (Devel)"
+  (`io.github.airvzxf.audiovek.Devel`). It installs beside a release, with
+  its own settings and its own entry in the menu, and both can be open at
+  once; its header bar has stripes. `CONTRIBUTING.md` says how to download
+  it and what to check first. `packaging/flatpak/build-flatpak.sh` without
+  a signing key now makes this one too, instead of a bundle that took the
+  place of the release and could not update itself.
 
 ### Changed
 
