@@ -29,11 +29,11 @@ the project uses [Semantic Versioning](https://semver.org/).
   `--party-leave` and `--party-mode` on it also with `--experimental`,
   and `--probe` has nothing left to ask it.
 * Desktop app: the "Device volume" row stays in its place while the
-  device reports no volume, as a SoundLink Color II without a source.
-  The row used to go away, and everything below it moved, and moved back
-  when the volume returned: a click could then land on another control.
-  It is now disabled and without a number until the device reports a
-  volume.
+  device reports no volume, as a SoundLink Color II or a QuietComfort
+  35 II without an active source. The row used to go away, and
+  everything below it moved, and moved back when the volume returned: a
+  click could then land on another control. It is now disabled and
+  without a number until the device reports a volume.
 
 ## [0.19.0][] - 2026-12-28
 

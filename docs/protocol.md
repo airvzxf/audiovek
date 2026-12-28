@@ -1222,7 +1222,9 @@ state `05 04 03 03 01 ff ff` (`02 ff ff` paused; the position is
 unknown), the volume `05 05 03 02 19 0c` (12 of 25), then the title,
 artist and album. With this computer as the source (Spotify, with
 `mpris-proxy` running) it reported playing, with the title, artist and
-album.
+album. Without an active source, once (2026-12-28), it answered
+`05 02 07 00`, `05 03 03 02 01 fe`, `05 04 04 01 07` and
+`05 05 04 01 08`, and no final `05 02 06 00` in the next 3 s.
 
 While the SoundLink Color II streams from the phone it answers new
 connections slowly: the control connection took 20.9 s once and then
@@ -1380,6 +1382,7 @@ active source, nothing happened. The CLI refuses `01` on the QC45 too.
 > 05 05 01 00
 < 05 05 03 02 mm vv     # GET: volume vv of mm, for the active source
 < 05 05 04 01 07        # ERROR: no source (SoundLink Color II)
+< 05 05 04 01 08        # ERROR: no active source (QC35 II)
 > 05 05 02 01 xx
 < 05 05 03 02 mm xx     # mm: top of the scale, xx: the level now set
 < 05 05 04 01 06        # ERROR: out of range
@@ -1407,6 +1410,13 @@ keeps its own. Verified on 2026-12-01 with this computer as the source:
 * SoundLink Color II, firmware 4.0.1: `> 05 05 01 00` returns
   `< 05 05 03 02 64 3c` (60 of 100). A SoundLink Color II without a
   source answers `< 05 05 04 01 07`.
+
+Without an active source the QC35 II, firmware 4.8.1, answers
+`< 05 05 04 01 08`. Seen once, on 2026-12-28, connected to this computer
+only and right after a sound of this computer ended: `> 05 01 01 00`
+returned `< 05 01 03 09 00 02 01 00 00 00 00 00 00`. The volume was
+there again (11 of 25) after the headphones reconnected, in the first
+read of each of three reconnections.
 
 `take_volume_change()` reads the changes the device sends by itself.
 Verified on 2026-12-02 with a phone as the source:
