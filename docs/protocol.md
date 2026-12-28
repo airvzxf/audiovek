@@ -1923,6 +1923,18 @@ bytes 80-81 and 96-97 changed from `ff ff` to `f7 9d`. The calibrated
 state persisted across a Bluetooth disconnect/reconnect. The semantics
 are unknown and the app offered no reset.
 
+What these headphones do not do, also from garionberg's tests of
+2026-12-23 (#266):
+
+* Multipoint (`01 0a`): a write is ignored, and it still reads `07`.
+* Voice prompts: writes with 1, 2 and 7 bytes of payload are ignored.
+* Auto-off (`01 04`): 1440 minutes is not supported; it reads back as
+  160 minutes.
+* The media key `previous` (`05 03 05 01 04`) is answered with success
+  and has no effect.
+* Switching LE Audio on or off in the Bose app restarts the headphones,
+  and nothing read over RFCOMM shows which one it is.
+
 ### SoundLink Color II
 
 Product `400d`, firmware 4.0.1. Verified on two speakers with a raw

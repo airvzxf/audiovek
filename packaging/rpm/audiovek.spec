@@ -10,7 +10,7 @@
 # `rpmbuild -ba audiovek.spec`.
 
 Name:           audiovek
-Version:        0.18.0
+Version:        0.19.0
 Release:        1%{?dist}
 Summary:        Control Bose Bluetooth headphones and speakers
 License:        AGPL-3.0-or-later
@@ -109,6 +109,9 @@ appstream-util validate-relax --nonet \
 %{_bindir}/audiovek
 
 %changelog
+* Mon Dec 28 2026 Israel Roldan <israel.alberto.rv@gmail.com> - 0.19.0-1
+- Version 0.19.0: QuietComfort Headphones (2nd Gen), favourite audio modes, profiles and quiet mode in the GUI, SoundLink Color II joins in the session count, tray icon fixes, zbus security fix.
+
 * Mon Dec 21 2026 Israel Roldan <israel.alberto.rv@gmail.com> - 0.18.0-1
 - Version 0.18.0: experimental Windows transport in the library and the CLI, in-memory test transport in the library. Nothing changes on Linux.
 
