@@ -227,6 +227,42 @@ fn a_qc_ultra_nothing_has_played_through_has_no_active_source() {
 }
 
 #[test]
+#[allow(deprecated)] // `get_active_device` keeps its old answer until it goes
+fn a_qc35_ii_that_sends_an_address_of_zeros_has_no_active_source() {
+    // Capture, QC35 II firmware 4.8.1, connected to this computer only,
+    // with its audio connected but the control channel opened first.
+    let (source, device, battery) = run_against_device(
+        |d| {
+            for _ in 0..2 {
+                expect_request(d, ACTIVE_DEVICE_REQUEST);
+                answer(
+                    d,
+                    &[
+                        0x05, 0x01, 0x03, 0x09, 0x00, 0x02, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00,
+                        0x00,
+                    ],
+                );
+            }
+            expect_request(d, BATTERY_REQUEST);
+            answer(d, &BATTERY_REPLY_80);
+        },
+        |c| {
+            (
+                get_active_source(c),
+                audiovek::protocol::get_active_device(c),
+                get_battery_level(c),
+            )
+        },
+    );
+    assert_eq!(source.expect("get_active_source"), None);
+    assert!(
+        matches!(device, Err(BoseError::AckMismatch)),
+        "got {device:?}"
+    );
+    assert_eq!(battery.expect("battery after the reply"), 80);
+}
+
+#[test]
 fn a_qc_ultra_names_the_source_that_played_through_it() {
     // Capture, QC Ultra firmware 1.6.7, after this computer played.
     let result = run_against_device(
@@ -257,6 +293,7 @@ fn an_active_source_payload_of_the_wrong_shape_is_rejected() {
         &[0x00, 0x0f, 0x02, 0xd4, 0x6d, 0x6d, 0x17, 0x4d, 0xa4],
         &[0x00, 0x0f, 0x01, 0xd4, 0x6d, 0x6d, 0x17, 0x4d],
         &[0x00, 0x0f, 0x01, 0xd4, 0x6d, 0x6d, 0x17, 0x4d, 0xa4, 0x00],
+        &[0x00, 0x02, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00],
         &[0x00, 0x0f],
     ] {
         let mut reply = vec![0x05, 0x01, 0x03, payload.len() as u8];
