@@ -17,6 +17,11 @@ updates:
       # Drop this when the library's `rust-version` reaches 1.88.
       - dependency-name: "proptest"
         versions: [">=1.12"]
+      # parking_lot 0.13 needs rustc 1.95, but the window supports 1.92
+      # or newer (the `gui-min` job of `ci.yml`). Drop this when the
+      # window's `rust-version` reaches 1.95.
+      - dependency-name: "parking_lot"
+        versions: [">=0.13"]
 
   # GitHub Actions version bumps. Inherited from the original
   # config (closes an "unmaintained action" class of audit
