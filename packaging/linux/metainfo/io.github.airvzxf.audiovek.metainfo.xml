@@ -71,6 +71,11 @@
     <binary>audiovek-gui</binary>
   </provides>
   <releases>
+    <release version="0.19.0" date="2026-12-28" urgency="medium">
+      <description>
+        <p>New support for the QuietComfort Headphones (2nd Gen). A star chooses the audio modes that the button on the headphones goes through, and the QC35 series has profiles and a quiet mode that change three settings in one go. The session count of a SoundLink Color II now includes the times it was joined with another speaker. The tray icon shows the battery and opens the window, and the messages say what to do when a device does not answer or is already in use.</p>
+      </description>
+    </release>
     <release version="0.18.0" date="2026-12-21" urgency="low">
       <description>
         <p>The window and the command line work as before on Linux. The command line and the audiovek library now also connect from Windows, as an experiment, and programs that use the library can test their code without a headset.</p>

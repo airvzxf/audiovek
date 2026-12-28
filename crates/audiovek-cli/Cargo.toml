@@ -29,4 +29,5 @@ anyhow = { workspace = true }
 # BlueZ over D-Bus (`src/bluez.rs`): the audio state, the adapter's
 # address and the SoundLink Color II's open channels. Already in the
 # lockfile through the GUI's notify-rust.
-zbus = "6"
+# 6.9 fixes RUSTSEC-2026-0724.
+zbus = "6.9"

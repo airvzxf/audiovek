@@ -6,6 +6,8 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+## [0.19.0][] - 2026-12-28
+
 ### Added
 
 * Audio-mode favourites (`1f 08`): `AudioModeFavorites`,
@@ -69,6 +71,10 @@ the project uses [Semantic Versioning](https://semver.org/).
   `saved`: whether the count was saved as zero at the end of the reset.
   Code that takes a `ResetEnd` apart without `..`, or builds one, has to
   name it.
+* Library (breaking): `profile::Profile` has a new public field,
+  `remember_audio_mode`: whether the product remembers its last audio
+  mode. The same applies to code that takes a `Profile` apart or builds
+  one.
 * Desktop app: with a phone as the music source, swapping left and right
   disconnects this computer's audio from the speaker once more, right
   before the speakers join again. Until now the last time was about a
@@ -213,6 +219,16 @@ the project uses [Semantic Versioning](https://semver.org/).
   this computer". On KDE Plasma: "Shortcut", and "Audio on this computer"
   without an audio link. Where GNOME's older icons are installed, the two
   version rows had a colour icon instead.
+
+### Security
+
+* `zbus`, the D-Bus library of the command-line tool and of the desktop
+  app's notifications, is 6.9.0, which fixes RUSTSEC-2026-0724: one D-Bus
+  message with an unknown header field could cut a program off from
+  D-Bus. On a computer whose D-Bus daemon passes such messages on, any
+  local user could make the command-line tool fail to read the state of
+  the audio link from BlueZ. Commands to the device do not use D-Bus.
+* `field-offset` is 0.3.8: crates.io withdrew 0.3.6.
 
 ## [0.18.0][] - 2026-12-21
 
@@ -1103,7 +1119,8 @@ First Rust release: a port of the original C implementation, with the
 `bose-connect` library, the `bose-connect-app-linux` CLI and a C FFI
 (`bose_connect.h`).
 
-[Unreleased]: https://github.com/airvzxf/audiovek/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/airvzxf/audiovek/compare/v0.19.0...HEAD
+[0.19.0]: https://github.com/airvzxf/audiovek/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/airvzxf/audiovek/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/airvzxf/audiovek/compare/v0.16.0...v0.17.0
 [0.16.0]: https://github.com/airvzxf/audiovek/compare/v0.15.2...v0.16.0
