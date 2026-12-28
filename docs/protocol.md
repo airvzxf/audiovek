@@ -1163,8 +1163,9 @@ named below. None of them exists in the C code.
 The meaning of `00 02` is unknown; it was the same on every capture on
 the SoundLink Color II and the QC35 II; the QC Ultra sends `00 0f`. The
 third byte is `01` when an address follows and `00` when none does; no
-other value has been seen. The source stays active after its music
-stops.
+other value has been seen. The QC35 II (4.8.1) without an active source
+sends `01` and an address of zeros. The source stays active after its
+music stops.
 
 Verified on a QC Ultra, firmware 1.6.7, on 2026-12-11. Switched on and
 connected to this computer only, with nothing played yet, it answered
@@ -1222,9 +1223,11 @@ state `05 04 03 03 01 ff ff` (`02 ff ff` paused; the position is
 unknown), the volume `05 05 03 02 19 0c` (12 of 25), then the title,
 artist and album. With this computer as the source (Spotify, with
 `mpris-proxy` running) it reported playing, with the title, artist and
-album. Without an active source, once (2026-12-28), it answered
+album. Without an active source it answers `05 02 04 01 0c` (5 of 5
+reads on 2026-12-28). Once, right after the window connected, it sent
 `05 02 07 00`, `05 03 03 02 01 fe`, `05 04 04 01 07` and
-`05 05 04 01 08`, and no final `05 02 06 00` in the next 3 s.
+`05 05 04 01 08` instead, and no final `05 02 06 00` in the 3 s the
+library waits.
 
 While the SoundLink Color II streams from the phone it answers new
 connections slowly: the control connection took 20.9 s once and then
@@ -1381,7 +1384,7 @@ active source, nothing happened. The CLI refuses `01` on the QC45 too.
 ```text
 > 05 05 01 00
 < 05 05 03 02 mm vv     # GET: volume vv of mm, for the active source
-< 05 05 04 01 07        # ERROR: no source (SoundLink Color II)
+< 05 05 04 01 07        # ERROR: no source (SoundLink Color II, QC35 II)
 < 05 05 04 01 08        # ERROR: no active source (QC35 II)
 > 05 05 02 01 xx
 < 05 05 03 02 mm xx     # mm: top of the scale, xx: the level now set
@@ -1411,12 +1414,16 @@ keeps its own. Verified on 2026-12-01 with this computer as the source:
   `< 05 05 03 02 64 3c` (60 of 100). A SoundLink Color II without a
   source answers `< 05 05 04 01 07`.
 
-Without an active source the QC35 II, firmware 4.8.1, answers
-`< 05 05 04 01 08`. Seen once, on 2026-12-28, connected to this computer
-only and right after a sound of this computer ended: `> 05 01 01 00`
-returned `< 05 01 03 09 00 02 01 00 00 00 00 00 00`. The volume was
-there again (11 of 25) after the headphones reconnected, in the first
-read of each of three reconnections.
+The QC35 II, firmware 4.8.1, answers with two errors. Verified on
+2026-12-28, connected to this computer only:
+
+* Audio connected, but `> 05 01 01 00` returns no address
+  (`< 05 01 03 09 00 02 01 00 00 00 00 00 00`): `< 05 05 04 01 08`, in 14
+  of 14 reads over 36 s, also right after a silent sound was played. It
+  came up when the control channel was opened first and the audio after
+  it, and it was also seen on 2026-12-24.
+* Only the control channel open, no audio: `> 05 01 01 00` returns
+  `< 05 01 04 01 06`, and `> 05 05 01 00` returns `< 05 05 04 01 07`.
 
 `take_volume_change()` reads the changes the device sends by itself.
 Verified on 2026-12-02 with a phone as the source:
