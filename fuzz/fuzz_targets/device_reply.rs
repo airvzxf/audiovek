@@ -69,9 +69,13 @@ type Reader = fn(&mut MemoryStream) -> bool;
 /// which decodes nothing, and the two that only wrap another one
 /// (`get_active_device`, `get_device_info`) are left out.
 const READERS: &[(usize, &str, Reader)] = &[
-    // These two send no request: they read what is already waiting.
+    // These three send no request: they read what is already waiting.
     (0, "05 05 03 02 64 3c", |io| {
         matches!(protocol::take_volume_change(io), Ok(Some(_)))
+    }),
+    (0, "05 05 03 02 19 0c 01 06 03 02 03 0b", |io| {
+        protocol::take_device_changes(io)
+            .is_ok_and(|changes| changes.volume.is_some() && changes.noise_cancelling.is_some())
     }),
     (0, "05 04 03 03 01 00 c8 02 02 03 01 50", |io| {
         let mut packets = 0;

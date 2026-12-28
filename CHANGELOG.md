@@ -6,6 +6,35 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+### Added
+
+* Library: `take_device_changes`, also a method of `BoseDevice`, reads
+  the packets a device sent by itself and returns `DeviceChanges`: the
+  newest volume and the newest noise-cancelling level (`01 06`) among
+  them. `take_volume_change` stays as it was.
+
+### Fixed
+
+* Desktop app: the window follows the button that changes the noise
+  cancelling at once. The QuietComfort 35 II sends the new level at each
+  press of its Action button, but the window dropped it while it looked
+  for volume changes, and showed the level only at its next read of the
+  whole device, up to 60 seconds later. A press while the headphones
+  answer another request still waits for that read.
+* The QuietComfort 35 II is known not to have a party mode: it answers
+  its read with an error, and the Bose Connect app offers none. With the
+  experimental features on, the desktop app no longer shows it the
+  "Party mode" group of the SoundLink Color II, which could never tell
+  the mode there. The command-line tool refuses `--party-join`,
+  `--party-leave` and `--party-mode` on it also with `--experimental`,
+  and `--probe` has nothing left to ask it.
+* Desktop app: the "Device volume" row stays in its place while the
+  device reports no volume, as a SoundLink Color II without a source.
+  The row used to go away, and everything below it moved, and moved back
+  when the volume returned: a click could then land on another control.
+  It is now disabled and without a number until the device reports a
+  volume.
+
 ## [0.19.0][] - 2026-12-28
 
 ### Added

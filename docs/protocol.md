@@ -1056,9 +1056,9 @@ The QC Ultra Headphones (firmware 1.6.7) do not have this function:
 < 04 0b 04 01 04          # ERROR 04
 ```
 
-The QC35 II (4.8.1) answers ERROR `01` (`04 0b 04 01 01`); its app has
-no party mode, only "Music sharing" with a second pair of headphones,
-which was not tested.
+Nor does the QC35 II (4.8.1): it answers ERROR `01` (`04 0b 04 01 01`),
+and its app has no party mode, only "Music sharing" with a second pair
+of headphones, which was not tested.
 
 The Bose Connect app (28.0, 2026-12-06) sends the same join, the same
 mode switches and the same leave, verified on the same two speakers
@@ -1774,7 +1774,7 @@ auto-off (`01 04`), voice prompts and their language (`01 03`), the
 connections (block `04`) and "Music sharing". It has no equalizer, no
 audio modes and no party mode. `01 05`, `01 0e`, `01 0f`, `01 14`,
 `01 18`, `01 1b` and `05 0f` answer ERROR `04`, block `1f` ERROR `03`,
-and `01 07` gets no answer.
+`04 0b` ERROR `01`, and `01 07` gets no answer.
 
 ### QC Ultra Headphones
 

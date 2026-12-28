@@ -244,8 +244,7 @@ const QC35_FEATURES: &[(Feature, Support)] = &[
     (F::PairingToggle, YES),
 ];
 
-// Firmware 4.8.1. The party mode (`04 0b` is answered with ERROR `01`)
-// stays untested.
+// Firmware 4.8.1.
 const QC35_II_FEATURES: &[(Feature, Support)] = &[
     (F::NoiseCancelling, YES),
     // ERROR `04`.
@@ -267,6 +266,9 @@ const QC35_II_FEATURES: &[(Feature, Support)] = &[
     // The Action button: `10 04 <action>`.
     (F::Shortcut, YES),
     (F::PairingToggle, YES),
+    // `04 0b` is answered with ERROR `01`, and its app offers no party
+    // mode: only "Music sharing", which nobody has tested.
+    (F::PartyMode, NO),
     (F::PauseKey, YES),
 ];
 
@@ -637,7 +639,7 @@ mod tests {
 
     #[test]
     fn products_checked_against_their_app_have_every_feature_known() {
-        for id in [SOUNDLINK_COLOR_II, QC_ULTRA_HEADPHONES] {
+        for id in [SOUNDLINK_COLOR_II, QC_ULTRA_HEADPHONES, NOISE_CANCELLING_20] {
             for f in Feature::ALL {
                 assert_ne!(
                     support(id, f),
@@ -647,11 +649,6 @@ mod tests {
                 );
             }
         }
-        let unknown: Vec<Feature> = Feature::ALL
-            .into_iter()
-            .filter(|f| support(NOISE_CANCELLING_20, *f) == Support::Unknown)
-            .collect();
-        assert_eq!(unknown, [Feature::PartyMode]);
     }
 
     #[test]
