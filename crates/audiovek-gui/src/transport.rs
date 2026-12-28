@@ -40,6 +40,7 @@ pub struct MockSeed {
     pub device_id: u16,
     pub paired: Vec<(String, String, DeviceStatus)>,
     pub history: Vec<u8>,
+    /// `None`: the device reports no volume.
     pub volume: Option<u8>,
     pub active_device: Option<BdAddr>,
     pub device_bd_addr: Option<BdAddr>,
@@ -68,7 +69,6 @@ impl MockSeed {
             name: "Bose SoundLink Color II".to_string(),
             firmware: "4.0.1".to_string(),
             device_id: 0x400d,
-            volume: None,
             ..Self::default()
         }
     }
@@ -181,7 +181,7 @@ pub struct MockState {
     pub connected: bool,
     pub paired: Vec<(BdAddr, String, DeviceStatus)>,
     pub history: VecDeque<u8>,
-    pub volume: u8,
+    pub volume: Option<u8>,
     /// Top of the simulated device's volume scale (25, like a QC35 II).
     pub volume_max: u8,
     pub active_device: Option<BdAddr>,
@@ -244,7 +244,7 @@ impl From<MockSeed> for MockState {
             connected: true,
             paired,
             history,
-            volume: seed.volume.unwrap_or(12).min(MOCK_VOLUME_MAX),
+            volume: seed.volume.map(|level| level.min(MOCK_VOLUME_MAX)),
             volume_max: MOCK_VOLUME_MAX,
             active_device: seed.active_device,
             device_bd_addr: seed.device_bd_addr,

@@ -88,6 +88,7 @@ media-playing-unknown = Sonando (la fuente no envía datos de la pista)
 media-play-pause-locked = Reproduce o pausa desde los audífonos o el teléfono: en estos audífonos esta tecla no llega a todas las fuentes
 volume-title = Volumen del dispositivo
 volume-subtitle = Volumen de la fuente que suena (0 a { $max })
+volume-unknown = Sin volumen del dispositivo por ahora
 volume-value = { $level } / { $max } ({ $percent }%)
 avrcp-player-title = El volumen del dispositivo no llega a este equipo
 avrcp-player-stopped = Este equipo reproduce en el dispositivo, pero ningún reproductor de este equipo está registrado en Bluetooth (mpris-proxy no corre): los botones del dispositivo, y su volumen cambiado desde otra app, no cambian el volumen de este equipo. El control deslizante de arriba sí funciona.

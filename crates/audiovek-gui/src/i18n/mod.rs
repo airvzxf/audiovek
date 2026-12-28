@@ -296,6 +296,21 @@ mod tests {
     }
 
     #[test]
+    fn the_subtitle_without_a_volume_is_no_longer_than_the_usual_one() {
+        // So the row has the same height with a volume and without it.
+        for lang in available_languages() {
+            let text = |id, args: &[_]| format(&[bundle(lang)], id, args).unwrap();
+            let usual = text("volume-subtitle", &[("max", FluentValue::from(25))]);
+            let unknown = text("volume-unknown", &[]);
+            assert!(!unknown.contains('\n'), "{lang}: {unknown}");
+            assert!(
+                unknown.chars().count() <= usual.chars().count(),
+                "{lang}: {unknown:?} is longer than {usual:?}"
+            );
+        }
+    }
+
+    #[test]
     fn open_places_agree_in_number() {
         let places = |lang: &str, open: u32| {
             format(

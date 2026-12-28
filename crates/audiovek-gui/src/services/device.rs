@@ -23,8 +23,9 @@ use audiovek::session_count::{
 use audiovek::types::Device as DeviceInfo;
 use audiovek::{
     AudioModeFavorites, AudioModeSettings, AudioModeSlot, AutoOff as AutoOffWire, BdAddr,
-    BoseDevice, BoseError, BoseResult, DeviceStatus, DeviceStatusReport, Feature, NoiseCancelling,
-    PairedDevice, PairedDevices, PartyMode, PromptLanguage, SelfVoice, ShortcutAction, Support,
+    BoseDevice, BoseError, BoseResult, DeviceChanges, DeviceStatus, DeviceStatusReport, Feature,
+    NoiseCancelling, PairedDevice, PairedDevices, PartyMode, PromptLanguage, SelfVoice,
+    ShortcutAction, Support,
 };
 
 use crate::services::audio::QUIET_BEFORE_JOIN;
@@ -358,11 +359,11 @@ pub trait DeviceService: Send + Sync + 'static {
     /// the top of the device's scale, without reading the whole
     /// snapshot again: the slider sends one per keyboard step.
     fn set_volume(&self, level: u8) -> Result<audiovek::Volume>;
-    /// The newest volume the device sent by itself (its own buttons,
-    /// or the source's) since the last request, if any. Returns at once
-    /// when another call is using the connection.
-    fn take_volume_change(&self) -> Option<audiovek::Volume> {
-        None
+    /// The newest volume and noise-cancelling level the device sent by
+    /// itself (its own buttons, or the source's) since the last request,
+    /// if any. Returns at once when another call is using the connection.
+    fn take_changes(&self) -> DeviceChanges {
+        DeviceChanges::default()
     }
     fn send_media_key(&self, key: audiovek::MediaKey) -> Result<()>;
 
@@ -450,6 +451,9 @@ pub enum MockScenario {
     QcUltra,
     /// Like `Connected`, but every setting fails after a while.
     Failing,
+    /// Like `Connected`, but the headset reports no volume, as a
+    /// SoundLink Color II without a source.
+    NoVolume,
 }
 
 impl MockScenario {
@@ -462,6 +466,7 @@ impl MockScenario {
             "speaker" => Some(Self::Speaker),
             "qc-ultra" => Some(Self::QcUltra),
             "failing" => Some(Self::Failing),
+            "no-volume" => Some(Self::NoVolume),
             _ => None,
         }
     }
@@ -565,8 +570,8 @@ impl MockService {
             devices,
             products,
             capabilities,
-            volume: Some(audiovek::Volume {
-                level: state.volume,
+            volume: state.volume.map(|level| audiovek::Volume {
+                level,
                 max: state.volume_max,
             }),
             active_device: state.active_device,
@@ -665,6 +670,7 @@ impl DeviceService for MockService {
                 | MockScenario::Speaker
                 | MockScenario::QcUltra
                 | MockScenario::Failing
+                | MockScenario::NoVolume
         );
         let peer_on = self.scenario == MockScenario::Speaker;
         Ok(match self.scenario {
@@ -824,11 +830,13 @@ impl DeviceService for MockService {
     fn set_volume(&self, level: u8) -> Result<audiovek::Volume> {
         self.answer()?;
         let mut state = self.handle.write();
-        state.volume = level.min(state.volume_max);
-        Ok(audiovek::Volume {
-            level: state.volume,
-            max: state.volume_max,
-        })
+        if state.volume.is_none() {
+            bail!("the device has no volume to set (simulated)");
+        }
+        let max = state.volume_max;
+        let level = level.min(max);
+        state.volume = Some(level);
+        Ok(audiovek::Volume { level, max })
     }
 
     fn send_media_key(&self, key: audiovek::MediaKey) -> Result<()> {
@@ -1359,7 +1367,7 @@ fn optional<T>(result: BoseResult<T>) -> BoseResult<Option<T>> {
 }
 
 /// Ask for the volume changes of devices that do not send them by
-/// themselves (see [`DeviceService::take_volume_change`]).
+/// themselves (see [`DeviceService::take_changes`]).
 fn subscribe_to_volume(device: &mut BoseDevice) {
     let wanted = device
         .device_id()
@@ -1372,6 +1380,26 @@ fn subscribe_to_volume(device: &mut BoseDevice) {
 
 /// The function block of the volume and the media controls.
 const MEDIA_BLOCK: u8 = 5;
+
+/// What the device `sent` since the last look, with the volume `read`
+/// from it when its changes stopped: a SoundLink Color II does not
+/// always send the last step of a held button. `settling` is whether it
+/// sent a volume at the last look, and then at this one. A
+/// noise-cancelling level counts for neither, and stays when the read
+/// fails.
+fn settle_volume(
+    mut sent: DeviceChanges,
+    settling: &mut bool,
+    read: impl FnOnce() -> BoseResult<audiovek::Volume>,
+) -> DeviceChanges {
+    let settling = std::mem::replace(settling, sent.volume.is_some());
+    if settling && sent.volume.is_none() {
+        sent.volume = read()
+            .inspect_err(|e| tracing::debug!(target: "device", "settled volume: {e}"))
+            .ok();
+    }
+    sent
+}
 
 fn device_info_with_retry(dev: &mut BoseDevice, addr: BdAddr) -> BoseResult<PairedDevice> {
     let mut attempt = 1;
@@ -1593,30 +1621,29 @@ impl DeviceService for RealService {
         Ok(audiovek::Volume { level, max })
     }
 
-    fn take_volume_change(&self) -> Option<audiovek::Volume> {
-        let mut inner = self.inner.try_lock()?;
-        let settling = std::mem::take(&mut inner.volume_settling);
-        let device = inner.device.as_mut()?;
-        // A broken connection is left for the next command to report.
-        let changed = device
-            .take_volume_change()
-            .inspect_err(|e| tracing::trace!(target: "device", "waiting packets: {e}"))
-            .ok()?;
-        let volume = match changed {
-            Some(volume) => {
-                inner.volume_settling = true;
-                volume
-            }
-            // The changes stopped. A SoundLink Color II does not always
-            // send the last step of a held button: read where it ended.
-            None if settling => device
-                .volume()
-                .inspect_err(|e| tracing::debug!(target: "device", "settled volume: {e}"))
-                .ok()?,
-            None => return None,
+    fn take_changes(&self) -> DeviceChanges {
+        let nothing = DeviceChanges::default();
+        let Some(mut inner) = self.inner.try_lock() else {
+            return nothing;
         };
-        tracing::debug!(target: "device", "volume changed on the device: {volume:?} (settled: {})", changed.is_none());
-        Some(volume)
+        let mut settling = std::mem::take(&mut inner.volume_settling);
+        let Some(device) = inner.device.as_mut() else {
+            return nothing;
+        };
+        let sent = match device.take_device_changes() {
+            Ok(sent) => sent,
+            // A broken connection is left for the next command to report.
+            Err(e) => {
+                tracing::trace!(target: "device", "waiting packets: {e}");
+                return nothing;
+            }
+        };
+        let changes = settle_volume(sent, &mut settling, || device.volume());
+        inner.volume_settling = settling;
+        if changes != nothing {
+            tracing::debug!(target: "device", "changed on the device: {changes:?} (sent: {sent:?})");
+        }
+        changes
     }
 
     fn now_playing(&self) -> Result<Option<NowPlaying>> {
@@ -2260,6 +2287,32 @@ mod tests {
     }
 
     #[test]
+    fn the_simulated_headset_can_report_no_volume() {
+        let scenario = MockScenario::from_env_value("no-volume").expect("a scenario");
+        let seed = MockSeed {
+            volume: None,
+            ..MockSeed::default()
+        };
+        let svc = mock_service_with(seed, scenario);
+        assert!(svc.known_devices().expect("devices")[0].connected);
+        assert_eq!(svc.refresh().expect("refresh").volume, None);
+        assert!(svc.set_volume(5).is_err());
+        assert_eq!(svc.refresh().expect("refresh").volume, None);
+        // The other simulated devices report one.
+        for seed in [
+            MockSeed::default(),
+            MockSeed::speaker(),
+            MockSeed::qc_ultra(),
+        ] {
+            let svc = mock_service_with(seed, MockScenario::Connected);
+            assert_eq!(
+                svc.refresh().expect("refresh").volume,
+                Some(audiovek::Volume { level: 12, max: 25 })
+            );
+        }
+    }
+
+    #[test]
     fn the_simulated_speaker_refuses_its_last_session_and_resets() {
         let _alone = sessions::RESET_TEST
             .lock()
@@ -2370,6 +2423,38 @@ mod tests {
     }
 
     #[test]
+    fn a_noise_cancelling_level_leaves_the_settling_of_the_volume_alone() {
+        let volume = |level| audiovek::Volume { level, max: 100 };
+        let sent = |volume, noise_cancelling| {
+            let mut sent = DeviceChanges::default();
+            sent.volume = volume;
+            sent.noise_cancelling = noise_cancelling;
+            sent
+        };
+        let low = Some(NoiseCancelling::Low);
+        let not_read = || -> BoseResult<audiovek::Volume> { panic!("the volume was read") };
+
+        // Alone, it does not start the read.
+        let mut settling = false;
+        let got = settle_volume(sent(None, low), &mut settling, not_read);
+        assert_eq!((got, settling), (sent(None, low), false));
+
+        // A volume does, once its changes stop.
+        let got = settle_volume(sent(Some(volume(17)), low), &mut settling, not_read);
+        assert_eq!((got, settling), (sent(Some(volume(17)), low), true));
+        let got = settle_volume(sent(Some(volume(18)), None), &mut settling, not_read);
+        assert_eq!((got, settling), (sent(Some(volume(18)), None), true));
+
+        // A level that comes when the read is due does not cancel it,
+        // and a read that fails does not lose the level.
+        let got = settle_volume(sent(None, low), &mut settling, || Ok(volume(16)));
+        assert_eq!((got, settling), (sent(Some(volume(16)), low), false));
+        let mut settling = true;
+        let got = settle_volume(sent(None, low), &mut settling, || Err(BoseError::Closed));
+        assert_eq!((got, settling), (sent(None, low), false));
+    }
+
+    #[test]
     fn optional_getters_hide_device_refusals_but_not_transport_errors() {
         assert_eq!(optional::<u8>(Err(BoseError::AckMismatch)).unwrap(), None);
         assert!(optional::<u8>(Err(BoseError::Closed)).is_err());
@@ -2400,25 +2485,53 @@ mod tests {
 
     #[test]
     fn the_preference_shows_and_reads_the_untested_features() {
-        // The simulated QC 35 II has no tested party mode, and no audio
-        // modes at all (block `1f` is answered with ERROR `03`).
-        let svc = mock_service();
+        // Nobody has tested the party mode of the simulated QC45, nor
+        // its custom audio modes.
+        let seed = MockSeed {
+            device_id: 0x4039,
+            ..MockSeed::default()
+        };
+        let svc = mock_service_with(seed, MockScenario::Connected);
         let before = svc.refresh().expect("refresh");
         assert_eq!(before.capabilities.party_mode, Availability::Hidden);
         assert!(!before.capabilities.has_experimental_group());
         assert_eq!(before.party_mode, None);
+        assert_eq!(before.audio_modes, None);
         assert!(svc.join_party(BdAddr::ANY, None).is_err());
 
         svc.set_experimental(true);
         let after = svc.refresh().expect("refresh");
         assert_eq!(after.capabilities.party_mode, Availability::Experimental);
+        assert_eq!(after.capabilities.audio_modes, Availability::Experimental);
+        assert_eq!(after.capabilities.self_voice, Availability::Shown);
+        assert!(after.party_mode.is_some());
+        assert!(after.audio_modes.is_some());
+        assert!(svc.join_party(BdAddr::ANY, None).is_ok());
+        // Party mode keeps its own group: it alone adds no empty
+        // "Experimental" group.
+        let only_party = Capability {
+            party_mode: Availability::Experimental,
+            ..capability_for(0x4020, true)
+        };
+        assert!(!only_party.has_experimental_group());
+    }
+
+    #[test]
+    fn the_preference_adds_nothing_to_a_qc35_ii() {
+        // It answers the party mode (`04 0b`) with ERROR `01` and the
+        // audio modes (block `1f`) with ERROR `03`.
+        let svc = mock_service();
+        let before = svc.refresh().expect("refresh");
+        svc.set_experimental(true);
+        let after = svc.refresh().expect("refresh");
+        assert_eq!(after.capabilities, before.capabilities);
+        assert_eq!(after.capabilities.party_mode, Availability::Hidden);
         assert_eq!(after.capabilities.audio_modes, Availability::Hidden);
         assert_eq!(after.capabilities.self_voice, Availability::Shown);
-        // Party mode keeps its own group: no empty "Experimental"
-        // group.
         assert!(!after.capabilities.has_experimental_group());
-        assert!(after.party_mode.is_some());
-        assert!(after.audio_modes.is_none());
+        assert_eq!(after.party_mode, None);
+        assert_eq!(after.audio_modes, None);
+        assert!(svc.join_party(BdAddr::ANY, None).is_err());
     }
 
     #[test]

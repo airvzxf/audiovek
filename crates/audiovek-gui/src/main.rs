@@ -7,6 +7,7 @@ use gtk::glib;
 use once_cell::sync::OnceCell;
 
 use audiovek::session_count::{JoinError, OpenError};
+use audiovek::DeviceChanges;
 use audiovek_gui::app::model::{
     AppModel, AppMsg, ConnectionState, LostDevice, Page, SettingsChange, TICK_INTERVAL_MS,
 };
@@ -26,8 +27,8 @@ use audiovek_gui::transport;
 
 /// How often the GUI re-reads a real device.
 const REAL_REFRESH_MS: u64 = 60_000;
-/// How often to look for a volume the device sent by itself.
-const VOLUME_POLL: Duration = Duration::from_millis(300);
+/// How often to look for a change the device sent by itself.
+const CHANGES_POLL: Duration = Duration::from_millis(300);
 /// How often the device page re-reads what plays.
 const MUSIC_REFRESH: Duration = Duration::from_secs(10);
 /// Wait after a playback key before reading the music again: the
@@ -209,6 +210,11 @@ fn main() -> anyhow::Result<()> {
             Some(audiovek_gui::transport::MockSeed::speaker())
         } else if scenario == MockScenario::QcUltra {
             Some(audiovek_gui::transport::MockSeed::qc_ultra())
+        } else if scenario == MockScenario::NoVolume {
+            Some(audiovek_gui::transport::MockSeed {
+                volume: None,
+                ..Default::default()
+            })
         } else {
             None
         };
@@ -439,44 +445,36 @@ fn activate(
         }
     });
 
-    // Follow the volume the device reports by itself (its own buttons,
-    // or the phone's) between two reads of the whole device.
+    // Follow the volume and the noise cancelling the device reports by
+    // itself (its own buttons, or the phone's) between two reads of the
+    // whole device.
     if real_device {
-        let volume_model = model_for_pump.clone();
-        let volume_render = render_state.clone();
-        let volume_service = service_clone.clone();
+        let changes_model = model_for_pump.clone();
+        let changes_render = render_state.clone();
+        let changes_service = service_clone.clone();
         let newer_volume = pending_volume.clone();
         glib::MainContext::default().spawn_local(async move {
             loop {
-                glib::timeout_future(VOLUME_POLL).await;
-                if volume_model.borrow().connection != ConnectionState::Connected {
+                glib::timeout_future(CHANGES_POLL).await;
+                if changes_model.borrow().connection != ConnectionState::Connected {
                     continue;
                 }
-                let service = volume_service.clone();
-                let Ok(Some(volume)) =
-                    gtk::gio::spawn_blocking(move || service.take_volume_change()).await
+                let service = changes_service.clone();
+                let Ok(changes) = gtk::gio::spawn_blocking(move || service.take_changes()).await
                 else {
                     continue;
                 };
-                // The slider asked for a newer level that the device
-                // has not been sent yet.
-                if newer_volume.get().is_some() {
-                    continue;
-                }
-                let shown = {
-                    let mut model = volume_model.borrow_mut();
-                    let Some(snapshot) = model.snapshot.as_mut() else {
-                        continue;
-                    };
-                    let volume = on_known_scale(snapshot.volume, volume);
-                    if snapshot.volume.replace(volume) == Some(volume) {
-                        continue;
-                    }
-                    (model.current_page == Page::Overview).then_some(volume)
+                let volume_asked = newer_volume.get().is_some();
+                let redraw = apply_reported(&mut changes_model.borrow_mut(), changes, volume_asked);
+                let rebuild = match redraw {
+                    Redraw::Nothing => false,
+                    Redraw::Volume(volume) => !audiovek_gui::app::widgets::show_volume(volume),
+                    // Also while the pointer holds the volume slider, like
+                    // the read of the whole device.
+                    Redraw::Page => true,
                 };
-                let Some(volume) = shown else { continue };
-                if !audiovek_gui::app::widgets::show_volume(volume) {
-                    if let Some(handle) = volume_render.borrow().as_ref() {
+                if rebuild {
+                    if let Some(handle) = changes_render.borrow().as_ref() {
                         handle.rebuild();
                     }
                 }
@@ -1159,6 +1157,47 @@ fn on_known_scale(known: Option<audiovek::Volume>, sent: audiovek::Volume) -> au
     audiovek::Volume {
         level: sent.level.min(max),
         max,
+    }
+}
+
+/// What the window has to draw again after [`apply_reported`].
+#[derive(Debug, PartialEq)]
+enum Redraw {
+    Nothing,
+    /// The volume alone: its slider moves without a new page.
+    Volume(audiovek::Volume),
+    /// The page.
+    Page,
+}
+
+/// Put in the model what the device reported by itself. `volume_asked`:
+/// the slider asked for a newer volume that the device has not been sent
+/// yet, so the one it reported is old.
+///
+/// A level the user picked stays on screen until the device answers (see
+/// [`AppModel::shown_snapshot`]). The quiet mode does not end here, even
+/// with the settings from before it: only a read of the whole device
+/// tells that.
+fn apply_reported(model: &mut AppModel, changes: DeviceChanges, volume_asked: bool) -> Redraw {
+    let shown_level = |model: &AppModel| model.shown_snapshot().map(|s| s.status.level);
+    let level_before = shown_level(model);
+    let Some(snapshot) = model.snapshot.as_mut() else {
+        return Redraw::Nothing;
+    };
+    let new_volume = changes
+        .volume
+        .filter(|_| !volume_asked)
+        .map(|volume| on_known_scale(snapshot.volume, volume))
+        .filter(|volume| snapshot.volume.replace(*volume) != Some(*volume));
+    if let Some(level) = changes.noise_cancelling {
+        snapshot.status.level = level;
+    }
+    if model.current_page != Page::Overview {
+        Redraw::Nothing
+    } else if shown_level(model) != level_before {
+        Redraw::Page
+    } else {
+        new_volume.map_or(Redraw::Nothing, Redraw::Volume)
     }
 }
 
@@ -2449,6 +2488,109 @@ mod tests {
         assert_eq!(on_known_scale(None, volume(5, 100)), volume(5, 100));
     }
 
+    /// A noise-cancelling level the device reported by itself.
+    fn level_sent(level: audiovek::NoiseCancelling) -> DeviceChanges {
+        let mut changes = DeviceChanges::default();
+        changes.noise_cancelling = Some(level);
+        changes
+    }
+
+    /// A volume the device reported by itself, on the simulated scale.
+    fn volume_sent(level: u8) -> DeviceChanges {
+        let mut changes = DeviceChanges::default();
+        changes.volume = Some(audiovek::Volume { level, max: 25 });
+        changes
+    }
+
+    #[test]
+    fn a_change_sent_by_the_device_redraws_no_more_than_it_needs() {
+        use audiovek::NoiseCancelling::{High, Low, Off};
+        let volume = |level| audiovek::Volume { level, max: 25 };
+        let reported = |m: &AppModel| m.snapshot.as_ref().map(|s| (s.status.level, s.volume));
+        let mut m = connected();
+        assert_eq!(reported(&m), Some((High, Some(volume(12)))));
+
+        // Nothing, and what the window shows already.
+        for changes in [DeviceChanges::default(), level_sent(High), volume_sent(12)] {
+            assert_eq!(apply_reported(&mut m, changes, false), Redraw::Nothing);
+        }
+        // A volume moves the slider, a level draws the page.
+        assert_eq!(
+            apply_reported(&mut m, volume_sent(13), false),
+            Redraw::Volume(volume(13))
+        );
+        assert_eq!(apply_reported(&mut m, level_sent(Low), false), Redraw::Page);
+        assert_eq!(reported(&m), Some((Low, Some(volume(13)))));
+        // Both: the page, which has the volume.
+        let mut both = level_sent(Off);
+        both.volume = Some(volume(14));
+        assert_eq!(apply_reported(&mut m, both, false), Redraw::Page);
+        assert_eq!(reported(&m), Some((Off, Some(volume(14)))));
+
+        // The slider asked for a newer volume: only the level counts.
+        both = level_sent(High);
+        both.volume = Some(volume(15));
+        assert_eq!(apply_reported(&mut m, both, true), Redraw::Page);
+        assert_eq!(reported(&m), Some((High, Some(volume(14)))));
+        assert_eq!(
+            apply_reported(&mut m, volume_sent(15), true),
+            Redraw::Nothing
+        );
+
+        // Another page: nothing to draw, and the device page is up to
+        // date when the user goes back to it.
+        m.current_page = Page::MyBose;
+        both = level_sent(Low);
+        both.volume = Some(volume(16));
+        assert_eq!(apply_reported(&mut m, both, false), Redraw::Nothing);
+        assert_eq!(reported(&m), Some((Low, Some(volume(16)))));
+
+        // The connection closed meanwhile.
+        m.current_page = Page::Overview;
+        m.snapshot = None;
+        assert_eq!(apply_reported(&mut m, both, false), Redraw::Nothing);
+        assert_eq!(reported(&m), None);
+    }
+
+    #[test]
+    fn a_level_sent_by_the_device_does_not_replace_the_one_just_picked() {
+        use audiovek::NoiseCancelling::{High, Low, Off};
+        let levels = |m: &AppModel| {
+            let level = |s: Option<&DeviceSnapshot>| s.map(|s| s.status.level);
+            (level(m.shown_snapshot()), level(m.snapshot.as_ref()))
+        };
+        let pick = || AppMsg::SetNoiseCancelling(Low);
+        let mut m = connected();
+        before_call(&mut m, &pick());
+        assert_eq!(levels(&m), (Some(Low), Some(High)));
+        // The page shows the same as before: nothing to draw.
+        assert_eq!(
+            apply_reported(&mut m, level_sent(Off), false),
+            Redraw::Nothing
+        );
+        assert_eq!(levels(&m), (Some(Low), Some(Off)));
+        // The volume does not wait for that answer.
+        assert_eq!(
+            apply_reported(&mut m, volume_sent(13), false),
+            Redraw::Volume(audiovek::Volume { level: 13, max: 25 })
+        );
+
+        // The device takes the level: it stays.
+        let (msg, outcome) = calls(&mut m, pick(), |_| {});
+        apply(&mut m, msg, outcome);
+        m.device_busy = false;
+        assert_eq!(levels(&m), (Some(Low), Some(Low)));
+
+        // It refuses the level: back to the last one it reported.
+        before_call(&mut m, &AppMsg::SetNoiseCancelling(High));
+        apply_reported(&mut m, level_sent(Off), false);
+        assert_eq!(levels(&m), (Some(High), Some(Off)));
+        let failed = Outcome::Snapshot(Err(anyhow::anyhow!("no answer")));
+        apply(&mut m, AppMsg::SetNoiseCancelling(High), failed);
+        m.device_busy = false;
+        assert_eq!(levels(&m), (Some(Off), Some(Off)));
+    }
+
     #[test]
     fn settings_wait_for_the_device_but_page_switches_do_not() {
         let mut m = model();
@@ -2711,6 +2853,37 @@ mod tests {
         assert!(m.quiet_mode());
         send(&mut m, AppMsg::SetQuietMode(false));
         assert_eq!(reported(&m), Some(BEFORE));
+    }
+
+    #[test]
+    fn a_level_sent_by_the_device_does_not_end_the_quiet_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state.json");
+        let (mut m, headset) = simulated();
+        m.state_path = Some(path.clone());
+        // Only the level is different in the Quiet profile.
+        let before = ProfileSettings {
+            noise_cancelling: audiovek::NoiseCancelling::Off,
+            ..Profiles::resolve(ProfileName::Quiet)
+        };
+        set_up(&mut m, before);
+        send(&mut m, AppMsg::SetQuietMode(true));
+        assert_eq!(profile(&m), Some(ProfileName::Quiet));
+
+        // The button gives back the only setting that changed.
+        headset.write().noise_cancelling = before.noise_cancelling;
+        assert_eq!(
+            apply_reported(&mut m, level_sent(before.noise_cancelling), false),
+            Redraw::Page
+        );
+        assert_eq!(reported(&m), Some(before));
+        assert!(m.quiet_mode());
+        assert_eq!(saved_entry(&path), Some(before));
+
+        // The next read of the whole device ends it, as before.
+        send(&mut m, AppMsg::Refresh);
+        assert!(!m.quiet_mode());
+        assert_eq!(saved_entry(&path), None);
     }
 
     #[test]

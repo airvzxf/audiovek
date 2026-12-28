@@ -114,6 +114,7 @@ The value picks what the simulated computer has paired:
 | `qc-ultra` | A QC Ultra, connected: its audio modes |
 | `speaker` | A SoundLink Color II, connected, and a second one that is on: party mode and the session count |
 | `failing` | A headset, connected, that fails every command after 3 s |
+| `no-volume` | A headset, connected, that reports no volume: its volume row is there, disabled |
 
 ```bash
 AUDIOVEK_GUI_SIMULATOR=disconnected cargo run -p audiovek-gui

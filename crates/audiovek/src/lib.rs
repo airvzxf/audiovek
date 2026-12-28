@@ -95,14 +95,14 @@ pub use crate::protocol::{
     set_noise_cancelling_level, set_pairing, set_party_mode, set_prompt_language,
     set_remember_audio_mode, set_remember_noise_cancelling, set_self_voice, set_shortcut,
     set_shortcut_button, set_shortcut_event, set_voice_prompts, set_volume, shortcut_actions,
-    shortcut_button, shortcut_event, take_volume_change, write_audio_mode, DeviceStatusReport,
-    PairedDevice, PairedDevices,
+    shortcut_button, shortcut_event, take_device_changes, take_volume_change, write_audio_mode,
+    DeviceStatusReport, PairedDevice, PairedDevices,
 };
 pub use crate::types::{
     AudioModeFavorites, AudioModeSettings, AudioModeSlot, AutoOff, BdAddr, Device as DeviceInfo,
-    DeviceStatus, DevicesConnected, EqBand, EqualizerBand, ImmersiveAudio, MediaKey, MusicStatus,
-    NoiseCancelling, NoiseCancellingFavorites, NoiseCancellingSteps, Notification, Pairing,
-    PartyMode, PlayState, PromptLanguage, SelfVoice, ShortcutAction, Volume, BOSE_CHANNEL,
+    DeviceChanges, DeviceStatus, DevicesConnected, EqBand, EqualizerBand, ImmersiveAudio, MediaKey,
+    MusicStatus, NoiseCancelling, NoiseCancellingFavorites, NoiseCancellingSteps, Notification,
+    Pairing, PartyMode, PlayState, PromptLanguage, SelfVoice, ShortcutAction, Volume, BOSE_CHANNEL,
     BOSE_FALLBACK_CHANNELS, LANGUAGE_CODE_MASK, MAX_AUDIO_MODES, MAX_BT_PACK_LEN, MAX_NAME_LEN,
     MAX_NUM_DEVICES, MAX_SERIAL_SIZE, VER_STR_LEN, VP_ENABLE_BIT, VP_MASK,
 };
@@ -261,9 +261,18 @@ impl BoseDevice {
     }
 
     /// The newest volume the device sent by itself since the last
-    /// request, see [`take_volume_change`]. Does not wait.
+    /// request, see [`take_volume_change`]. Does not wait. A
+    /// noise-cancelling level waiting with it is dropped:
+    /// [`take_device_changes`](Self::take_device_changes) returns both.
     pub fn take_volume_change(&mut self) -> BoseResult<Option<Volume>> {
         take_volume_change(&mut self.conn)
+    }
+
+    /// The newest volume and noise-cancelling level the device sent by
+    /// itself since the last request, see [`take_device_changes`]. Does
+    /// not wait.
+    pub fn take_device_changes(&mut self) -> BoseResult<DeviceChanges> {
+        take_device_changes(&mut self.conn)
     }
 
     /// Whether the device is in pairing mode.

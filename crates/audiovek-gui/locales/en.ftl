@@ -89,6 +89,7 @@ media-playing-unknown = Playing (the source sends no track details)
 media-play-pause-locked = Play or pause on the headphones or the phone: on these headphones this key does not reach every source
 volume-title = Device volume
 volume-subtitle = Volume of the source that plays (0 to { $max })
+volume-unknown = No volume from the device now
 volume-value = { $level } / { $max } ({ $percent }%)
 avrcp-player-title = The device's volume does not reach this computer
 avrcp-player-stopped = This computer plays to the device, but no media player of this computer is registered with Bluetooth (mpris-proxy does not run): the device's buttons, and its volume set from another app, leave this computer's volume alone. The slider above still works.

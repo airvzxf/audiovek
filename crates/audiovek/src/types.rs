@@ -48,6 +48,18 @@ pub struct Volume {
     pub max: u8,
 }
 
+/// What a device reported by itself, without a request, since the last
+/// look: the newest value of each, `None` for one it did not send. See
+/// [`crate::protocol::take_device_changes`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct DeviceChanges {
+    /// The volume of the active source.
+    pub volume: Option<Volume>,
+    /// The noise-cancelling level (QC35 series).
+    pub noise_cancelling: Option<NoiseCancelling>,
+}
+
 /// Noise cancelling of the NC 700 Headphones (`01 05`): a number of
 /// steps instead of the QC35's off/low/high.
 ///

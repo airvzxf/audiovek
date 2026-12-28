@@ -31,8 +31,8 @@ use crate::error::{unconfirmed, BoseError, BoseResult};
 use crate::io::BoseIo;
 use crate::profile::{self, Feature};
 use crate::types::{
-    AudioModeFavorites, AudioModeSettings, AudioModeSlot, AutoOff, BdAddr, Device, DeviceStatus,
-    DevicesConnected, EqBand, EqualizerBand, ImmersiveAudio, MediaKey, MusicStatus,
+    AudioModeFavorites, AudioModeSettings, AudioModeSlot, AutoOff, BdAddr, Device, DeviceChanges,
+    DeviceStatus, DevicesConnected, EqBand, EqualizerBand, ImmersiveAudio, MediaKey, MusicStatus,
     NoiseCancelling, NoiseCancellingFavorites, NoiseCancellingSteps, Notification, Pairing,
     PartyMode, PlayState, PromptLanguage, SelfVoice, ShortcutAction, Volume, MAX_AUDIO_MODES,
     MAX_NAME_PACK_LEN_HELPER, MAX_NUM_DEVICES, VP_ENABLE_BIT,
@@ -634,24 +634,41 @@ pub fn get_volume<I: BoseIo>(io: &mut I) -> BoseResult<Volume> {
     Ok(Volume { level, max })
 }
 
+/// The volume of [`take_device_changes`], for a caller that follows
+/// nothing else: a noise-cancelling level waiting with it is dropped.
+pub fn take_volume_change<I: BoseIo>(io: &mut I) -> BoseResult<Option<Volume>> {
+    Ok(take_device_changes(io)?.volume)
+}
+
 /// Read the packets that are already waiting, without sending anything,
-/// and return the newest volume among them; `None` if there is none.
+/// and return the newest volume and the newest noise-cancelling level
+/// among them.
 ///
 /// A SoundLink Color II (firmware 4.0.1) sends `05 05 03 02 <max> <level>`
-/// by itself while its volume changes. Every other waiting packet is
-/// dropped, as the next request would do.
-pub fn take_volume_change<I: BoseIo>(io: &mut I) -> BoseResult<Option<Volume>> {
-    let mut newest = None;
+/// by itself while its volume changes, and a QC35 II (firmware 4.8.1)
+/// sends `01 06 03 02 <level> 0b` when its Action button changes the
+/// noise cancelling. Every other waiting packet is dropped, as the next
+/// request would do, and so is one of these with a payload that does not
+/// decode.
+pub fn take_device_changes<I: BoseIo>(io: &mut I) -> BoseResult<DeviceChanges> {
+    let mut newest = DeviceChanges::default();
     for _ in 0..MAX_UNSOLICITED_PACKETS {
         let Some(first) = io.bose_read_pending_byte()? else {
             break;
         };
         let (header, payload) = read_packet_from(io, first)?;
-        if header[..3] != [GET_VOLUME_SEND[0], GET_VOLUME_SEND[1], OP_STATUS] {
-            continue;
-        }
-        if let [max, level] = payload[..] {
-            newest = Some(Volume { level, max });
+        match header {
+            [0x05, 0x05, OP_STATUS, _] => {
+                if let [max, level] = payload[..] {
+                    newest.volume = Some(Volume { level, max });
+                }
+            }
+            [0x01, 0x06, OP_STATUS, _] => {
+                if let Ok(level) = parse_noise_cancelling(&payload) {
+                    newest.noise_cancelling = Some(level);
+                }
+            }
+            _ => {}
         }
     }
     Ok(newest)
@@ -3129,6 +3146,106 @@ mod tests {
                 })
             );
             assert_eq!(take_volume_change(&mut client).unwrap(), None);
+        }
+
+        /// What [`take_device_changes`] returns with `waiting` in the
+        /// stream. It leaves nothing there and sends nothing.
+        fn changes_in(waiting: &[u8]) -> DeviceChanges {
+            let (mut client, mut server) = MemoryStream::pair();
+            server.write_all(waiting).unwrap();
+            let changes = take_device_changes(&mut client).unwrap();
+            assert_eq!(client.bose_read_pending_byte().unwrap(), None);
+            assert_eq!(server.bose_read_pending_byte().unwrap(), None);
+            changes
+        }
+
+        /// A press of the QC35 II's Action button (firmware 4.8.1).
+        const NC_LOW: [u8; 6] = [0x01, 0x06, 0x03, 0x02, 0x03, 0x0b];
+        const NC_OFF: [u8; 6] = [0x01, 0x06, 0x03, 0x02, 0x00, 0x0b];
+        const VOLUME_12: [u8; 6] = [0x05, 0x05, 0x03, 0x02, 0x19, 0x0c];
+        const VOLUME_13: [u8; 6] = [0x05, 0x05, 0x03, 0x02, 0x19, 0x0d];
+
+        fn volume(level: u8) -> Option<Volume> {
+            Some(Volume { level, max: 0x19 })
+        }
+
+        #[test]
+        fn take_device_changes_returns_the_newest_of_each() {
+            assert_eq!(changes_in(&[]), DeviceChanges::default());
+            assert_eq!(
+                changes_in(&NC_LOW),
+                DeviceChanges {
+                    volume: None,
+                    noise_cancelling: Some(NoiseCancelling::Low),
+                }
+            );
+            assert_eq!(
+                changes_in(&VOLUME_12),
+                DeviceChanges {
+                    volume: volume(12),
+                    noise_cancelling: None,
+                }
+            );
+            // Mixed, with a play state between them.
+            let play_state = [0x05, 0x04, 0x03, 0x03, 0x01, 0x00, 0x34];
+            let mixed = [
+                &NC_LOW[..],
+                &VOLUME_12,
+                &play_state,
+                &NC_OFF,
+                &VOLUME_13,
+                &play_state,
+            ];
+            assert_eq!(
+                changes_in(&mixed.concat()),
+                DeviceChanges {
+                    volume: volume(13),
+                    noise_cancelling: Some(NoiseCancelling::Off),
+                }
+            );
+        }
+
+        #[test]
+        fn take_device_changes_drops_what_is_not_a_level() {
+            // A level nobody knows, no payload, an ERROR (its code is the
+            // byte of the level "high"), a RESULT and a volume without its
+            // level.
+            let refused: [&[u8]; 5] = [
+                &[0x01, 0x06, 0x03, 0x02, 0x02, 0x0b],
+                &[0x01, 0x06, 0x03, 0x00],
+                &[0x01, 0x06, 0x04, 0x01, 0x01],
+                &[0x01, 0x06, 0x06, 0x02, 0x01, 0x0b],
+                &[0x05, 0x05, 0x03, 0x01, 0x19],
+            ];
+            for packet in refused {
+                assert_eq!(
+                    changes_in(packet),
+                    DeviceChanges::default(),
+                    "{packet:02x?}"
+                );
+                // The changes before and after it still count.
+                assert_eq!(
+                    changes_in(&[&NC_LOW[..], packet, &VOLUME_12].concat()),
+                    DeviceChanges {
+                        volume: volume(12),
+                        noise_cancelling: Some(NoiseCancelling::Low),
+                    },
+                    "{packet:02x?}"
+                );
+            }
+        }
+
+        #[test]
+        fn take_volume_change_drops_a_noise_cancelling_level() {
+            let (mut client, mut server) = MemoryStream::pair();
+            server
+                .write_all(&[NC_LOW, VOLUME_12, NC_OFF].concat())
+                .unwrap();
+            assert_eq!(take_volume_change(&mut client).unwrap(), volume(12));
+            assert_eq!(
+                take_device_changes(&mut client).unwrap(),
+                DeviceChanges::default()
+            );
         }
 
         /// Sanity-check: all four new command functions must return

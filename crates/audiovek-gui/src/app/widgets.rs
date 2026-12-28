@@ -874,9 +874,45 @@ thread_local! {
         const { std::cell::RefCell::new(None) };
 }
 
+/// What the volume row shows, apart from its widgets.
+#[derive(Debug, PartialEq, Eq)]
+struct VolumeContents {
+    level: u8,
+    /// The end of the slider, never 0.
+    max: u8,
+    icon: &'static str,
+    subtitle: String,
+    value: String,
+}
+
+impl VolumeContents {
+    /// `None`: the device reported no volume, as a SoundLink Color II
+    /// without a source, which refuses to.
+    fn of(volume: Option<audiovek::Volume>) -> Self {
+        let Some(volume) = volume else {
+            return Self {
+                level: 0,
+                max: 1,
+                // Not the muted one: the volume is not known to be 0.
+                icon: "audio-volume-high-symbolic",
+                subtitle: t!("volume-unknown"),
+                value: "—".to_owned(),
+            };
+        };
+        let max = volume.max.max(1);
+        Self {
+            level: volume.level,
+            max,
+            icon: volume_icon(volume.level, max),
+            subtitle: t!("volume-subtitle", max = max),
+            value: volume_label(volume.level, max),
+        }
+    }
+}
+
 /// Show a volume the device reported by itself. `false` when the page
-/// has no slider on this scale, so it has to be rebuilt. A slider the
-/// user is dragging stays where it is.
+/// has no slider on this scale (or its slider has no volume yet), so it
+/// has to be rebuilt. A slider the user is dragging stays where it is.
 pub fn show_volume(volume: audiovek::Volume) -> bool {
     VOLUME_ROW.with_borrow(|row| {
         let Some(row) = row.as_ref().filter(|r| r.max == volume.max.max(1)) else {
@@ -935,27 +971,42 @@ impl OverviewPage {
 
             // Fila 2: volumen de la fuente activa, en la escala del
             // dispositivo (0 a 25 en una QC35 II, 0 a 31 en una QC Ultra).
-            if let Some(volume) = snapshot.volume {
-                let max = volume.max.max(1);
-                let vol_row = adw::ActionRow::new();
-                vol_row.set_title(&t!("volume-title"));
-                vol_row.set_subtitle(&t!("volume-subtitle", max = max));
+            // The row is there without a volume too, disabled, so that
+            // nothing below it moves when the volume goes or comes back.
+            let contents = VolumeContents::of(snapshot.volume);
+            let max = contents.max;
+            let vol_row = adw::ActionRow::new();
+            vol_row.set_title(&t!("volume-title"));
+            vol_row.set_subtitle(&contents.subtitle);
+            // The same height with both subtitles, in a narrow window too.
+            vol_row.set_subtitle_lines(1);
 
-                let vol_img = Image::from_icon_name(volume_icon(volume.level, max));
-                vol_row.add_prefix(&vol_img);
+            let vol_img = Image::from_icon_name(contents.icon);
+            vol_row.add_prefix(&vol_img);
 
-                let vol_box = GtkBox::new(Orientation::Horizontal, 12);
-                let scale =
-                    gtk::Scale::with_range(Orientation::Horizontal, 0.0, f64::from(max), 1.0);
-                scale.set_value(f64::from(volume.level.min(max)));
-                scale.set_size_request(180, -1);
-                scale.set_draw_value(false);
+            let vol_box = GtkBox::new(Orientation::Horizontal, 12);
+            let scale = gtk::Scale::with_range(Orientation::Horizontal, 0.0, f64::from(max), 1.0);
+            scale.set_value(f64::from(contents.level.min(max)));
+            scale.set_size_request(180, -1);
+            scale.set_draw_value(false);
 
-                let vol_lbl = Label::new(Some(&volume_label(volume.level, max)));
-                vol_lbl.set_size_request(110, -1);
-                vol_lbl.set_xalign(1.0);
-                vol_lbl.add_css_class("row-value");
+            let vol_lbl = Label::new(Some(&contents.value));
+            vol_lbl.set_size_request(110, -1);
+            vol_lbl.set_xalign(1.0);
+            vol_lbl.add_css_class("row-value");
 
+            vol_box.append(&scale);
+            vol_box.append(&vol_lbl);
+            vol_row.add_suffix(&vol_box);
+            audio_group.add(&vol_row);
+
+            if snapshot.volume.is_none() {
+                // No handlers: this slider sends nothing. A volume that
+                // comes later draws the page again, since there is no
+                // slider for `show_volume` to move.
+                vol_row.set_sensitive(false);
+                VOLUME_ROW.set(None);
+            } else {
                 // Con el ratón o el dedo, el volumen se manda al soltar:
                 // arrastrar no manda nada. El teclado y la rueda mandan
                 // cada paso (un paso por tecla, útil con lector de
@@ -1007,11 +1058,6 @@ impl OverviewPage {
                     glib::Propagation::Proceed
                 });
                 scale.add_controller(pointer);
-
-                vol_box.append(&scale);
-                vol_box.append(&vol_lbl);
-                vol_row.add_suffix(&vol_box);
-                audio_group.add(&vol_row);
             }
 
             // Fila 3: sin mpris-proxy, los cambios de volumen del
@@ -1773,7 +1819,30 @@ fn volume_icon(level: u8, max: u8) -> &'static str {
 
 #[cfg(test)]
 mod volume_tests {
-    use super::{volume_icon, volume_percent};
+    use super::{volume_icon, volume_percent, VolumeContents};
+
+    #[test]
+    fn the_row_has_the_volume_or_says_there_is_none() {
+        let volume = |level, max| Some(audiovek::Volume { level, max });
+        assert_eq!(
+            VolumeContents::of(volume(12, 25)),
+            VolumeContents {
+                level: 12,
+                max: 25,
+                icon: "audio-volume-medium-symbolic",
+                subtitle: crate::t!("volume-subtitle", max = 25),
+                value: "12 / 25 (48%)".to_owned(),
+            }
+        );
+        let none = VolumeContents::of(None);
+        assert_eq!((none.level, none.max), (0, 1));
+        assert_eq!(none.value, "—");
+        assert_ne!(none.icon, volume_icon(0, 1));
+        // `gtk::Scale::with_range` needs an end above 0.
+        assert_eq!(VolumeContents::of(volume(0, 0)).max, 1);
+        // Without a volume it is not a volume of 0.
+        assert_ne!(none, VolumeContents::of(volume(0, 1)));
+    }
 
     #[test]
     fn percent_follows_the_device_scale() {

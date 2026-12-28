@@ -1056,9 +1056,9 @@ The QC Ultra Headphones (firmware 1.6.7) do not have this function:
 < 04 0b 04 01 04          # ERROR 04
 ```
 
-The QC35 II (4.8.1) answers ERROR `01` (`04 0b 04 01 01`); its app has
-no party mode, only "Music sharing" with a second pair of headphones,
-which was not tested.
+Nor does the QC35 II (4.8.1): it answers ERROR `01` (`04 0b 04 01 01`),
+and its app has no party mode, only "Music sharing" with a second pair
+of headphones, which was not tested.
 
 The Bose Connect app (28.0, 2026-12-06) sends the same join, the same
 mode switches and the same leave, verified on the same two speakers
@@ -1163,8 +1163,9 @@ named below. None of them exists in the C code.
 The meaning of `00 02` is unknown; it was the same on every capture on
 the SoundLink Color II and the QC35 II; the QC Ultra sends `00 0f`. The
 third byte is `01` when an address follows and `00` when none does; no
-other value has been seen. The source stays active after its music
-stops.
+other value has been seen. The QC35 II (4.8.1) without an active source
+sends `01` and an address of zeros. The source stays active after its
+music stops.
 
 Verified on a QC Ultra, firmware 1.6.7, on 2026-12-11. Switched on and
 connected to this computer only, with nothing played yet, it answered
@@ -1222,7 +1223,11 @@ state `05 04 03 03 01 ff ff` (`02 ff ff` paused; the position is
 unknown), the volume `05 05 03 02 19 0c` (12 of 25), then the title,
 artist and album. With this computer as the source (Spotify, with
 `mpris-proxy` running) it reported playing, with the title, artist and
-album.
+album. Without an active source it answers `05 02 04 01 0c` (5 of 5
+reads on 2026-12-28). Once, right after the window connected, it sent
+`05 02 07 00`, `05 03 03 02 01 fe`, `05 04 04 01 07` and
+`05 05 04 01 08` instead, and no final `05 02 06 00` in the 3 s the
+library waits.
 
 While the SoundLink Color II streams from the phone it answers new
 connections slowly: the control connection took 20.9 s once and then
@@ -1379,7 +1384,8 @@ active source, nothing happened. The CLI refuses `01` on the QC45 too.
 ```text
 > 05 05 01 00
 < 05 05 03 02 mm vv     # GET: volume vv of mm, for the active source
-< 05 05 04 01 07        # ERROR: no source (SoundLink Color II)
+< 05 05 04 01 07        # ERROR: no source (SoundLink Color II, QC35 II)
+< 05 05 04 01 08        # ERROR: no active source (QC35 II)
 > 05 05 02 01 xx
 < 05 05 03 02 mm xx     # mm: top of the scale, xx: the level now set
 < 05 05 04 01 06        # ERROR: out of range
@@ -1407,6 +1413,17 @@ keeps its own. Verified on 2026-12-01 with this computer as the source:
 * SoundLink Color II, firmware 4.0.1: `> 05 05 01 00` returns
   `< 05 05 03 02 64 3c` (60 of 100). A SoundLink Color II without a
   source answers `< 05 05 04 01 07`.
+
+The QC35 II, firmware 4.8.1, answers with two errors. Verified on
+2026-12-28, connected to this computer only:
+
+* Audio connected, but `> 05 01 01 00` returns no address
+  (`< 05 01 03 09 00 02 01 00 00 00 00 00 00`): `< 05 05 04 01 08`, in 14
+  of 14 reads over 36 s, also right after a silent sound was played. It
+  came up when the control channel was opened first and the audio after
+  it, and it was also seen on 2026-12-24.
+* Only the control channel open, no audio: `> 05 01 01 00` returns
+  `< 05 01 04 01 06`, and `> 05 05 01 00` returns `< 05 05 04 01 07`.
 
 `take_volume_change()` reads the changes the device sends by itself.
 Verified on 2026-12-02 with a phone as the source:
@@ -1774,7 +1791,7 @@ auto-off (`01 04`), voice prompts and their language (`01 03`), the
 connections (block `04`) and "Music sharing". It has no equalizer, no
 audio modes and no party mode. `01 05`, `01 0e`, `01 0f`, `01 14`,
 `01 18`, `01 1b` and `05 0f` answer ERROR `04`, block `1f` ERROR `03`,
-and `01 07` gets no answer.
+`04 0b` ERROR `01`, and `01 07` gets no answer.
 
 ### QC Ultra Headphones
 
