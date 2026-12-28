@@ -261,7 +261,9 @@ impl BoseDevice {
     }
 
     /// The newest volume the device sent by itself since the last
-    /// request, see [`take_volume_change`]. Does not wait.
+    /// request, see [`take_volume_change`]. Does not wait. A
+    /// noise-cancelling level waiting with it is dropped:
+    /// [`take_device_changes`](Self::take_device_changes) returns both.
     pub fn take_volume_change(&mut self) -> BoseResult<Option<Volume>> {
         take_volume_change(&mut self.conn)
     }

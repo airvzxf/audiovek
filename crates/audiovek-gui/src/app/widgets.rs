@@ -880,6 +880,7 @@ struct VolumeContents {
     level: u8,
     /// The end of the slider, never 0.
     max: u8,
+    icon: &'static str,
     subtitle: String,
     value: String,
 }
@@ -892,6 +893,8 @@ impl VolumeContents {
             return Self {
                 level: 0,
                 max: 1,
+                // Not the muted one: the volume is not known to be 0.
+                icon: "audio-volume-high-symbolic",
                 subtitle: t!("volume-unknown"),
                 value: "—".to_owned(),
             };
@@ -900,6 +903,7 @@ impl VolumeContents {
         Self {
             level: volume.level,
             max,
+            icon: volume_icon(volume.level, max),
             subtitle: t!("volume-subtitle", max = max),
             value: volume_label(volume.level, max),
         }
@@ -974,8 +978,10 @@ impl OverviewPage {
             let vol_row = adw::ActionRow::new();
             vol_row.set_title(&t!("volume-title"));
             vol_row.set_subtitle(&contents.subtitle);
+            // The same height with both subtitles, in a narrow window too.
+            vol_row.set_subtitle_lines(1);
 
-            let vol_img = Image::from_icon_name(volume_icon(contents.level, max));
+            let vol_img = Image::from_icon_name(contents.icon);
             vol_row.add_prefix(&vol_img);
 
             let vol_box = GtkBox::new(Orientation::Horizontal, 12);
@@ -1823,6 +1829,7 @@ mod volume_tests {
             VolumeContents {
                 level: 12,
                 max: 25,
+                icon: "audio-volume-medium-symbolic",
                 subtitle: crate::t!("volume-subtitle", max = 25),
                 value: "12 / 25 (48%)".to_owned(),
             }
@@ -1830,6 +1837,7 @@ mod volume_tests {
         let none = VolumeContents::of(None);
         assert_eq!((none.level, none.max), (0, 1));
         assert_eq!(none.value, "—");
+        assert_ne!(none.icon, volume_icon(0, 1));
         // `gtk::Scale::with_range` needs an end above 0.
         assert_eq!(VolumeContents::of(volume(0, 0)).max, 1);
         // Without a volume it is not a volume of 0.
