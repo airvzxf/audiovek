@@ -71,6 +71,11 @@
     <binary>audiovek-gui</binary>
   </provides>
   <releases>
+    <release version="0.19.1" date="2026-12-29" urgency="low">
+      <description>
+        <p>When the button of a QuietComfort 35 II changes the noise cancelling, the window shows the new level at once, instead of up to a minute later. The volume row stays in its place while a device reports no volume. With the experimental features on, a QuietComfort 35 II no longer shows a party mode, which it does not have.</p>
+      </description>
+    </release>
     <release version="0.19.0" date="2026-12-28" urgency="medium">
       <description>
         <p>New support for the QuietComfort Headphones (2nd Gen). A star chooses the audio modes that the button on the headphones goes through, and the QC35 series has profiles and a quiet mode that change three settings in one go. The session count of a SoundLink Color II now includes the times it was joined with another speaker. The tray icon shows the battery and opens the window, and the messages say what to do when a device does not answer or is already in use.</p>

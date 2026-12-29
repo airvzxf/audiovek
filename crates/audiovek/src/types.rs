@@ -48,8 +48,8 @@ pub struct Volume {
     pub max: u8,
 }
 
-/// What a device reported by itself, without a request, since the last
-/// look: the newest value of each, `None` for one it did not send. See
+/// What a device reported by itself since the last request: the newest
+/// value of each, `None` for one it did not send. See
 /// [`crate::protocol::take_device_changes`].
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 #[non_exhaustive]

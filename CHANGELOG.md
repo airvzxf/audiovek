@@ -6,6 +6,8 @@ the project uses [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased][]
 
+## [0.19.1][] - 2026-12-29
+
 ### Added
 
 * Library: `take_device_changes`, also a method of `BoseDevice`, reads
@@ -15,7 +17,8 @@ the project uses [Semantic Versioning](https://semver.org/).
 * Desktop app, for people who work on it without the device:
   `AUDIOVEK_GUI_SIMULATOR=qc-headphones-2nd-gen` opens the window with
   simulated QuietComfort Headphones (2nd Gen), with their four built-in
-  audio modes, seven free slots and volume scale of 31.
+  audio modes, seven free slots and volume scale of 31, and the value
+  `no-volume` opens it with a headset that reports no volume.
 
 ### Changed
 
@@ -26,8 +29,8 @@ the project uses [Semantic Versioning](https://semver.org/).
 * Desktop app: the volume of the simulated QC Ultra goes up to 31, like
   that of the real one, instead of 25.
 * Desktop app, for people who build it inside the GNOME SDK, on an older
-  system: the test command of `CONTRIBUTING.md` runs every test. It left
-  out seven of them, because five failed there.
+  system: the test command of `CONTRIBUTING.md` runs every test, and
+  they all pass. It left out seven of them, because five failed there.
 
 ### Fixed
 
@@ -39,11 +42,12 @@ the project uses [Semantic Versioning](https://semver.org/).
   answer another request still waits for that read.
 * The QuietComfort 35 II is known not to have a party mode: it answers
   its read with an error, and the Bose Connect app offers none. With the
-  experimental features on, the desktop app no longer shows it the
-  "Party mode" group of the SoundLink Color II, which could never tell
-  the mode there. The command-line tool refuses `--party-join`,
-  `--party-leave` and `--party-mode` on it also with `--experimental`,
-  and `--probe` has nothing left to ask it.
+  experimental features on, the desktop app no longer shows the "Party
+  mode" group on it, which never worked there. The command-line tool
+  refuses `--party-join`, `--party-leave` and `--party-mode` on it, also
+  with `--experimental`, and `--probe` no longer asks for the mode. In
+  the library, `support` answers `Unsupported` for it instead of
+  `Unknown`.
 * Desktop app: the "Device volume" row stays in its place while the
   device reports no volume, as a SoundLink Color II or a QuietComfort
   35 II without an active source. The row used to go away, and
@@ -1174,7 +1178,8 @@ First Rust release: a port of the original C implementation, with the
 `bose-connect` library, the `bose-connect-app-linux` CLI and a C FFI
 (`bose_connect.h`).
 
-[Unreleased]: https://github.com/airvzxf/audiovek/compare/v0.19.0...HEAD
+[Unreleased]: https://github.com/airvzxf/audiovek/compare/v0.19.1...HEAD
+[0.19.1]: https://github.com/airvzxf/audiovek/compare/v0.19.0...v0.19.1
 [0.19.0]: https://github.com/airvzxf/audiovek/compare/v0.18.0...v0.19.0
 [0.18.0]: https://github.com/airvzxf/audiovek/compare/v0.17.0...v0.18.0
 [0.17.0]: https://github.com/airvzxf/audiovek/compare/v0.16.0...v0.17.0

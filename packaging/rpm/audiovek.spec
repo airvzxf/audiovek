@@ -10,7 +10,7 @@
 # `rpmbuild -ba audiovek.spec`.
 
 Name:           audiovek
-Version:        0.19.0
+Version:        0.19.1
 Release:        1%{?dist}
 Summary:        Control Bose Bluetooth headphones and speakers
 License:        AGPL-3.0-or-later
@@ -109,6 +109,9 @@ appstream-util validate-relax --nonet \
 %{_bindir}/audiovek
 
 %changelog
+* Tue Dec 29 2026 Israel Roldan <israel.alberto.rv@gmail.com> - 0.19.1-1
+- Version 0.19.1: noise cancelling button of the QC35 II shown at once in the GUI, volume row that stays in place, no party mode on the QC35 II, no active source read as none.
+
 * Mon Dec 28 2026 Israel Roldan <israel.alberto.rv@gmail.com> - 0.19.0-1
 - Version 0.19.0: QuietComfort Headphones (2nd Gen), favourite audio modes, profiles and quiet mode in the GUI, SoundLink Color II joins in the session count, tray icon fixes, zbus security fix.
 
