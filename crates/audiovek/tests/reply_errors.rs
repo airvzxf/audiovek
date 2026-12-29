@@ -230,7 +230,7 @@ fn a_qc_ultra_nothing_has_played_through_has_no_active_source() {
 #[allow(deprecated)] // `get_active_device` keeps its old answer until it goes
 fn a_qc35_ii_that_sends_an_address_of_zeros_has_no_active_source() {
     // Capture, QC35 II firmware 4.8.1, connected to this computer only,
-    // with its audio connected but the control channel opened first.
+    // with its audio connected.
     let (source, device, battery) = run_against_device(
         |d| {
             for _ in 0..2 {

@@ -785,11 +785,12 @@ pub fn get_active_device<I: BoseIo>(io: &mut I) -> BoseResult<BdAddr> {
 /// computer, with nothing played yet, it returned `00 0f 00` again.
 ///
 /// Verified on a QC35 II, firmware 4.8.1, on 2026-12-28: connected to
-/// this computer only, with its audio connected but the control channel
-/// opened first, `> 05 01 01 00` returned
-/// `< 05 01 03 09 00 02 01 00 00 00 00 00 00`. With only the control
-/// channel open and no audio it returned `< 05 01 04 01 06`, an ERROR
-/// packet, which is a [`BoseError::DeviceError`] and not `None`.
+/// this computer only, with its audio connected, `> 05 01 01 00`
+/// returned the computer's address after most connections and
+/// `< 05 01 03 09 00 02 01 00 00 00 00 00 00` after a few. With only
+/// the control channel open and no audio it returned
+/// `< 05 01 04 01 06`, an ERROR packet, which is a
+/// [`BoseError::DeviceError`] and not `None`.
 pub fn get_active_source<I: BoseIo>(io: &mut I) -> BoseResult<Option<BdAddr>> {
     io.bose_send(&GET_ACTIVE_DEVICE_SEND)?;
     let payload = read_response(io, GET_ACTIVE_DEVICE_SEND[0], GET_ACTIVE_DEVICE_SEND[1])?;

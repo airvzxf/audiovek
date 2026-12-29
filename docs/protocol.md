@@ -1423,9 +1423,12 @@ The QC35 II, firmware 4.8.1, answers with two errors. Verified on
 
 * Audio connected, but `> 05 01 01 00` returns no address
   (`< 05 01 03 09 00 02 01 00 00 00 00 00 00`): `< 05 05 04 01 08`, in 14
-  of 14 reads over 36 s, also right after a silent sound was played. It
-  came up when the control channel was opened first and the audio after
-  it, and it was also seen on 2026-12-24.
+  of 14 reads over 36 s, also right after a silent sound was played.
+  What brings this state up is not known. It was first seen that day
+  after the control channel was opened before the audio, but later it
+  came up in none of three connections made in that order, and in one of
+  five with the audio first. Once there, it lasted until the next
+  connection. It was also seen on 2026-12-24.
 * Only the control channel open, no audio: `> 05 01 01 00` returns
   `< 05 01 04 01 06`, and `> 05 05 01 00` returns `< 05 05 04 01 07`.
 
