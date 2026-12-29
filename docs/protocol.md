@@ -1687,6 +1687,15 @@ with slots 3 and 4 free. The deletion was refused in 4 of 4 tries, with
 the lists `00 09`, `00 0a` and `00 0c`; with three or more favourites, or
 when the mode is not a favourite, it works (`< 1f 09 06 00`).
 
+The QuietComfort Headphones (2nd Gen), firmware 10.12.14+gde0210e, refuse
+a list with only one favourite too (2026-12-28, AudioVek 0.19.0): with
+`00 07`, `--audio-mode-favorites 0`, which asks for only Quiet
+(`1f 08 02 03 0b 00 01`), got ERROR `08`, and the list stayed `00 07`.
+Two are enough: without the star of Aware, the button went only between
+Quiet and Immersion. Not tried there: a single favourite in another slot,
+whether the bits of free slots count, and deleting one of the only two
+favourites.
+
 The rest was observed on the QuietComfort Headphones (2nd Gen) only,
 except for the last paragraph. A local write emits `1f 06` for the
 affected slot and `1f 08` with the new mask; a change made in the Bose
@@ -1699,8 +1708,8 @@ Validation:
 * Bits outside the slot count: the mask `0f ff` was accepted and read back
   as `07 ff`; `08 00` (slot 11 only) and `80 00` (bit 15) answer ERROR
   `08`.
-* An empty mask (`00 00`) answers ERROR `08`. A mask with only one of
-  the slots was not tried.
+* An empty mask (`00 00`), or one with only slot 0 (`00 01`), answers
+  ERROR `08`.
 
 The Action button cycles only favourite modes that hold a mode, so a
 favourite free slot is skipped: with `00 07` (slots 0-2) it went Quiet ->

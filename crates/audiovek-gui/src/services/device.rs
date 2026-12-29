@@ -99,12 +99,12 @@ impl Capability {
 }
 
 /// How many audio modes have to stay favourites. The QC Ultra, firmware
-/// 1.6.7, refuses a shorter list with ERROR `08`.
+/// 1.6.7, and the QuietComfort Headphones (2nd Gen), firmware
+/// 10.12.14+gde0210e, refuse a shorter list with ERROR `08`.
 ///
-/// It is the same for every product: nobody tried a list with one mode
-/// on the QuietComfort Headphones (2nd Gen), and with a single favourite
-/// the device's button would have nothing to change to, so asking for
-/// two takes nothing useful away.
+/// It is the same for every product: with a single favourite the
+/// device's button would have nothing to change to, so asking for two
+/// takes nothing useful away.
 pub const MIN_FAVORITES: usize = 2;
 
 /// The audio modes of a device with custom ones (QC Ultra).

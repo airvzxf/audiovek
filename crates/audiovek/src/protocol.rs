@@ -1676,10 +1676,11 @@ pub fn get_audio_mode_favorites<I: BoseIo>(io: &mut I) -> BoseResult<AudioModeFa
 /// Sends `1f 08 02 03 <slot_count> <mask_hi> <mask_lo>` and checks that
 /// the reply repeats it. `slot_count` has to be the device's own: take
 /// it from [`get_audio_mode_favorites`]. The QuietComfort Headphones
-/// (2nd Gen) answer another count, or an empty mask, with ERROR `08`; a
-/// mask with only one of the slots was not tried there. The QC Ultra
-/// answers a mask with fewer than two slots, the free ones included,
-/// with ERROR `08`. Verified on the same devices as the read.
+/// (2nd Gen) answer another count, an empty mask, or one with only the
+/// first slot, with ERROR `08`; whether a free slot counts as one of the
+/// two was not tried there. The QC Ultra answers a mask with fewer than
+/// two slots, the free ones included, with ERROR `08`. Verified on the
+/// same devices as the read.
 ///
 /// # Errors
 ///
