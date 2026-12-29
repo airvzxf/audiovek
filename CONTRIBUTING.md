@@ -115,16 +115,23 @@ flatpak remote-add --user --if-not-exists flathub \
   https://dl.flathub.org/repo/flathub.flatpakrepo
 flatpak install --user flathub org.gnome.Sdk//51 \
   org.freedesktop.Sdk.Extension.rust-stable//26.08
-flatpak run --filesystem="$PWD" --share=network --command=sh org.gnome.Sdk//51 -c '
+flatpak run --filesystem="$PWD" --share=network \
+  --env=GLYCIN_DISABLE_SANDBOX=i-know-the-risks \
+  --command=sh org.gnome.Sdk//51 -c '
   . /usr/lib/sdk/rust-stable/enable.sh
   export CARGO_HOME="$PWD/target/flatpak-dev/cargo"
   export CARGO_TARGET_DIR="$PWD/target/flatpak-dev"
-  cargo test -p audiovek-gui --all-targets --locked -- \
-    --skip renders_a_square --skip icon_renders_as --skip pixmap_'
+  cargo test -p audiovek-gui --all-targets --locked'
 ```
 
-It leaves out the seven tests that draw SVG icons: five of them cannot
-run inside the SDK, and the filters also catch two that could.
+`GLYCIN_DISABLE_SANDBOX` is for glycin, the library that draws SVG
+pictures there. It starts a second sandbox for each picture, and Flatpak
+refuses that to an SDK, which is not an application: without the
+variable, five tests fail. With exactly that value, glycin draws without
+the second sandbox. That is fine here: the pictures are AudioVek's own
+icon and those of the SDK, and everything still runs inside the sandbox
+of the SDK. It is only for these commands: do not set it on the whole
+system, where glycin also opens pictures that come from others.
 
 To open the window with simulated headphones, without building a
 Flatpak:
@@ -133,6 +140,7 @@ Flatpak:
 flatpak run --filesystem="$PWD" --share=network --share=ipc \
   --socket=wayland --socket=fallback-x11 --device=dri \
   --own-name=io.github.airvzxf.audiovek \
+  --env=GLYCIN_DISABLE_SANDBOX=i-know-the-risks \
   --env=AUDIOVEK_GUI_SIMULATOR=qc-ultra --command=sh org.gnome.Sdk//51 -c '
   . /usr/lib/sdk/rust-stable/enable.sh
   export CARGO_HOME="$PWD/target/flatpak-dev/cargo"
@@ -141,7 +149,9 @@ flatpak run --filesystem="$PWD" --share=network --share=ipc \
 ```
 
 Without `--own-name` the window ends with "Failed to register", because
-the sandbox does not let it take its name on the session bus.
+the sandbox does not let it take its name on the session bus. The tray
+icon and the notifications draw the same icon as the tests, so this
+command has `GLYCIN_DISABLE_SANDBOX` too.
 
 That command has no access to Bluetooth. To install the window of your
 branch and use it with a real device, `packaging/flatpak/build-flatpak.sh`

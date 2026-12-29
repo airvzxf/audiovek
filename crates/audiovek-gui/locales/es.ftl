@@ -276,7 +276,7 @@ party-swap-stereo = Pasando a estéreo…
 party-swap-hint = Por qué el minuto sin audio: unidas mientras suena música, o menos de un minuto después de que se detiene, las bocinas se bloquean.
 party-swap-hide = Ocultar
 
-# Audio modes (QC Ultra)
+# Audio modes (QC Ultra, QuietComfort Headphones (2nd Gen))
 group-modes = Modos de audio
 modes-new = Modo nuevo
 modes-full = Todos los espacios están en uso: borra un modo primero

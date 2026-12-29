@@ -38,9 +38,9 @@ const MUSIC_AFTER_KEY: Duration = Duration::from_millis(1500);
 /// enough to read once for the burst a track change sends.
 const MUSIC_AFTER_PLAYER_SIGNAL: Duration = Duration::from_millis(300);
 
-/// Set to `1` (or `connected`, `disconnected`, `no-devices`) to run
-/// against the simulated device instead of a real one, in that
-/// scenario. For tests and screenshots only, so it is not in `--help`.
+/// Set to one of [`MockScenario::ENV_VALUES`] to run against a simulated
+/// device instead of a real one, in that scenario. For tests and
+/// screenshots only, so it is not in `--help`.
 const SIMULATOR_ENV: &str = "AUDIOVEK_GUI_SIMULATOR";
 
 static RUNTIME: OnceCell<Arc<tokio::runtime::Runtime>> = OnceCell::new();
@@ -93,11 +93,25 @@ struct CliArgs {
     dark: bool,
 }
 
+/// The scenario that a value of [`SIMULATOR_ENV`] asks for; an empty one
+/// counts as not set. The error is the line to print for an unknown one.
+fn parse_simulator(value: &str) -> Result<Option<MockScenario>, String> {
+    if value.is_empty() {
+        return Ok(None);
+    }
+    MockScenario::from_env_value(value)
+        .map(Some)
+        .ok_or_else(|| {
+            let valid = MockScenario::ENV_VALUES.map(|(name, _)| name).join(", ");
+            format!("unknown {SIMULATOR_ENV} value {value:?}; valid values: {valid}")
+        })
+}
+
 fn parse_cli() -> CliArgs {
+    let simulator = std::env::var_os(SIMULATOR_ENV).unwrap_or_default();
+    let simulator = parse_simulator(&simulator.to_string_lossy());
     let mut cli = CliArgs {
-        simulator: std::env::var(SIMULATOR_ENV)
-            .ok()
-            .and_then(|v| MockScenario::from_env_value(&v)),
+        simulator: simulator.as_ref().copied().unwrap_or_default(),
         ..CliArgs::default()
     };
 
@@ -143,6 +157,11 @@ fn parse_cli() -> CliArgs {
         }
     }
 
+    // After the options: `--help` and `--version` answer anyway.
+    if let Err(problem) = simulator {
+        eprintln!("error: {problem}");
+        std::process::exit(2);
+    }
     cli
 }
 
@@ -210,6 +229,8 @@ fn main() -> anyhow::Result<()> {
             Some(audiovek_gui::transport::MockSeed::speaker())
         } else if scenario == MockScenario::QcUltra {
             Some(audiovek_gui::transport::MockSeed::qc_ultra())
+        } else if scenario == MockScenario::QcHeadphones2ndGen {
+            Some(audiovek_gui::transport::MockSeed::qc_headphones_2nd_gen())
         } else if scenario == MockScenario::NoVolume {
             Some(audiovek_gui::transport::MockSeed {
                 volume: None,
@@ -2324,6 +2345,22 @@ mod tests {
             name: address.to_owned(),
             connected,
             product_id: 0x4066,
+        }
+    }
+
+    #[test]
+    fn an_unknown_simulator_is_refused_with_the_valid_ones() {
+        assert_eq!(parse_simulator(""), Ok(None));
+        for (name, scenario) in MockScenario::ENV_VALUES {
+            assert_eq!(parse_simulator(name), Ok(Some(scenario)));
+        }
+        for unknown in ["qc-2nd-gen", "QC-Ultra", "0", " ", "two\nlines"] {
+            let line = parse_simulator(unknown).expect_err("unknown");
+            assert_eq!(line.lines().count(), 1, "{line}");
+            assert!(line.contains(&format!("{unknown:?}")), "{line}");
+            let (_, valid) = line.split_once("valid values: ").expect("the list");
+            let valid: Vec<&str> = valid.split(", ").collect();
+            assert_eq!(valid, MockScenario::ENV_VALUES.map(|(name, _)| name));
         }
     }
 

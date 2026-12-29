@@ -12,6 +12,22 @@ the project uses [Semantic Versioning](https://semver.org/).
   the packets a device sent by itself and returns `DeviceChanges`: the
   newest volume and the newest noise-cancelling level (`01 06`) among
   them. `take_volume_change` stays as it was.
+* Desktop app, for people who work on it without the device:
+  `AUDIOVEK_GUI_SIMULATOR=qc-headphones-2nd-gen` opens the window with
+  simulated QuietComfort Headphones (2nd Gen), with their four built-in
+  audio modes, seven free slots and volume scale of 31.
+
+### Changed
+
+* Desktop app: an unknown value of `AUDIOVEK_GUI_SIMULATOR` ends the
+  program with code 2 and a line with the valid ones. It was ignored, so
+  a typing mistake opened the window with the real devices. An empty
+  value still counts as not set.
+* Desktop app: the volume of the simulated QC Ultra goes up to 31, like
+  that of the real one, instead of 25.
+* Desktop app, for people who build it inside the GNOME SDK, on an older
+  system: the test command of `CONTRIBUTING.md` runs every test. It left
+  out seven of them, because five failed there.
 
 ### Fixed
 

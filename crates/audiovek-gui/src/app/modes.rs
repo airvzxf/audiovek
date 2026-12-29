@@ -1,6 +1,6 @@
-//! Audio modes of the QC Ultra: the "Audio modes" group of the
-//! overview page and the dialogs to create, change and delete the
-//! user's own modes.
+//! Audio modes of the QC Ultra and the QuietComfort Headphones (2nd
+//! Gen): the "Audio modes" group of the overview page and the dialogs to
+//! create, change and delete the user's own modes.
 
 use adw::prelude::*;
 use audiovek::{AudioModeSettings, AudioModeSlot, ImmersiveAudio};

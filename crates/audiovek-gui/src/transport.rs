@@ -42,6 +42,8 @@ pub struct MockSeed {
     pub history: Vec<u8>,
     /// `None`: the device reports no volume.
     pub volume: Option<u8>,
+    /// Top of the device's volume scale.
+    pub volume_max: u8,
     pub active_device: Option<BdAddr>,
     pub device_bd_addr: Option<BdAddr>,
 }
@@ -79,42 +81,71 @@ impl MockSeed {
             name: "Bose QC Ultra Headphones".to_string(),
             firmware: "1.6.7".to_string(),
             device_id: 0x4066,
+            volume_max: 31,
+            ..Self::default()
+        }
+    }
+
+    /// Simulated QuietComfort Headphones (2nd Gen), for their eleven
+    /// audio mode slots.
+    pub fn qc_headphones_2nd_gen() -> Self {
+        Self {
+            name: "Bose QC Headphones (2nd Gen)".to_string(),
+            firmware: "10.12.14+gde0210e".to_string(),
+            device_id: QC_HEADPHONES_2ND_GEN,
+            volume_max: 31,
             ..Self::default()
         }
     }
 }
 
-/// The QC Ultra's three built-in modes and its free slots.
-fn demo_audio_modes() -> AudioModes {
-    let built_in = [
-        ("Quiet", 10, ImmersiveAudio::Off),
-        ("Aware", 0, ImmersiveAudio::Off),
-        ("Immersion", 10, ImmersiveAudio::Motion),
-    ];
-    let slots = (0..audiovek::MAX_AUDIO_MODES)
+/// Product id of the QuietComfort Headphones (2nd Gen).
+const QC_HEADPHONES_2ND_GEN: u16 = 0x4083;
+
+/// The product's built-in modes and its free slots.
+fn demo_audio_modes(device_id: u16) -> AudioModes {
+    // Name, voice prompt, noise cancelling and immersive audio.
+    let built_in: &[(&str, u8, u8, ImmersiveAudio)] = if device_id == QC_HEADPHONES_2ND_GEN {
+        &[
+            ("Quiet", 0x01, 10, ImmersiveAudio::Off),
+            ("Aware", 0x02, 0, ImmersiveAudio::Off),
+            ("Immersion", 0x22, 10, ImmersiveAudio::Motion),
+            ("Cinema", 0x24, 10, ImmersiveAudio::Still),
+        ]
+    } else {
+        // Those of the QC Ultra.
+        &[
+            ("Quiet", 0x01, 10, ImmersiveAudio::Off),
+            ("Aware", 0x02, 0, ImmersiveAudio::Off),
+            ("Immersion", 0x03, 10, ImmersiveAudio::Motion),
+        ]
+    };
+    let slot_count = audiovek::profile::audio_mode_slots(device_id);
+    let slots = (0..slot_count)
         .map(|index| {
             let mode = built_in.get(usize::from(index));
             AudioModeSlot {
                 index,
                 editable: mode.is_none(),
-                mode: mode.map(
-                    |&(name, noise_cancelling, immersive_audio)| AudioModeSettings {
+                mode: mode.map(|&(name, prompt, noise_cancelling, immersive_audio)| {
+                    AudioModeSettings {
                         name: name.to_owned(),
-                        prompt: [0, index + 1],
+                        prompt: [0, prompt],
                         noise_cancelling,
                         immersive_audio,
                         wind_block: false,
-                    },
-                ),
+                    }
+                }),
             }
         })
         .collect();
     AudioModes {
         current: 0,
         slots,
-        // The built-in modes.
+        // Quiet, Aware and Immersion: Cinema has no star from the
+        // factory.
         favorites: Some(AudioModeFavorites {
-            slot_count: audiovek::MAX_AUDIO_MODES,
+            slot_count,
             mask: 0x0007,
         }),
     }
@@ -153,15 +184,13 @@ impl Default for MockSeed {
             ],
             history,
             volume: Some(12),
+            // The scale of a QC35 II.
+            volume_max: 25,
             active_device: BdAddr::from_canonical(demo::THIS_COMPUTER),
             device_bd_addr: BdAddr::from_canonical(demo::DEVICE),
         }
     }
 }
-
-/// Top of the simulated device's volume scale: the demo device is a
-/// QC35 II, whose scale ends at 25.
-pub const MOCK_VOLUME_MAX: u8 = 25;
 
 #[derive(Debug, Clone)]
 pub struct MockState {
@@ -182,13 +211,14 @@ pub struct MockState {
     pub paired: Vec<(BdAddr, String, DeviceStatus)>,
     pub history: VecDeque<u8>,
     pub volume: Option<u8>,
-    /// Top of the simulated device's volume scale (25, like a QC35 II).
+    /// Top of the simulated device's volume scale.
     pub volume_max: u8,
     pub active_device: Option<BdAddr>,
     pub device_bd_addr: Option<BdAddr>,
     /// Party mode (simulated SoundLink Color II only).
     pub party_mode: audiovek::PartyMode,
-    /// Audio modes (simulated QC Ultra only).
+    /// Audio modes (simulated QC Ultra and QuietComfort Headphones
+    /// (2nd Gen) only).
     pub audio_modes: AudioModes,
     /// The simulated source plays; the play/pause keys switch it.
     pub playing: bool,
@@ -244,12 +274,12 @@ impl From<MockSeed> for MockState {
             connected: true,
             paired,
             history,
-            volume: seed.volume.map(|level| level.min(MOCK_VOLUME_MAX)),
-            volume_max: MOCK_VOLUME_MAX,
+            volume: seed.volume.map(|level| level.min(seed.volume_max)),
+            volume_max: seed.volume_max,
             active_device: seed.active_device,
             device_bd_addr: seed.device_bd_addr,
             party_mode: audiovek::PartyMode::Off,
-            audio_modes: demo_audio_modes(),
+            audio_modes: demo_audio_modes(seed.device_id),
             playing: true,
             answers_left: None,
         }

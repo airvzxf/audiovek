@@ -457,7 +457,8 @@ jobs:
           fi
 
           failed=0
-          for simulator in connected qc-ultra speaker disconnected no-devices; do
+          for simulator in connected qc-ultra qc-headphones-2nd-gen speaker \
+            disconnected no-devices; do
             log="$XDG_RUNTIME_DIR/$simulator.log"
             code=0
             AUDIOVEK_GUI_SIMULATOR="$simulator" WAYLAND_DISPLAY=audiovek-ci \
@@ -490,6 +491,7 @@ jobs:
           path: |
             connected.ppm
             qc-ultra.ppm
+            qc-headphones-2nd-gen.ppm
             speaker.ppm
             disconnected.ppm
             no-devices.ppm
