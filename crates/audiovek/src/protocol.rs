@@ -772,8 +772,9 @@ pub fn get_active_device<I: BoseIo>(io: &mut I) -> BoseResult<BdAddr> {
 /// The payload is two unknown bytes, `01` and the MSB-first address:
 /// `00 02 01 <addr>` on a SoundLink Color II and a QC35 II,
 /// `00 0f 01 <addr>` on a QC Ultra. With no active source the QC Ultra
-/// sends `00 0f 00` and no address; no other value of that byte has
-/// been seen.
+/// sends `00 0f 00` and no address, and the QC35 II sends `00 02 01`
+/// and an address of zeros; both give `None`, on any device. No other
+/// value of the third byte has been seen.
 ///
 /// Verified on a QC Ultra, firmware 1.6.7, on 2026-12-11: switched on
 /// and connected to this computer only, with nothing played yet,
@@ -782,12 +783,23 @@ pub fn get_active_device<I: BoseIo>(io: &mut I) -> BoseResult<BdAddr> {
 /// the computer's address, which stayed 20 s and 50 s after it stopped.
 /// Switched off and on again, connected to the phone and this
 /// computer, with nothing played yet, it returned `00 0f 00` again.
+///
+/// Verified on a QC35 II, firmware 4.8.1, on 2026-12-28: connected to
+/// this computer only, with its audio connected, `> 05 01 01 00`
+/// returned the computer's address after most connections and
+/// `< 05 01 03 09 00 02 01 00 00 00 00 00 00` after a few. With only
+/// the control channel open and no audio it returned
+/// `< 05 01 04 01 06`, an ERROR packet, which is a
+/// [`BoseError::DeviceError`] and not `None`.
 pub fn get_active_source<I: BoseIo>(io: &mut I) -> BoseResult<Option<BdAddr>> {
     io.bose_send(&GET_ACTIVE_DEVICE_SEND)?;
     let payload = read_response(io, GET_ACTIVE_DEVICE_SEND[0], GET_ACTIVE_DEVICE_SEND[1])?;
     match payload.as_slice() {
         [_, _, 0] => Ok(None),
-        [_, _, 1, address @ ..] => bd_addr(address).map(Some),
+        [_, _, 1, address @ ..] => {
+            let address = bd_addr(address)?;
+            Ok((address != BdAddr::ANY).then_some(address))
+        }
         _ => Err(BoseError::AckMismatch),
     }
 }

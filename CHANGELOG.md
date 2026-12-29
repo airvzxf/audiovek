@@ -34,6 +34,13 @@ the project uses [Semantic Versioning](https://semver.org/).
   everything below it moved, and moved back when the volume returned: a
   click could then land on another control. It is now disabled and
   without a number until the device reports a volume.
+* A QuietComfort 35 II with its audio connected but no active source
+  reads as none. It sends an address of zeros then, which
+  `--active-device` printed as `Active device: 00:00:00:00:00:00`, and
+  `get_active_source` and `BoseDevice::active_source` returned as an
+  address. The option now prints `Active device: none` and both
+  functions return `None`. The deprecated `get_active_device` returns
+  `BoseError::AckMismatch` there, as it does on a QC Ultra.
 
 ## [0.19.0][] - 2026-12-28
 

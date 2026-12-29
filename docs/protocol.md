@@ -1157,15 +1157,19 @@ named below. None of them exists in the C code.
 > 05 01 01 00
 < 05 01 03 09 00 02 01 xx xx xx xx xx xx
 # 01: an address follows; xx…: the source that played last
-< 05 01 03 03 00 0f 00             # QC Ultra: no active source
+< 05 01 03 03 00 0f 00                      # QC Ultra: no active source
+< 05 01 03 09 00 02 01 00 00 00 00 00 00    # QC35 II: no active source
 ```
 
 The meaning of `00 02` is unknown; it was the same on every capture on
 the SoundLink Color II and the QC35 II; the QC Ultra sends `00 0f`. The
 third byte is `01` when an address follows and `00` when none does; no
-other value has been seen. The QC35 II (4.8.1) without an active source
-sends `01` and an address of zeros. The source stays active after its
-music stops.
+other value has been seen. The QC35 II (4.8.1) with its audio connected
+but no active source sends `01` and an address of zeros; the library
+reads both, `00` and the zeros, as no active source, on any device.
+With only its control channel open and no audio, the QC35 II answers
+`< 05 01 04 01 06`, an ERROR packet, which the library returns as an
+error (see `05 05`). The source stays active after its music stops.
 
 Verified on a QC Ultra, firmware 1.6.7, on 2026-12-11. Switched on and
 connected to this computer only, with nothing played yet, it answered
@@ -1419,9 +1423,12 @@ The QC35 II, firmware 4.8.1, answers with two errors. Verified on
 
 * Audio connected, but `> 05 01 01 00` returns no address
   (`< 05 01 03 09 00 02 01 00 00 00 00 00 00`): `< 05 05 04 01 08`, in 14
-  of 14 reads over 36 s, also right after a silent sound was played. It
-  came up when the control channel was opened first and the audio after
-  it, and it was also seen on 2026-12-24.
+  of 14 reads over 36 s, also right after a silent sound was played.
+  What brings this state up is not known. It was first seen that day
+  after the control channel was opened before the audio, but later it
+  came up in none of three connections made in that order, and in one of
+  five with the audio first. Once there, it lasted until the next
+  connection. It was also seen on 2026-12-24.
 * Only the control channel open, no audio: `> 05 01 01 00` returns
   `< 05 01 04 01 06`, and `> 05 05 01 00` returns `< 05 05 04 01 07`.
 
