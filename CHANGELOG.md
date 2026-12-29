@@ -41,6 +41,9 @@ the project uses [Semantic Versioning](https://semver.org/).
   address. The option now prints `Active device: none` and both
   functions return `None`. The deprecated `get_active_device` returns
   `BoseError::AckMismatch` there, as it does on a QC Ultra.
+* The help of `--audio-mode-favorites` asks for at least two modes. It
+  said that one was enough on the QuietComfort Headphones (2nd Gen), but
+  they refuse a list with only one, as the QC Ultra does.
 
 ## [0.19.0][] - 2026-12-28
 
