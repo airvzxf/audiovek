@@ -112,6 +112,7 @@ The value picks what the simulated computer has paired:
 | `disconnected` | Both paired, neither connected: "connect to a device" |
 | `no-devices` | No Bose device paired: how to pair one |
 | `qc-ultra` | A QC Ultra, connected: its audio modes |
+| `qc-headphones-2nd-gen` | QuietComfort Headphones (2nd Gen), connected: four built-in audio modes and seven free slots |
 | `speaker` | A SoundLink Color II, connected, and a second one that is on: party mode and the session count |
 | `failing` | A headset, connected, that fails every command after 3 s |
 | `no-volume` | A headset, connected, that reports no volume: its volume row is there, disabled |
@@ -119,6 +120,9 @@ The value picks what the simulated computer has paired:
 ```bash
 AUDIOVEK_GUI_SIMULATOR=disconnected cargo run -p audiovek-gui
 ```
+
+With an unknown value the program does not open the window: it prints
+the valid ones and ends with code 2. An empty value counts as not set.
 
 ## KDE Plasma integration
 

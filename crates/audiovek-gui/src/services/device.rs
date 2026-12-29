@@ -73,7 +73,8 @@ pub struct Capability {
     pub pairing_toggle: Availability,
     /// Party and stereo mode with a second speaker (SoundLink Color II).
     pub party_mode: Availability,
-    /// Audio modes the user creates (QC Ultra).
+    /// Audio modes the user creates (QC Ultra, QuietComfort Headphones
+    /// (2nd Gen)).
     pub audio_modes: Availability,
     /// The favourite audio modes, the ones the device's button goes
     /// through (QC Ultra, QuietComfort Headphones (2nd Gen)).
@@ -107,7 +108,8 @@ impl Capability {
 /// takes nothing useful away.
 pub const MIN_FAVORITES: usize = 2;
 
-/// The audio modes of a device with custom ones (QC Ultra).
+/// The audio modes of a device with custom ones (QC Ultra, QuietComfort
+/// Headphones (2nd Gen)).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AudioModes {
     /// Slot of the mode in use.
@@ -449,6 +451,9 @@ pub enum MockScenario {
     Speaker,
     /// The simulated device is a QC Ultra (audio modes).
     QcUltra,
+    /// The simulated device is the QuietComfort Headphones (2nd Gen)
+    /// (audio modes, with one more slot and one more built-in mode).
+    QcHeadphones2ndGen,
     /// Like `Connected`, but every setting fails after a while.
     Failing,
     /// Like `Connected`, but the headset reports no volume, as a
@@ -457,18 +462,26 @@ pub enum MockScenario {
 }
 
 impl MockScenario {
+    /// The values of `AUDIOVEK_GUI_SIMULATOR`. This is the only list of
+    /// them: a scenario that is not here cannot be chosen.
+    pub const ENV_VALUES: [(&'static str, Self); 9] = [
+        ("1", Self::Connected),
+        ("connected", Self::Connected),
+        ("disconnected", Self::Disconnected),
+        ("no-devices", Self::NoDevices),
+        ("qc-ultra", Self::QcUltra),
+        ("qc-headphones-2nd-gen", Self::QcHeadphones2ndGen),
+        ("speaker", Self::Speaker),
+        ("failing", Self::Failing),
+        ("no-volume", Self::NoVolume),
+    ];
+
     /// Parse the value of `AUDIOVEK_GUI_SIMULATOR`.
     pub fn from_env_value(value: &str) -> Option<Self> {
-        match value {
-            "1" | "connected" => Some(Self::Connected),
-            "disconnected" => Some(Self::Disconnected),
-            "no-devices" => Some(Self::NoDevices),
-            "speaker" => Some(Self::Speaker),
-            "qc-ultra" => Some(Self::QcUltra),
-            "failing" => Some(Self::Failing),
-            "no-volume" => Some(Self::NoVolume),
-            _ => None,
-        }
+        Self::ENV_VALUES
+            .iter()
+            .find(|(name, _)| *name == value)
+            .map(|&(_, scenario)| scenario)
     }
 }
 
@@ -669,6 +682,7 @@ impl DeviceService for MockService {
             MockScenario::Connected
                 | MockScenario::Speaker
                 | MockScenario::QcUltra
+                | MockScenario::QcHeadphones2ndGen
                 | MockScenario::Failing
                 | MockScenario::NoVolume
         );
@@ -983,9 +997,10 @@ const WRITE_FAVORITES: u8 = 0x08;
 const DELETE_AUDIO_MODE: u8 = 0x09;
 
 /// Whether the simulated headphones take the list that the request of
-/// `function` would leave. Like a QC Ultra, they answer ERROR `08` when
-/// it has fewer than [`MIN_FAVORITES`] bits, those of free slots
-/// included.
+/// `function` would leave. Like the QC Ultra and the QuietComfort
+/// Headphones (2nd Gen), they answer ERROR `08` when it has fewer than
+/// [`MIN_FAVORITES`] bits. Those of free slots count, and a deletion
+/// follows the same rule: both were seen only on a QC Ultra.
 fn accept_favorites(favorites: Option<&AudioModeFavorites>, function: u8) -> BoseResult<()> {
     if favorites.is_some_and(|list| list.iter().count() < MIN_FAVORITES) {
         return Err(BoseError::DeviceError {
@@ -2298,18 +2313,107 @@ mod tests {
         assert_eq!(svc.refresh().expect("refresh").volume, None);
         assert!(svc.set_volume(5).is_err());
         assert_eq!(svc.refresh().expect("refresh").volume, None);
-        // The other simulated devices report one.
-        for seed in [
-            MockSeed::default(),
-            MockSeed::speaker(),
-            MockSeed::qc_ultra(),
+        // The other simulated devices report one, each on its scale.
+        for (seed, max) in [
+            (MockSeed::default(), 25),
+            (MockSeed::speaker(), 25),
+            (MockSeed::qc_ultra(), 31),
+            (MockSeed::qc_headphones_2nd_gen(), 31),
         ] {
             let svc = mock_service_with(seed, MockScenario::Connected);
             assert_eq!(
                 svc.refresh().expect("refresh").volume,
-                Some(audiovek::Volume { level: 12, max: 25 })
+                Some(audiovek::Volume { level: 12, max })
             );
+            let loudest = svc.set_volume(100).expect("volume");
+            assert_eq!(loudest, audiovek::Volume { level: max, max });
         }
+    }
+
+    #[test]
+    fn the_simulated_qc_headphones_2nd_gen_have_their_own_audio_modes() {
+        use audiovek::ImmersiveAudio;
+        let scenario = MockScenario::from_env_value("qc-headphones-2nd-gen").expect("a scenario");
+        assert_eq!(scenario, MockScenario::QcHeadphones2ndGen);
+        let svc = mock_service_with(MockSeed::qc_headphones_2nd_gen(), scenario);
+        assert!(svc.known_devices().expect("devices")[0].connected);
+        let snap = svc.connect(transport::demo::DEVICE).expect("connect");
+        assert_eq!(snap.device_id, 0x4083);
+        transport::validate_name(&snap.name).expect("a name the headphones store");
+
+        let modes = snap.audio_modes.expect("audio modes");
+        assert_eq!(modes.slots.len(), 11);
+        let (built_in, free) = modes.slots.split_at(4);
+        let expected = [
+            ("Quiet", 0x01, 10, ImmersiveAudio::Off),
+            ("Aware", 0x02, 0, ImmersiveAudio::Off),
+            ("Immersion", 0x22, 10, ImmersiveAudio::Motion),
+            ("Cinema", 0x24, 10, ImmersiveAudio::Still),
+        ];
+        for (slot, (name, prompt, noise_cancelling, immersive_audio)) in
+            built_in.iter().zip(expected)
+        {
+            assert!(!slot.editable, "{name}");
+            let settings = AudioModeSettings {
+                name: name.to_owned(),
+                prompt: [0, prompt],
+                noise_cancelling,
+                immersive_audio,
+                wind_block: false,
+            };
+            assert_eq!(slot.mode, Some(settings));
+        }
+        assert!(free.iter().all(|slot| slot.editable && slot.mode.is_none()));
+        let favorites = modes.favorites.expect("favourites");
+        assert_eq!(favorites.slot_count, 11);
+        assert_eq!(favorites.iter().collect::<Vec<_>>(), [0, 1, 2]);
+    }
+
+    #[test]
+    fn the_simulated_qc_headphones_2nd_gen_store_seven_custom_modes() {
+        let svc = mock_service_with(
+            MockSeed::qc_headphones_2nd_gen(),
+            MockScenario::QcHeadphones2ndGen,
+        );
+        let mode = |slot| AudioModeSettings {
+            name: format!("Mode {slot}"),
+            prompt: [0, 0],
+            noise_cancelling: 7,
+            immersive_audio: audiovek::ImmersiveAudio::Off,
+            wind_block: false,
+        };
+        let saved = |snap: DeviceSnapshot, slot: u8| {
+            let modes = snap.audio_modes.expect("audio modes");
+            assert_eq!(modes.slots[usize::from(slot)].mode, Some(mode(slot)));
+            modes
+        };
+        // The last slot first, then the free ones in their order.
+        let snap = svc.save_audio_mode(Some(10), &mode(10)).expect("slot 10");
+        assert_eq!(saved(snap, 10).free_slot(), Some(4));
+        for slot in 4..10 {
+            let snap = svc.save_audio_mode(None, &mode(slot)).expect("a free slot");
+            let next = (slot < 9).then_some(slot + 1);
+            assert_eq!(saved(snap, slot).free_slot(), next);
+        }
+        let full = svc.save_audio_mode(None, &mode(11)).expect_err("no slot");
+        assert_eq!(full.to_string(), NO_FREE_SLOT);
+        // It is a slot like the others.
+        let snap = svc.set_audio_mode(10).expect("switch to slot 10");
+        assert_eq!(snap.audio_modes.expect("audio modes").current, 10);
+        svc.set_audio_mode(0).expect("switch to Quiet");
+
+        // Stars on Cinema and on the last slot, whose mode takes its own
+        // away.
+        let stars = |snap: Result<DeviceSnapshot>| {
+            let modes = snap.expect("answer").audio_modes.expect("audio modes");
+            let favorites = modes.favorites.expect("favourites");
+            favorites.iter().collect::<Vec<_>>()
+        };
+        assert_eq!(stars(svc.set_audio_mode_favorite(3, true)), [0, 1, 2, 3]);
+        let last = svc.set_audio_mode_favorite(10, true);
+        assert_eq!(stars(last), [0, 1, 2, 3, 10]);
+        assert_eq!(stars(svc.delete_audio_mode(10)), [0, 1, 2, 3]);
+        assert!(svc.delete_audio_mode(3).is_err(), "Cinema is built in");
     }
 
     #[test]

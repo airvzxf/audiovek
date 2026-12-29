@@ -1076,7 +1076,7 @@ impl OverviewPage {
             page.append(&group);
         }
 
-        // 2c. Audio modes (QC Ultra)
+        // 2c. Audio modes (QC Ultra, QuietComfort Headphones (2nd Gen))
         if let Some(group) = crate::app::modes::modes_group(model, sender) {
             page.append(&group);
         }

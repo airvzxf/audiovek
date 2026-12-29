@@ -277,7 +277,7 @@ party-swap-stereo = Switching to stereo…
 party-swap-hint = Why the minute without audio: joined while music plays, or less than a minute after it stops, the speakers lock up.
 party-swap-hide = Hide
 
-# Audio modes (QC Ultra)
+# Audio modes (QC Ultra, QuietComfort Headphones (2nd Gen))
 group-modes = Audio modes
 modes-new = New mode
 modes-full = Every slot is in use: delete a mode first

@@ -634,7 +634,8 @@ pub enum AppMsg {
         peer: audiovek::BdAddr,
         source: Option<audiovek::BdAddr>,
     },
-    /// Audio modes (QC Ultra): switch to the one in this slot.
+    /// Audio modes (QC Ultra, QuietComfort Headphones (2nd Gen)): switch
+    /// to the one in this slot.
     SetAudioMode(u8),
     /// Change the mode in `slot`, or create it (`None`).
     SaveAudioMode {
