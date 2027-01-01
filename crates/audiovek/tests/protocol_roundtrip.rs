@@ -634,6 +634,30 @@ fn qc_ultra_device_status() {
 }
 
 #[test]
+fn qc_ultra_status_name_prefix() {
+    // QC Ultra 1.6.7, index 2: the name starts with 01 instead of 00.
+    for prefix in [0x01, 0xff] {
+        let result = with_mock_device(get_device_status::<MemoryStream>, move |server| {
+            expect_request(server, [0x00, 0x03, 0x01, 0x00]);
+            server.write_all(&[0, 3, 3, 3, 0x40, 0x66, 2]).unwrap();
+            expect_request(server, [1, 1, 5, 0]);
+            let mut reply = vec![1, 1, 7, 0, 1, 2, 3, 0x19, prefix];
+            reply.extend_from_slice(b"Bose QC Ultra Headphones");
+            reply.extend_from_slice(&[1, 3, 3, 7, 0xe1, 0, 1, 0x81, 0x5e, 1, 1]);
+            reply.extend_from_slice(&[1, 4, 3, 3, 0xa0, 0, 5, 1, 1, 6, 0]);
+            server.write_all(&reply).unwrap();
+        });
+        if prefix == 0x01 {
+            let status = result.unwrap();
+            assert_eq!(status.name, "Bose QC Ultra Headphones");
+            assert_eq!(status.minutes, Some(1440));
+        } else {
+            assert!(matches!(result, Err(BoseError::AckMismatch)));
+        }
+    }
+}
+
+#[test]
 fn qc_ultra_get_audio_mode() {
     let mode = with_mock_device(
         |client| get_audio_mode(client).unwrap(),

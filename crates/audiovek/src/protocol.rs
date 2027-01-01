@@ -2698,10 +2698,11 @@ fn first_byte(payload: &[u8]) -> BoseResult<u8> {
     payload.first().copied().ok_or(BoseError::AckMismatch)
 }
 
-/// Name payload: a `0x00` byte followed by the name.
+/// The QC Ultra (firmware 1.6.7) also reports `01` before the name
+/// in a settings dump. Neither prefix is part of the UTF-8 text.
 fn parse_name(payload: &[u8]) -> BoseResult<String> {
     match payload.split_first() {
-        Some((0x00, name)) => Ok(String::from_utf8_lossy(name).into_owned()),
+        Some((0x00 | 0x01, name)) => Ok(String::from_utf8_lossy(name).into_owned()),
         _ => Err(BoseError::AckMismatch),
     }
 }
